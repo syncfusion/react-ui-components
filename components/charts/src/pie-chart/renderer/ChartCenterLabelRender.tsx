@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as React from 'react';
 import { PieChartCenterLabelProps, PieChartFontProps, PieChartSizeProps, PieChartLabelProps, PieChartCenterLabelTextProps } from '../base/interfaces';
-import { useLayout } from '../layout/LayoutContext';
+import { useLayout, useChartIdGetter } from '../layout/LayoutContext';
 import { getCenterLabelTextAnchor, measureText, textWrap } from '../utils/helper';
 import { useCenterLabelRenderVersion, useSeriesRenderVersion } from '../hooks/events';
 import { HorizontalAlignment } from '@syncfusion/react-base';
-import { CenterLabelOptionsProps, CenterLabelRenderResultsProps, Chart, Points, SeriesProperties } from '../base/internal-interfaces';
+import { CenterLabelOptionsProps, CenterLabelRenderResultsProps, Chart, Points, ResolvedPieSeriesGeometry, SeriesProperties } from '../base/internal-interfaces';
 import { TextAnchor } from '../../common';
 
 /**
@@ -21,9 +21,26 @@ import { TextAnchor } from '../../common';
 export const renderCenterLabel: (props: PieChartCenterLabelProps, layoutRef: React.RefObject<Chart>, hoveredText?: string) => void =
 (props: PieChartCenterLabelProps, layoutRef: React.RefObject<Chart>, hoveredText?: string): void => {
 
-    const innerRadius: number = layoutRef.current.pieSeries.innerRadius as number;
-    const outerRadius: number = layoutRef.current.pieSeries.radius as number;
-    const maxWidth: number = layoutRef.current.pieSeries.innerRadius
+    const chart: Chart = layoutRef.current;
+    const visibleSeries: SeriesProperties[] = chart?.visibleSeries ?? [];
+    const fallbackCenter: { x: number; y: number } | undefined = chart?.pieSeries?.center;
+    if (!visibleSeries.length || !fallbackCenter) {
+        if (chart) {
+            chart.centerLabelRenderResults = [];
+            chart.textHoverRenderResults = [];
+            chart.centerLabelCollectionTransform = '';
+        }
+        return;
+    }
+    const innermostSeries: SeriesProperties | undefined = visibleSeries.length > 1
+        ? visibleSeries[visibleSeries.length - 1]
+        : undefined;
+    const geometry: ResolvedPieSeriesGeometry | undefined = innermostSeries?.resolvedGeometry;
+    const innerRadius: number = geometry?.innerRadius ?? layoutRef.current.pieSeries.innerRadius as number;
+    const outerRadius: number = geometry?.outerRadius ?? layoutRef.current.pieSeries.radius as number;
+    const centerX: number = geometry?.center.x ?? fallbackCenter.x;
+    const centerY: number = geometry?.center.y ?? fallbackCenter.y;
+    const maxWidth: number = innerRadius
         ? (2 * innerRadius) * 0.7071067
         : (2 * outerRadius) * 0.7071067;
     let previousBlockHeight: number = 0;
@@ -89,11 +106,11 @@ export const renderCenterLabel: (props: PieChartCenterLabelProps, layoutRef: Rea
         // Compute total block height using effective line height to match tspan stepping in JSX
         const labelBlockHeightPx: number = effectiveLineHeightPx * wrappedCollection.length;
 
-        const computedLabelCenterY: number = layoutRef.current.pieSeries.center.y + effectiveLineHeightPx;
+        const computedLabelCenterY: number = centerY + effectiveLineHeightPx;
 
         const optionForLabel: CenterLabelOptionsProps = {
             id: layoutRef.current.element.id + '_centerLabel_' + String(labelIndex),
-            x: layoutRef.current.pieSeries.center.x,
+            x: centerX,
             y: previousBlockHeight + computedLabelCenterY,
             anchor: anchor,
             baseLine: 'auto',
@@ -124,9 +141,9 @@ export const renderCenterLabel: (props: PieChartCenterLabelProps, layoutRef: Rea
         processLabelAtIndex(labelIndex);
     }
     let semiPie: boolean = false;
-    if (layoutRef.current.visibleSeries[0].startAngle &&
-        layoutRef.current.visibleSeries[0].endAngle &&
-        Math.abs(layoutRef.current.visibleSeries[0].endAngle - layoutRef.current.visibleSeries[0].startAngle) === 180) {
+    const firstVisibleSeries: SeriesProperties | undefined = visibleSeries[0];
+    if (firstVisibleSeries?.startAngle && firstVisibleSeries.endAngle &&
+        Math.abs(firstVisibleSeries.endAngle - firstVisibleSeries.startAngle) === 180) {
         semiPie = true;
     }
     layoutRef.current.centerLabelCollectionTransform = `translate(0,-${semiPie ? previousBlockHeight : previousBlockHeight / 2})`;
@@ -170,6 +187,10 @@ export const CenterLabelRenderer: React.FC<PieChartCenterLabelProps> = (props: P
     }, [phase]);
 
     useEffect(() => {
+        if (layoutRef.current?.visibleSeries?.length === 0) {
+            setShowLabel(false);
+            return;
+        }
         if (layoutRef.current.format !== '' || version > 0) {
             setShowLabel(true);
             return;
@@ -197,7 +218,8 @@ export const CenterLabelRenderer: React.FC<PieChartCenterLabelProps> = (props: P
         };
     }, [phase, version, layoutRef.current?.element?.id, isSeriesAnimated]);
 
-    const legendClickedInfo: { version: number; id: string } = useSeriesRenderVersion();
+    const getChartId: () => string | undefined = useChartIdGetter();
+    const legendClickedInfo: { version: number; id: string } = useSeriesRenderVersion(getChartId);
 
     useEffect(() => {
 

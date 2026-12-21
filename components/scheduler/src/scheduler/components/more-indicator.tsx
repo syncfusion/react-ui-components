@@ -28,6 +28,8 @@ export const MoreIndicator: FC<MoreIndicatorProps> = (props: MoreIndicatorProps)
 
     const handleKeyDown: (e: KeyboardEvent<HTMLDivElement>) => void = (e: KeyboardEvent<HTMLDivElement>): void => {
         if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
             const syntheticEvent: MouseEvent<HTMLElement> = {
                 ...e,
                 currentTarget: e.currentTarget,

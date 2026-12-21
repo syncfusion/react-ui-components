@@ -253,19 +253,24 @@ CellSelectionModel => {
     const rowMapToRowCellIndexes: (rowMap: Map<string | number, string[]>) => RowCellInfo[] =
         useCallback((rowMap: Map<string | number, string[]>): RowCellInfo[] => {
             const result: RowCellInfo[] = [];
+            if (rowMap.size === 0) {
+                return result;
+            }
             const primaryKeyField: string = getPrimaryKeyField();
 
             // Use getRowsObject() to get only virtualized rows (same pattern as useSelection)
-            const rowsObj: IRow<ColumnProps<T>>[] = gridRef.current?.getRowsObject?.();
+            const rowsObj: IRow<ColumnProps<T>>[] | undefined = gridRef.current?.getRowsObject?.();
 
             // Build rowKey -> rowData map for O(1) lookups from virtualized rows
             const rowDataMap: Map<string | number, T> = new Map();
-            for (const rowObj of rowsObj) {
-                if (!(rowObj?.data as T)) {
-                    continue;
+            if (Array.isArray(rowsObj)) {
+                for (const rowObj of rowsObj) {
+                    if (!(rowObj?.data as T)) {
+                        continue;
+                    }
+                    const key: string | number = String((rowObj?.data as T)?.[primaryKeyField as keyof T]);
+                    rowDataMap.set(key, rowObj?.data as T);
                 }
-                const key: string | number = String((rowObj?.data as T)?.[primaryKeyField as keyof T]);
-                rowDataMap.set(key, rowObj?.data as T);
             }
 
             for (const [rowKey, fieldNames] of rowMap) {
@@ -473,6 +478,10 @@ CellSelectionModel => {
         return rowMapToRowCellIndexes(rowMap);
     }, [buildRowCellMap, rowMapToRowCellIndexes]);
 
+    const notifySelectionChanged: () => void = useCallback((): void => {
+        gridRef.current?.element?.dispatchEvent(new CustomEvent('selectionChanged'));
+    }, [gridRef]);
+
     // ===============================
     // Event Triggers
     // ===============================
@@ -529,6 +538,7 @@ CellSelectionModel => {
             range: CellRange | undefined,
             event?: MouseEvent | KeyboardEvent
         ): void => {
+            notifySelectionChanged();
             const cellSelectEvent: ((eventArgs: CellSelectEvent<T>) => void) | undefined = gridRef?.current?.onCellSelect;
             if (!cellSelectEvent) { return; }
 
@@ -547,7 +557,7 @@ CellSelectionModel => {
             };
 
             cellSelectEvent(eventArgs);
-        }, [gridRef, mapCellsToData, getSelectedCellsData, convertPositionsToData, convertPositionToData]);
+        }, [gridRef, mapCellsToData, getSelectedCellsData, convertPositionsToData, convertPositionToData, notifySelectionChanged]);
 
     const triggerCellDeselecting: (cells: CellPosition[], event?: MouseEvent | KeyboardEvent) => boolean =
         useCallback((
@@ -579,6 +589,7 @@ CellSelectionModel => {
         cells: CellPosition[],
         event?: MouseEvent | KeyboardEvent
     ): void => {
+        notifySelectionChanged();
         const cellDeselectEvent: ((eventArgs: CellDeselectEvent<T>) => void) | undefined = gridRef?.current?.onCellDeselect;
         if (!cellDeselectEvent) { return; }
 
@@ -596,7 +607,7 @@ CellSelectionModel => {
         };
 
         cellDeselectEvent(eventArgs);
-    }, [gridRef, mapCellsToData, convertPositionsToData, buildRowCellMap, rowMapToRowCellIndexes]);
+    }, [gridRef, mapCellsToData, convertPositionsToData, buildRowCellMap, rowMapToRowCellIndexes, notifySelectionChanged]);
 
     /// Updates visual styles for affected rows by triggering re-render
     const updateCellStyles: (rowIndexes: Set<number>) => void =

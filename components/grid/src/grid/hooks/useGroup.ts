@@ -136,6 +136,14 @@ const useGroup: <T = unknown>(
 
     const triggerStartEvent: (args: OnGroupArgs & { requestType: ActionType, cancel: boolean }) => Promise<boolean> =
         useCallback(async (args: OnGroupArgs & { requestType: ActionType, cancel: boolean }): Promise<boolean> => {
+            // An active Cell Edit is always committed before the group runs, so
+            // the cell editor does not survive the data operation. This runs
+            // even when the unsaved-changes confirmation is skipped, for example
+            // in virtual and infinite scroll modes.
+            const isCellEditClosed: boolean = await _gridRef.current?.editModule?.closeActiveCellEdit?.() ?? true;
+            if (!isCellEditClosed) {
+                return false;
+            }
             const confirmResult: boolean = virtualizationSettings?.scrollMode === ScrollMode.Virtual ||
                 virtualizationSettings?.scrollMode === ScrollMode.Infinite ? true :
                 await _gridRef.current?.editModule?.checkUnsavedChanges?.() ?? true;

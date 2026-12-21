@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type RefObject, type SyntheticEvent } from 'react';
+import { useCallback, type KeyboardEvent, type RefObject, type SyntheticEvent } from 'react';
 import type { AccordionPanelValue } from '../types';
 import type { RegisteredPanel } from '../internal-types';
 import { firstEnabled, lastEnabled, nextEnabled, prevEnabled } from '../utils/array-utils';
@@ -23,7 +23,7 @@ export const useAccordionKeyboard: (options: UseAccordionKeyboardOptions) => Use
     (options: UseAccordionKeyboardOptions): UseAccordionKeyboardHandlers => {
         const { registryRef, onToggle, onFocusPanel } = options;
 
-        const onKeyDown: (target: AccordionPanelValue) => (e: KeyboardEvent<HTMLButtonElement>) => void =
+        const onKeyDown: (target: AccordionPanelValue) => (e: KeyboardEvent<HTMLButtonElement>) => void = useCallback(
             (target: AccordionPanelValue) => (e: KeyboardEvent<HTMLButtonElement>): void => {
                 const order: Map<AccordionPanelValue, RegisteredPanel> | undefined = registryRef.current ?? undefined;
                 switch (e.key) {
@@ -68,7 +68,7 @@ export const useAccordionKeyboard: (options: UseAccordionKeyboardOptions) => Use
                 default:
                     return;
                 }
-            };
+            }, [registryRef, onToggle, onFocusPanel] );
 
         return { onKeyDown };
     };

@@ -1,5 +1,6 @@
 export * from './Render';
 export * from './editing/ToolBar';
+export * from './StatusBar';
 export * from './ColumnChooserDialog';
 export * from './HeaderPanel';
 export * from './HeaderTable';

@@ -40,6 +40,7 @@ export const CellEditForm: <T>(props: CellEditFormProps<T> & RefAttributes<CellE
             value,
             column,
             rowIndex,
+            rowKey,
             rowData,
             onFieldChange,
             validationErrors,
@@ -49,7 +50,7 @@ export const CellEditForm: <T>(props: CellEditFormProps<T> & RefAttributes<CellE
             const editCellRef: RefObject<EditCellRef> = useRef<EditCellRef>(null);
             const editCellRefs: RefObject<{ [key: string]: EditCellRef; }> = useRef<{ [key: string]: EditCellRef }>({});
             const tdRef: RefObject<HTMLTableCellElement> = useRef<HTMLTableCellElement>(null);
-            const { serviceLocator, getVisibleColumns, editSettings } = useGridComputedProvider<T>();
+            const { serviceLocator, getVisibleColumns, editSettings, enableRtl, formulaSettings } = useGridComputedProvider<T>();
             const { formulaModule, offsetX, uiColumns } = useGridMutableProvider<T>();
             const formatter: IValueFormatter = serviceLocator?.getService<IValueFormatter>(VALUE_FORMATTER_SERVICE_KEY);
 
@@ -62,6 +63,7 @@ export const CellEditForm: <T>(props: CellEditFormProps<T> & RefAttributes<CellE
 
             // FormValidator state management
             const [formState, setFormState] = useState<FormState | null>(null);
+            const [formulaError, setFormulaError] = useState<boolean>(false);
 
             const error: string | undefined = validationErrors?.[field as string] || formState?.errors?.[field as string];
 
@@ -147,9 +149,11 @@ export const CellEditForm: <T>(props: CellEditFormProps<T> & RefAttributes<CellE
             // Memoizes the CSS class for cell alignment to prevent unnecessary recomputation
             const alignClass: string = useMemo((): string => `${CSS_CLASS_PREFIX}${(column.textAlign).toLowerCase()}${CSS_ALIGN_SUFFIX}`, [column.textAlign]);
             const leftPinnedOffsets: Map<string, number> = useMemo(() =>
-                getLeftPinnedOffsets<T>(uiColumns as RefObject<ColumnProps<T>[]>, [column]), [column, uiColumns?.current]);
+                getLeftPinnedOffsets<T>(uiColumns as RefObject<ColumnProps<T>[]>, [column], enableRtl), [column, uiColumns?.current,
+                enableRtl]);
             const rightPinnedOffsets: Map<string, number> = useMemo(() =>
-                getRightPinnedOffsets<T>(uiColumns as RefObject<ColumnProps<T>[]>, [column]), [column, uiColumns?.current]);
+                getRightPinnedOffsets<T>(uiColumns as RefObject<ColumnProps<T>[]>, [column], enableRtl), [column, uiColumns?.current,
+                enableRtl]);
             const columnKey: string = column.field ?? column.headerText;
             const isLeftPinned: boolean = leftPinnedOffsets.has(columnKey);
             const isRightPinned: boolean = rightPinnedOffsets.has(columnKey);
@@ -169,10 +173,10 @@ export const CellEditForm: <T>(props: CellEditFormProps<T> & RefAttributes<CellE
             return (
                 <td
                     ref={tdRef}
-                    className={`${GRID_EDIT_CELL_CLASS}${pinnedClassName}${pinnedEdgeClassName}${!!column?.displayAsCheckBox && column?.edit?.type === EditType.CheckBox ? ` ${alignClass}` : ''}`}
+                    className={`${GRID_EDIT_CELL_CLASS}${formulaError ? ' sf-formula-error' : ''}${pinnedClassName}${pinnedEdgeClassName}${!!column?.displayAsCheckBox && column?.edit?.type === EditType.CheckBox ? ` ${alignClass}` : ''}`}
                     style={pinnedCellStyle}
                     role="gridcell"
-                    aria-invalid={!!error}
+                    aria-invalid={!!error || formulaError}
                     data-testid={`cell-edit-${String(field)}`}
                 >
                     <Form
@@ -188,14 +192,17 @@ export const CellEditForm: <T>(props: CellEditFormProps<T> & RefAttributes<CellE
                         role="form"
                     >
                         <FormField name={field}>
-                            {editSettings?.mode === 'Cell' && formulaModule && column.allowFormula ? (
+                            {editSettings?.mode === 'Cell' && formulaSettings?.enabled && formulaModule && column.allowFormula ? (
                                 <FormulaEditor
                                     value={String(getObject(column.field, formState?.values) ?? formState?.values?.[column.field] ?? '')}
                                     columns={getVisibleColumns?.() ?? [column]}
                                     formulaModule={formulaModule}
                                     rowIndex={rowIndex}
+                                    rowKey={rowKey}
+                                    field={field}
                                     onChange={(newValue: string) => handleChange(newValue)}
                                     onBlur={(newValue: string) => handleBlur(newValue)}
+                                    onFormulaErrorChange={setFormulaError}
                                 />
                             ) : (
                                 <EditCell

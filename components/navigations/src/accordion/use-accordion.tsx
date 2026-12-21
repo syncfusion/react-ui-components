@@ -193,6 +193,7 @@ export const useAccordion: (options?: UseAccordionOptions) => UseAccordionReturn
 
         const onMouseDown: (target: AccordionPanelValue) => MouseEventHandler<HTMLDivElement> = useCallback(
             (target: AccordionPanelValue): MouseEventHandler<HTMLDivElement> => (e: MouseEvent<HTMLDivElement>): void => {
+                e.nativeEvent.preventDefault();
                 toggle(target, e);
             }, [toggle]);
 
@@ -273,19 +274,15 @@ export const useAccordion: (options?: UseAccordionOptions) => UseAccordionReturn
 
         const getContentProps: (value: AccordionPanelValue) => HTMLAttributes<HTMLDivElement> = useCallback(
             (value: AccordionPanelValue): HTMLAttributes<HTMLDivElement> => {
-                const isOpen: boolean = effectiveValue.indexOf(value) >= 0;
                 const props: Record<string, unknown> = {
                     'data-accordion-content': true,
                     'id': contentId(rootId, value),
                     'role': 'region',
                     'aria-labelledby': triggerId(rootId, value)
                 };
-                if (renderMode === 'Retained' && !isOpen) {
-                    props['hidden'] = true;
-                }
                 return props as HTMLAttributes<HTMLDivElement>;
             },
-            [effectiveValue, renderMode, rootId]
+            [rootId]
         );
 
         const getIndicatorProps: (value: AccordionPanelValue) => HTMLAttributes<HTMLSpanElement> = useCallback(

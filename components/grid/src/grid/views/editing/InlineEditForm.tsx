@@ -199,7 +199,7 @@ export const InlineEditForm: ForwardRefExoticComponent<InlineEditFormProps<unkno
         const formRef: React.RefObject<IFormValidator> = useRef<IFormValidator>(null);
         const editCellRefs: React.RefObject<{ [field in keyof T]?: EditCellRef }> = useRef<{ [field in keyof T]?: EditCellRef }>({});
         const { rowHeight, id, getVisibleColumns, serviceLocator, editModule, contentPanelRef, contentTableRef,
-            height, scrollModule, contentScrollRef } = useGridComputedProvider<T>();
+            height, scrollModule, contentScrollRef, enableRtl } = useGridComputedProvider<T>();
         const { colElements: ColElements, cssClass, focusModule, commandColumnModule, offsetX, virtualSettings, columnOffsets,
             totalRecordsCount, leftPinnedColumns, rightPinnedColumns, uiColumns } = useGridMutableProvider<T>();
 
@@ -426,9 +426,9 @@ export const InlineEditForm: ForwardRefExoticComponent<InlineEditFormProps<unkno
         }, [onCancel]);
 
         const leftPinnedOffsets: Map<string, number> = useMemo(() =>
-            getLeftPinnedOffsets<T>(uiColumns, columns), [columns, uiColumns?.current, leftPinnedColumns]);
+            getLeftPinnedOffsets<T>(uiColumns, columns, enableRtl), [columns, uiColumns?.current, leftPinnedColumns, enableRtl]);
         const rightPinnedOffsets: Map<string, number> = useMemo(() =>
-            getRightPinnedOffsets<T>(uiColumns, columns), [columns, uiColumns?.current, rightPinnedColumns]);
+            getRightPinnedOffsets<T>(uiColumns, columns, enableRtl), [columns, uiColumns?.current, rightPinnedColumns, enableRtl]);
         const leftPinnedBoundaryField: string | undefined = useMemo(() =>
             getLeftPinnedBoundaryField(leftPinnedOffsets), [leftPinnedOffsets]);
         const rightPinnedBoundaryField: string | undefined = useMemo(() =>
@@ -535,6 +535,18 @@ export const InlineEditForm: ForwardRefExoticComponent<InlineEditFormProps<unkno
             const allVisibleColumns: ColumnProps<T>[] = (visibleColumns.length ? visibleColumns : columns) as ColumnProps<T>[];
             const pinnedColumns: ColumnProps<T>[] = allVisibleColumns.filter((column: ColumnProps<T>) =>
                 column.pinDirection === ColumnPinDirection.Left || column.pinDirection === ColumnPinDirection.Right);
+            const leftPinnedColumnsInOrder: ColumnProps<T>[] = pinnedColumns.filter(
+                (column: ColumnProps<T>) => column.pinDirection === ColumnPinDirection.Left);
+            if (leftPinnedColumnsInOrder.length > 1) {
+                leftPinnedColumnsInOrder.sort((first: ColumnProps<T>, second: ColumnProps<T>) =>
+                    (first.orderIndex ?? 0) - (second.orderIndex ?? 0));
+            }
+            const rightPinnedColumnsInOrder: ColumnProps<T>[] = pinnedColumns.filter(
+                (column: ColumnProps<T>) => column.pinDirection === ColumnPinDirection.Right);
+            if (rightPinnedColumnsInOrder.length > 1) {
+                rightPinnedColumnsInOrder.sort((first: ColumnProps<T>, second: ColumnProps<T>) =>
+                    (first.orderIndex ?? 0) - (second.orderIndex ?? 0));
+            }
             const pinnedColumnKeys: Set<string> = new Set<string>(pinnedColumns.map((column: ColumnProps<T>) =>
                 column.field ?? column.headerText ?? column.uid));
             const finalColumns: ColumnProps<T>[] = [];
@@ -546,20 +558,24 @@ export const InlineEditForm: ForwardRefExoticComponent<InlineEditFormProps<unkno
                     finalColumns.push(column);
                 }
             };
-            pinnedColumns.filter((column: ColumnProps<T>) => column.pinDirection === ColumnPinDirection.Left)
-                .forEach(appendUniqueColumn);
+            leftPinnedColumnsInOrder.forEach(appendUniqueColumn);
             virtualColumns.filter((column: ColumnProps<T>) => {
                 const columnKey: string = column.field ?? column.headerText ?? column.uid;
                 return !pinnedColumnKeys.has(columnKey);
             }).forEach(appendUniqueColumn);
-            pinnedColumns.filter((column: ColumnProps<T>) => column.pinDirection === ColumnPinDirection.Right)
-                .forEach(appendUniqueColumn);
-            const orderedColumns: ColumnProps<T>[] = [
-                ...finalColumns.filter((c: ColumnProps<T>) => c.pinDirection === ColumnPinDirection.Left),
-                ...finalColumns.filter(
-                    (c: ColumnProps<T>) => c.pinDirection !== ColumnPinDirection.Left && c.pinDirection !== ColumnPinDirection.Right),
-                ...finalColumns.filter((c: ColumnProps<T>) => c.pinDirection === ColumnPinDirection.Right)
-            ] as ColumnProps<T>[];
+            rightPinnedColumnsInOrder.forEach(appendUniqueColumn);
+            const unpinnedColumns: ColumnProps<T>[] = finalColumns.filter(
+                (column: ColumnProps<T>) => column.pinDirection !== ColumnPinDirection.Left &&
+                    column.pinDirection !== ColumnPinDirection.Right);
+            const orderedColumns: ColumnProps<T>[] = enableRtl ? [
+                ...finalColumns.filter((column: ColumnProps<T>) => column.pinDirection === ColumnPinDirection.Right),
+                ...unpinnedColumns,
+                ...finalColumns.filter((column: ColumnProps<T>) => column.pinDirection === ColumnPinDirection.Left)
+            ] : [
+                ...finalColumns.filter((column: ColumnProps<T>) => column.pinDirection === ColumnPinDirection.Left),
+                ...unpinnedColumns,
+                ...finalColumns.filter((column: ColumnProps<T>) => column.pinDirection === ColumnPinDirection.Right)
+            ];
             const renderedCells: React.JSX.Element[] = orderedColumns.map((column: ColumnProps<T>, index: number) => {
                 // For add operations, primary key fields should be editable
                 // For edit operations, primary key fields should be disabled
@@ -717,7 +733,10 @@ export const InlineEditForm: ForwardRefExoticComponent<InlineEditFormProps<unkno
             return [...renderedCells, ...hiddenValidationFields];
         }, [columns, internalData, validationErrors, isAddOperation, disabled, handleFieldChange, offsetX,
             handleFieldBlur, handleEnter, handleEscape, storeEditCellRef, formState, virtualSettings, handleCellFocus,
-            leftPinnedOffsets, rightPinnedOffsets, leftPinnedBoundaryField, rightPinnedBoundaryField, scrollModule?.leftPinnedWidth
+            getVisibleColumns, enableRtl, totalRecordsCount, leftPinnedColumns, rightPinnedColumns,
+            scrollModule?.virtualColumnInfo?.columns, scrollModule?.virtualColumnInfo?.startIndex,
+            scrollModule?.virtualColumnInfo?.endIndex, leftPinnedOffsets, rightPinnedOffsets, leftPinnedBoundaryField,
+            rightPinnedBoundaryField, scrollModule?.leftPinnedWidth
         ]);
 
         useLayoutEffect(() => {

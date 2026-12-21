@@ -459,9 +459,9 @@ export const DatePicker: React.ForwardRefExoticComponent<IDatePickerProps & Reac
                                         style={{ top: '0px', left: '0px', position: 'relative' }}
                                         onOpen={openPopup}
                                         relateTo={document.body}
-                                        position={{ X: 'center', Y: 'center' }}
+                                        popupAlign={{horizontal: 'center', vertical: 'center'}}
+                                        anchorAlign={{horizontal: 'center', vertical: 'center'}}
                                         onKeyDown={handleKeyDown}
-                                        collision={{ X: CollisionType.Fit, Y: CollisionType.Fit }}
                                         {...resolvedPopupSettings}
                                     >
                                         <Calendar ref={calendarRef} {...calendarProps} />
@@ -476,7 +476,8 @@ export const DatePicker: React.ForwardRefExoticComponent<IDatePickerProps & Reac
                                     open={!!isOpen}
                                     onOpen={openPopup}
                                     relateTo={containerRef.current as HTMLElement}
-                                    position={{ X: 'left', Y: 'bottom' }}
+                                    popupAlign={{ horizontal: 'left', vertical: 'top' }}
+                                    anchorAlign={{ horizontal: 'left', vertical: 'bottom' }}
                                     offsetY={4}
                                     onKeyDown={handleKeyDown}
                                     collision={{ X: CollisionType.Flip, Y: CollisionType.Flip }}

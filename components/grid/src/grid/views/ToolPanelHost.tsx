@@ -164,7 +164,7 @@ ReactElement | null => {
 
     const panelPosition: 'left' | 'right' = definition?.position === 'left' ? 'left' : 'right';
 
-    return <div className={`sf-grid-tool-panel-host sf-grid-tool-panel-${panelPosition}`} data-open={isOpen}>
+    return <div className={`sf-grid-tool-panel-host sf-grid-tool-panel-${panelPosition}`} data-open={isOpen} data-active-panel={selectedPanelId ?? undefined}>
         <Sidebar
             open={isOpen}
             position={definition?.position === 'left' ? 'Left' : 'Right'}

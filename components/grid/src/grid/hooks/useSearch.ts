@@ -7,6 +7,7 @@ import { ActionType, ScrollMode } from '../types/enum';
 import { VirtualSettings } from '../types/virtualization.interface';
 import { ToolbarModule } from './useToolbar';
 import { executeGridAsyncAction, dispatchGridCancelBegin } from '../utils/utils';
+import { ColumnProps } from '../types/column.interfaces';
 
 /**
  * Manages search configuration and execution for the Grid component.
@@ -78,8 +79,27 @@ const useSearch: (gridRef?: RefObject<GridRef>, searchSetting?: SearchSettings,
         let searchValue: string | number;
         if (gridRef.current?.searchSettings?.enabled === false) { return; }
         if (searchString !== gridRef.current.searchSettings.value) {
-            // Check searchString is number and parseFloat to remove trailing zeros
-            if (searchString !== '' && !hasNonNumericCharacters(searchString)) {
+            const searchFields: string[] = gridRef.current.searchSettings.fields || [];
+            const hasDotFormattedDateColumn: boolean = (gridRef.current.columns || []).some((column: ColumnProps) => {
+                if (!column.field || (searchFields.length > 0 && !searchFields.includes(column.field))) {
+                    return false;
+                }
+
+                const columnType: string = column.type?.toLowerCase() || '';
+                const format: string | undefined = typeof column.format === 'string'
+                    ? column.format
+                    : column.format && typeof column.format === 'object' && 'format' in column.format &&
+                        typeof column.format.format === 'string'
+                        ? column.format.format
+                        : undefined;
+
+                return ['date', 'datetime', 'dateonly'].includes(columnType) &&
+                    column.allowSearch !== false && !!format?.includes('.');
+            });
+            const isDotDatePrefix: boolean = searchString.endsWith('.') && hasDotFormattedDateColumn;
+
+            // Keep a trailing date separator intact instead of normalizing it as a decimal point.
+            if (searchString !== '' && !hasNonNumericCharacters(searchString) && !isDotDatePrefix) {
                 if (searchString === '.' || (searchString.indexOf('.') === -1)) {
                     searchValue = searchString.toString();
                 } else {
@@ -119,8 +139,12 @@ const useSearch: (gridRef?: RefObject<GridRef>, searchSetting?: SearchSettings,
      * @param {string} searchString - Search query string to filter grid records across configured fields.
      * @returns {Promise<void>} Resolves after the search completes.
      */
-    const searchAsync: (searchString: string) => Promise<void> = (searchString: string): Promise<void> =>
-        executeGridAsyncAction(gridRef, ActionType.Searching, () => search(searchString));
+    const searchAsync: (searchString: string) => Promise<void> = (searchString: string): Promise<void> => {
+        if (searchString === '' && gridRef?.current?.searchSettings?.value === '') {
+            return Promise.resolve();
+        }
+        return executeGridAsyncAction(gridRef, ActionType.Searching, () => search(searchString));
+    };
 
     return { search, searchSettings, setSearchSetting, ToolbarModule, searchAsync };
 };

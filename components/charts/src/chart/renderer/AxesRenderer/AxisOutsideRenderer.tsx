@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useLayout } from '../../layout/LayoutContext';
+import { useLayout, useChartIdGetter } from '../../layout/LayoutContext';
 import { useAxisOutsideRendereVersion } from '../../hooks/useClipRect';
 import { AxisModel, Chart } from '../../chart-area/chart-interfaces';
 import { drawXAxisMultiLevelLabels, drawYAxisMultiLevelLabels } from './ChartMultiLevelLabelRender';
@@ -16,7 +16,8 @@ export const AxisOutsideRenderer: React.FC = () => {
     const chart: Chart = layoutRef.current.chart as Chart;
 
     const [, setTrigger] = useState<number>(0);
-    const axesChanged: number = useAxisOutsideRendereVersion();
+    const getChartId: () => string | undefined = useChartIdGetter();
+    const axesChanged: number = useAxisOutsideRendereVersion(getChartId);
 
     /**
      * React effect hook that triggers an update to the `trigger` state

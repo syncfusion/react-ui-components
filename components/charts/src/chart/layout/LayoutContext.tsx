@@ -8,14 +8,16 @@ import { ChartSubTitleRenderer } from '../renderer/ChartSubtitleRender';
 import { ChartLegendRenderer, CustomLegendRenderer } from '../renderer/LegendRenderer/ChartLegendRenderer';
 import { ChartAreaRenderer } from '../renderer/ChartAreaRender';
 import { AxisRenderer } from '../renderer/AxesRenderer/AxisRender';
-import { dataLabelOptionsByChartId, SeriesRenderer } from '../renderer/SeriesRenderer/SeriesRenderer';
+import { dataLabelOptionsByChartId, releaseSeriesRenderCaches, SeriesRenderer } from '../renderer/SeriesRenderer/SeriesRenderer';
 import { ChartContext } from './ChartProvider';
 import { doPan, performZoomRedraw, redrawOnZooming, reset, ZoomContent, zoomInOutCalculation } from '../renderer/Zooming/zooming';
-import { ZoomToolkit } from '../renderer/Zooming/zoom-toolbar';
+import { releaseZoomTooltipState, ZoomToolkit } from '../renderer/Zooming/zoom-toolbar';
 import { ChartColumnsRender } from '../renderer/AxesRenderer/ChartColumnsRender';
 import { ChartRowsRender } from '../renderer/AxesRenderer/ChartRowsRender';
 import { TooltipRenderer } from '../renderer/TooltipRenderer';
-import { callChartEventHandlers } from '../hooks/useClipRect';
+import { callChartEventHandlers, releaseChartRegistryEntries } from '../hooks/useClipRect';
+import { releaseLegendGradientDefs } from '../renderer/LegendRenderer/CommonLegend';
+import { releaseWhenRemoved } from '../../common/release-on-removal';
 import { getData, PointData } from '../utils/getData';
 import { Browser, initializeTelemetry, isNullOrUndefined } from '@syncfusion/react-base';
 import TrackballRenderer from '../renderer/TrackballRenderer';
@@ -23,6 +25,7 @@ import { stringToNumber } from '../utils/helper';
 import { AxisOutsideRenderer } from '../renderer/AxesRenderer/AxisOutsideRenderer';
 import ChartStackLabelsRenderer from '../renderer/ChartStackLabelsRenderer';
 import { AxisModel, BaseZoom, Chart, LayoutState, Rect, SeriesProperties, ChartSizeProps } from '../chart-area/chart-interfaces';
+import { BaseLegend } from '../base/Legend-base';
 import { ZoomMode } from '../base/enum';
 import { StripLineBeforeRenderer } from '../renderer/AxesRenderer/ChartStripLinesRender';
 import { StripLineAfterRenderer } from '../renderer/AxesRenderer/ChartStripLinesRender';
@@ -43,6 +46,8 @@ import {
     TextOption
 } from '../chart-area/chart-interfaces';
 import { renderAxisLabelTemplates } from '../renderer/AxesRenderer/AxisTypeRenderer/AxisLabelTemplateHelper';
+import { renderLegendLabelTemplates } from '../renderer/LegendRenderer/LegendLabelTemplateHelper';
+
 /**
  * Represents a mapping between layout keys and their corresponding layout state or chart instance.
  *
@@ -55,6 +60,111 @@ export type LayoutMap = Record<string, LayoutState | Chart | BaseZoom>;
  * Provides access to layout phase, animation control, size, and chart references.
  */
 const LayoutContext: React.Context<LayoutContextType | null> = createContext<LayoutContextType | null>(null);
+
+/**
+ * React context that carries the series animation progress (0 to 1).
+ *
+ * The progress changes on every animation frame. It is kept out of `LayoutContext` so that a progress update only
+ * re-renders the components that animate with it (series, stack labels, annotations, strip lines and HTML templates),
+ * instead of the whole chart. Re-rendering the whole chart (axes, labels, legend, title, zoom toolbar and so on) on
+ * every frame made the animation slow when many charts were animating on the same page.
+ */
+const AnimationProgressContext: React.Context<number> = createContext<number>(0);
+
+/**
+ * Returns the current series animation progress (0 to 1) and re-renders the calling component when it changes.
+ *
+ * @returns {number} The current animation progress.
+ * @private
+ */
+export const useAnimationProgress: () => number = (): number => {
+    return useContext(AnimationProgressContext);
+};
+
+/**
+ * Props of the animation progress provider.
+ */
+interface AnimationProgressProviderProps {
+    /** Receives the state setter of the provider, so the layout can update the progress. */
+    setterRef: React.MutableRefObject<React.Dispatch<React.SetStateAction<number>> | null>;
+    /** Mirrors the latest progress, so it can be read without subscribing to the updates. */
+    progressRef: React.MutableRefObject<number>;
+    /** The chart content. */
+    children: React.ReactNode;
+}
+
+/**
+ * Holds the animation progress state and provides it through `AnimationProgressContext`.
+ * The chart content is received as `children`, so it is not re-rendered when only the progress changes;
+ * only the components that read the progress through `useAnimationProgress` are.
+ *
+ * @param {AnimationProgressProviderProps} props - The provider props.
+ * @returns {React.ReactElement} The provider element.
+ */
+const AnimationProgressProvider: React.FC<AnimationProgressProviderProps> = (props: AnimationProgressProviderProps) => {
+    const [animationProgress, setAnimationProgress] = useState<number>(props.progressRef.current);
+    props.setterRef.current = setAnimationProgress;
+    props.progressRef.current = animationProgress;
+    useLayoutEffect(() => {
+        // Assigned here as well, so the setter is restored when effects are re-run (for example in StrictMode).
+        props.setterRef.current = setAnimationProgress;
+        return () => {
+            props.setterRef.current = null;
+        };
+    }, []);
+    return (
+        <AnimationProgressContext.Provider value={animationProgress}>
+            {props.children}
+        </AnimationProgressContext.Provider>
+    );
+};
+
+/**
+ * Props of the HTML templates that follow the series animation.
+ */
+interface AnimatedHtmlTemplatesProps {
+    /** The chart annotations. */
+    chartAnnotation: ChartAnnotationProps[];
+    /** The layout map of the chart. */
+    layoutRef: React.RefObject<LayoutMap>;
+}
+
+/**
+ * Renders the HTML data label templates and the HTML annotations, whose visibility follows the series animation.
+ *
+ * @param {AnimatedHtmlTemplatesProps} props - The component props.
+ * @returns {React.ReactElement} The rendered templates.
+ */
+const AnimatedHtmlTemplates: React.FC<AnimatedHtmlTemplatesProps> = (props: AnimatedHtmlTemplatesProps) => {
+    const animationProgress: number = useAnimationProgress();
+    const { chartAnnotation, layoutRef } = props;
+    return (
+        <>
+            {renderDataLabelTemplates(layoutRef.current.chart as Chart, dataLabelOptionsByChartId, animationProgress)}
+            {chartAnnotation.length > 0 &&
+                renderChartAnnotations(
+                    layoutRef.current.chart as Chart,
+                    (chartAnnotation as ChartAnnotationProps[]).filter(
+                        (annotation: ChartAnnotationProps) => isHtmlContent(annotation.content as string)),
+                    animationProgress
+                )
+            }
+        </>
+    );
+};
+
+/**
+ * Removes the data that the chart renderers keep for a chart under its element id.
+ *
+ * @param {string} chartId - The id of the removed chart element.
+ * @returns {void}
+ */
+const releaseChartCaches: (chartId: string) => void = (chartId: string): void => {
+    releaseSeriesRenderCaches(chartId);
+    releaseLegendGradientDefs(chartId);
+    releaseZoomTooltipState(chartId);
+    releaseChartRegistryEntries(chartId);
+};
 
 /**
  * Provides layout context to child components.
@@ -128,7 +238,55 @@ export const LayoutProvider: React.FC = () => {
     const selectionRef: React.RefObject<SVGPatternElement | null> = useRef<SVGPatternElement>(null);
     const legendRef: React.RefObject<SVGGElement | null> = useRef<SVGGElement>(null);
     const trackballRef: React.RefObject<SVGGElement | null> = useRef<SVGGElement>(null);
-    const [animationProgress, setAnimationProgress] = useState(0);
+    // The animation progress state lives in `AnimationProgressProvider`, so that a progress update does not
+    // re-render the whole chart. These refs let the layout update and read it.
+    const animationProgressSetterRef: React.MutableRefObject<React.Dispatch<React.SetStateAction<number>> | null> =
+        useRef<React.Dispatch<React.SetStateAction<number>> | null>(null);
+    const animationProgressRef: React.MutableRefObject<number> = useRef<number>(0);
+    // Re-renders the whole chart when an animation starts or completes.
+    const [, setAnimationBoundaryVersion] = useState<number>(0);
+    const animationBoundaryVersionRef: React.MutableRefObject<number> = useRef<number>(0);
+    const lastRequestedProgressRef: React.MutableRefObject<number> = useRef<number>(0);
+    // Set while the chart is unmounted. Animation frames and timers that were scheduled before the chart was removed
+    // can still call `setAnimationProgress`; such calls must not queue React state updates (see below).
+    const isUnmountedRef: React.MutableRefObject<boolean> = useRef<boolean>(false);
+    const chartElementRef: React.MutableRefObject<HTMLElement | undefined> = useRef<HTMLElement | undefined>(undefined);
+    chartElementRef.current = parentElement.element;
+    useLayoutEffect(() => {
+        isUnmountedRef.current = false;
+        return () => {
+            isUnmountedRef.current = true;
+            // The renderers keep data for each chart in module level maps; it is removed with the chart.
+            releaseWhenRemoved(chartElementRef.current, releaseChartCaches);
+        };
+    }, []);
+    const setAnimationProgress: (progress: number) => void = useCallback((progress: number) => {
+        // A state update for an unmounted component is never rendered: React keeps it in its pending update queue
+        // until another render happens in the same React root. A chart that is removed in the middle of an
+        // animation would then be kept in memory by its own pending updates, so they are not issued at all.
+        if (isUnmountedRef.current) {
+            return;
+        }
+        // The intermediate frames only re-render the animated components. The frame that starts an animation and
+        // the frame that completes it also re-render the whole chart, in the same render pass as the progress
+        // update, so the other parts (which read the chart layout when they render) show the layout of the new
+        // state from the start and the final state at the end, exactly as when every frame re-rendered the chart.
+        const previousProgress: number = lastRequestedProgressRef.current;
+        lastRequestedProgressRef.current = progress;
+        const hasStarted: boolean = progress > 0 && progress < 1 && (previousProgress === 0 || previousProgress === 1);
+        const hasCompleted: boolean = progress === 1 && previousProgress !== 1;
+        if (hasStarted || hasCompleted) {
+            // A plain value, not an updater function: a queued updater function would keep everything in the
+            // scope of this component (the chart element included) for as long as the update is queued.
+            animationBoundaryVersionRef.current += 1;
+            setAnimationBoundaryVersion(animationBoundaryVersionRef.current);
+        }
+        if (animationProgressSetterRef.current) {
+            animationProgressSetterRef.current(progress);
+        } else {
+            animationProgressRef.current = progress;
+        }
+    }, []);
     const [axisLabelTemplates, setAxisLabelTemplates] = useState<TextOption[]>([]);
 
     // Add a ref to track if mouse is currently inside the chart
@@ -1022,10 +1180,21 @@ export const LayoutProvider: React.FC = () => {
             parentElement.availableSize = arg.currentSize = chart.availableSize;
             triggerRemeasure();
             chartProps.onResize?.(arg);
-        }, 100);
+        }, 10);
 
         return false;
     };
+
+    // Cancels a pending resize when the chart is removed: it would re-measure the removed chart and call `onResize`.
+    useEffect(() => {
+        return () => {
+            const chart: Chart | undefined = layoutRef.current.chart as Chart | undefined;
+            if (chart?.resizeTo) {
+                clearTimeout(chart.resizeTo);
+                chart.resizeTo = 0;
+            }
+        };
+    }, []);
 
     // Attach events to the chart container
     useEffect(() => {
@@ -1047,15 +1216,12 @@ export const LayoutProvider: React.FC = () => {
 
         // Percentage widths (e.g. '100%', '90%') are resolved from the container's
         // clientWidth, which only updates when the container element itself is resized.
-        // A layout change that isn't accompanied by a window 'resize' event — for example,
-        // toggling a sibling panel that reflows the flex/grid layout the chart sits in —
-        // never fires the listener above, so the chart width stays stale until the window
-        // itself is resized. Observing the container directly catches those layout-only
-        // width changes too. This only runs for percentage widths; fixed/pixel widths do
-        // not depend on the container's measured size, so that scenario is left untouched.
         let containerResizeObserver: ResizeObserver | undefined;
         if (typeof ResizeObserver !== 'undefined' && chartProps.width && chartProps.width.indexOf('%') > -1) {
             let previousObservedWidth: number = chartContainer.clientWidth;
+            if (previousObservedWidth && previousObservedWidth !== availableSize.width) {
+                chartResize();
+            }
             containerResizeObserver = new ResizeObserver((entries: ResizeObserverEntry[]) => {
                 const currentObservedWidth: number = entries[0]?.contentRect?.width ?? chartContainer.clientWidth;
                 if (currentObservedWidth !== previousObservedWidth) {
@@ -1101,81 +1267,80 @@ export const LayoutProvider: React.FC = () => {
     return (
         render && <LayoutContext.Provider value={{
             setLayoutValue, layoutRef, phase, availableSize, triggerRemeasure, reportMeasured, disableAnimation,
-            setDisableAnimation, animationProgress, setAnimationProgress, seriesRef, legendRef, highlightRef, selectionRef
+            setDisableAnimation,
+            // Not reactive: components that animate read the progress with `useAnimationProgress`.
+            get animationProgress(): number { return animationProgressRef.current; },
+            setAnimationProgress, seriesRef, legendRef, highlightRef, selectionRef
         }}>
-            <div
-                id={`${parentElement?.element?.id}_Secondary_Element`}
-            >
-                <NoDataTemplateRenderer />
-                {renderAxisLabelTemplates(axisLabelTemplates)}
-                {renderDataLabelTemplates(layoutRef.current.chart as Chart, dataLabelOptionsByChartId, animationProgress)}
-                {chartAnnotation.length > 0 &&
-                    renderChartAnnotations(
-                        layoutRef.current.chart as Chart,
-                        (chartAnnotation as ChartAnnotationProps[]).filter(
-                            (annotation: ChartAnnotationProps) => isHtmlContent(annotation.content as string)),
-                        animationProgress
-                    )
-                }
-                {chartTooltip.template && chartTooltip.enable && (
-                    <div id={`${parentElement?.element?.id}_tooltip`}>
+            <AnimationProgressProvider setterRef={animationProgressSetterRef} progressRef={animationProgressRef}>
+                <div
+                    id={`${parentElement?.element?.id}_Secondary_Element`}
+                >
+                    <NoDataTemplateRenderer />
+                    {renderAxisLabelTemplates(axisLabelTemplates)}
+                    {chartLegend.visible && layoutRef.current.chartLegend &&
+                        renderLegendLabelTemplates(layoutRef.current.chartLegend as BaseLegend)}
+                    <AnimatedHtmlTemplates chartAnnotation={chartAnnotation as ChartAnnotationProps[]} layoutRef={layoutRef} />
+                    {chartTooltip.template && chartTooltip.enable && (
+                        <div id={`${parentElement?.element?.id}_tooltip`}>
+                            <TooltipRenderer {...chartTooltip} />
+                        </div>
+                    )}
+                </div>
+                <svg id={parentElement?.element?.id + '_svg'} width={availableSize.width} height={availableSize.height}>
+                    <ChartRenderer {...chartProps} />
+                    {chartTitle.text &&
+                        <ChartTitleRenderer ref={titleRef} {...chartTitle}></ChartTitleRenderer>
+                    }
+                    {chartSubTitle.text &&
+                        <ChartSubTitleRenderer ref={subtitleRef} {...chartSubTitle}></ChartSubTitleRenderer>
+                    }
+                    {chartLegend.visible &&
+                        <ChartLegendRenderer {...chartLegend}></ChartLegendRenderer>
+                    }
+                    <ChartAreaRenderer {...chartArea}></ChartAreaRenderer>
+                    <ChartColumnsRender columns={columns} ></ChartColumnsRender>
+                    <ChartRowsRender rows={rows} ></ChartRowsRender>
+                    <AxisRenderer axes={axisCollection} ></AxisRenderer>
+                    {striplineVisibility &&
+                        <StripLineBeforeRenderer axes={axisCollection} />
+                    }
+                    {(chartSeries.length > 0) &&
+                        <SeriesRenderer ref={seriesRef} {...chartSeries as ChartSeriesProps[]} />
+                    }
+                    <ChartScrollbarsRenderer/>
+                    <AxisOutsideRenderer></AxisOutsideRenderer>
+                    {striplineVisibility &&
+                        <StripLineAfterRenderer axes={axisCollection} />
+                    }
+                    {chartStackLabels.visible &&
+                        <ChartStackLabelsRenderer {...chartStackLabels} />
+                    }
+                    {(chartZoom.selectionZoom || chartZoom.mouseWheelZoom || chartZoom.pinchZoom) &&
+                        <>
+                            <ZoomContent {...chartZoom}></ZoomContent>
+                            <ZoomToolkit {...chartZoom}></ZoomToolkit>
+                        </>
+                    }
+                    {chartLegend.visible &&
+                        < CustomLegendRenderer ref={legendRef}  {...chartLegend}></CustomLegendRenderer >
+                    }
+                    {chartCrosshair.enable &&
+                        <ChartCrosshairRenderer {...chartCrosshair} />
+                    }
+                    {chartAnnotation.length > 0 &&
+                        <ChartAnnotationRenderer {...chartAnnotation} />
+                    }
+                    {chartTooltip.enable &&
+                        <TrackballRenderer key={`trackball-${chartTooltip.shared ? 'shared' : 'single'}`} ref={trackballRef}  {...chartTooltip} />
+                    }
+                    {!chartTooltip.template && chartTooltip.enable &&
                         <TooltipRenderer {...chartTooltip} />
-                    </div>
-                )}
-            </div>
-            <svg id={parentElement?.element?.id + '_svg'} width={availableSize.width} height={availableSize.height}>
-                <ChartRenderer {...chartProps} />
-                {chartTitle.text &&
-                    <ChartTitleRenderer ref={titleRef} {...chartTitle}></ChartTitleRenderer>
-                }
-                {chartSubTitle.text &&
-                    <ChartSubTitleRenderer ref={subtitleRef} {...chartSubTitle}></ChartSubTitleRenderer>
-                }
-                {chartLegend.visible &&
-                    <ChartLegendRenderer {...chartLegend}></ChartLegendRenderer>
-                }
-                <ChartAreaRenderer {...chartArea}></ChartAreaRenderer>
-                <ChartColumnsRender columns={columns} ></ChartColumnsRender>
-                <ChartRowsRender rows={rows} ></ChartRowsRender>
-                <AxisRenderer axes={axisCollection} ></AxisRenderer>
-                {striplineVisibility &&
-                    <StripLineBeforeRenderer axes={axisCollection} />
-                }
-                {(chartSeries.length > 0) &&
-                    <SeriesRenderer ref={seriesRef} {...chartSeries as ChartSeriesProps[]} />
-                }
-                <ChartScrollbarsRenderer/>
-                <AxisOutsideRenderer></AxisOutsideRenderer>
-                {striplineVisibility &&
-                    <StripLineAfterRenderer axes={axisCollection} />
-                }
-                {chartStackLabels.visible &&
-                    <ChartStackLabelsRenderer {...chartStackLabels} />
-                }
-                {(chartZoom.selectionZoom || chartZoom.mouseWheelZoom || chartZoom.pinchZoom) &&
-                    <>
-                        <ZoomContent {...chartZoom}></ZoomContent>
-                        <ZoomToolkit {...chartZoom}></ZoomToolkit>
-                    </>
-                }
-                {chartLegend.visible &&
-                    < CustomLegendRenderer ref={legendRef}  {...chartLegend}></CustomLegendRenderer >
-                }
-                {chartCrosshair.enable &&
-                    <ChartCrosshairRenderer {...chartCrosshair} />
-                }
-                {chartAnnotation.length > 0 &&
-                    <ChartAnnotationRenderer {...chartAnnotation} />
-                }
-                {chartTooltip.enable &&
-                    <TrackballRenderer key={`trackball-${chartTooltip.shared ? 'shared' : 'single'}`} ref={trackballRef}  {...chartTooltip} />
-                }
-                {!chartTooltip.template && chartTooltip.enable &&
-                    <TooltipRenderer {...chartTooltip} />
-                }
-                <SelectionRenderer ref={selectionRef} {...chartSelection}></SelectionRenderer>
-                <HighlightRenderer ref={highlightRef} {...chartHighlight}></HighlightRenderer>
-            </svg>
+                    }
+                    <SelectionRenderer ref={selectionRef} {...chartSelection}></SelectionRenderer>
+                    <HighlightRenderer ref={highlightRef} {...chartHighlight}></HighlightRenderer>
+                </svg>
+            </AnimationProgressProvider>
         </LayoutContext.Provider>
     );
 };
@@ -1190,6 +1355,22 @@ export const LayoutProvider: React.FC = () => {
 export const useLayout: () => LayoutContextType = () => {
     const ctx: LayoutContextType = useContext(LayoutContext) as LayoutContextType;
     return ctx;
+};
+
+/**
+ * Returns a stable function that gives the id of the chart element the calling component belongs to.
+ * The id is read when the function is called, so it stays correct when the chart `id` changes at runtime.
+ * Used to subscribe to chart specific render notifications, so that an interaction in one chart
+ * does not re-render the other charts on the page.
+ *
+ * @returns {Function} A function that returns the chart element id.
+ * @private
+ */
+export const useChartIdGetter: () => () => string | undefined = () => {
+    const { parentElement } = useContext(ChartContext);
+    const elementRef: React.MutableRefObject<HTMLElement | undefined> = useRef<HTMLElement | undefined>(parentElement?.element);
+    elementRef.current = parentElement?.element;
+    return useCallback((): string | undefined => elementRef.current?.id || undefined, []);
 };
 
 /**

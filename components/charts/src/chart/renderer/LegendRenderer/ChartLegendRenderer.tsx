@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { forwardRef, useEffect, useLayoutEffect, useRef, useMemo, useReducer } from 'react';
-import { useLayout } from '../../layout/LayoutContext';
+import { useLayout, useChartIdGetter } from '../../layout/LayoutContext';
 import { ChartLegendProps, ChartFontProps, ChartLocationProps, ChartAccessibilityProps, ChartRangeColorProps } from '../../base/interfaces';
 import { BaseLegend, LegendOptions, RectOption, GradientStopOption } from '../../base/Legend-base';
 import {
@@ -96,6 +96,8 @@ export const ChartLegendRenderer: React.FC<ChartLegendProps> = (props: ChartLege
         maxTitleWidth: number;
         textStyle: ChartFontProps;
         mode: LegendMode;
+        layout: string;
+        maximumColumns: number;
     } = useMemo(() => ({
         visible: props.visible || false,
         width: props.width || '',
@@ -115,7 +117,9 @@ export const ChartLegendRenderer: React.FC<ChartLegendProps> = (props: ChartLege
         containerPadding: props.containerPadding || {},
         maxTitleWidth: props.maxTitleWidth || 0,
         textStyle: props.textStyle || {},
-        mode: props.mode || 'Series'
+        mode: props.mode || 'Series',
+        layout: props.layout || 'Auto',
+        maximumColumns: props.maximumColumns || 0
     }), [
         props.visible,
         props.width,
@@ -135,7 +139,9 @@ export const ChartLegendRenderer: React.FC<ChartLegendProps> = (props: ChartLege
         props.containerPadding,
         props.maxTitleWidth,
         props.textStyle,
-        props.mode
+        props.mode,
+        props.layout,
+        props.maximumColumns
     ]);
 
     // Handle shape property changes
@@ -491,7 +497,7 @@ const LegendItem: React.FC<LegendItemProps> = ({
     props,
     chartTheme
 }: LegendItemProps): React.ReactElement => {
-    const legendShape: Required<PathOptions> = legendItem.symbolOption as Required<PathOptions>;
+    const legendShape: Required<PathOptions> | undefined = legendItem.symbolOption as Required<PathOptions> | undefined;
     const textOption: Required<TextOption> = legendItem.textOption as Required<TextOption>;
     const groupRef: React.RefObject<SVGGElement | null> = useRef<SVGGElement>(null);
 
@@ -516,10 +522,10 @@ const LegendItem: React.FC<LegendItemProps> = ({
             tabIndex={(index === 0 && legend.accessibility && legend.accessibility.focusable) ?
                 legend.accessibility.tabIndex : -1}
         >
-            {legendItem.shape === 'Circle' || legendItem.type === 'Bubble' || (legendItem.type === 'Scatter' && legendItem.markerShape === 'Circle') ? (
+            {legendShape && (legendItem.shape === 'Circle' || legendItem.type === 'Bubble' || (legendItem.type === 'Scatter' && legendItem.markerShape === 'Circle')) ? (
                 <ellipse
                     id={legendShape.id}
-                    opacity={props.opacity}
+                    opacity={legendItem.showText === false ? 0 : props.opacity}
                     fill={legendShape.fill}
                     stroke={legendShape.stroke}
                     strokeWidth={legendShape.strokeWidth}
@@ -528,26 +534,26 @@ const LegendItem: React.FC<LegendItemProps> = ({
                     rx={legendShape.rx}
                     ry={legendShape.ry}
                 />
-            ) : (legendItem.type === 'Line' || legendItem.shape === 'HorizontalLine' || legendItem.shape === 'VerticalLine' || (legendItem.type.includes('StackingLine'))) ? (
+            ) : legendShape && (legendItem.type === 'Line' || legendItem.shape === 'HorizontalLine' || legendItem.shape === 'VerticalLine' || (legendItem.type?.includes('StackingLine'))) ? (
                 <path
                     id={legendShape.id}
-                    opacity={props.opacity}
+                    opacity={legendItem.showText === false ? 0 : props.opacity}
                     fill={legendShape.fill}
                     stroke={legendShape.stroke}
                     strokeWidth={legendShape.strokeWidth}
                     d={legendShape.d}
                     pointerEvents="stroke"
                 />
-            ) : (
+            ) : legendShape ? (
                 <path
                     id={legendShape.id}
-                    opacity={props.opacity}
+                    opacity={legendItem.showText === false ? 0 : props.opacity}
                     fill={legendShape.fill}
                     stroke={legendShape.stroke}
                     strokeWidth={legendShape.strokeWidth}
                     d={legendShape.d}
                 />
-            )}
+            ) : null}
 
             {legendItem.type === 'Line' &&
       legendItem.markerVisibility &&
@@ -556,7 +562,7 @@ const LegendItem: React.FC<LegendItemProps> = ({
                 <LegendMarker
                     markerShape={legendItem.markerOption}
                     markerType={legendItem.markerShape as string}
-                    opacity={props.opacity as number}
+                    opacity={legendItem.showText === false ? 0 : (props.opacity as number)}
                 />
             )}
 
@@ -569,7 +575,7 @@ const LegendItem: React.FC<LegendItemProps> = ({
                 fill={textOption.fill}
                 fontStyle={props.textStyle?.fontStyle || chartTheme.legendLabelFont.fontStyle}
                 fontWeight={props.textStyle?.fontWeight || chartTheme.legendLabelFont.fontWeight}
-                opacity={props.textStyle?.opacity as Required<number>}
+                opacity={legendItem.showText === false ? 0 : (props.textStyle?.opacity as Required<number>)}
                 textAnchor={textOption.anchor as TextAnchor}
             >
                 {(Array.isArray(textOption.text) ? textOption.text : [textOption.text]).map((line: string, index: number) =>
@@ -727,7 +733,8 @@ export const CustomLegendRenderer: React.ForwardRefExoticComponent<ChartLegendPr
 forwardRef<SVGGElement, ChartLegendProps>((props: ChartLegendProps, ref: React.Ref<SVGGElement>): React.ReactElement | null => {
     const { layoutRef, phase } = useLayout();
     const legendRef: React.RefObject<SVGGElement | null> = useRef<SVGGElement>(null);
-    const legendShapeVersion: { version: number; id: string } = useLegendShapeRenderVersion();
+    const getChartId: () => string | undefined = useChartIdGetter();
+    const legendShapeVersion: { version: number; id: string } = useLegendShapeRenderVersion(getChartId);
 
     const [state, dispatch] = useReducer(legendReducer, {
         pageText: '',
@@ -759,12 +766,11 @@ forwardRef<SVGGElement, ChartLegendProps>((props: ChartLegendProps, ref: React.R
             legendGradientDefsByChartId[chart.element.id as string] = [];
 
             for (const series of chart.visibleSeries as SeriesProperties[]) {
-                if (series.name !== '' && (legend.legendCollections as LegendOptions[]) && !(series.category === 'TrendLine' && chart.visibleSeries[series.sourceIndex].name === '') && series.category !== 'Indicator') {
-                    (legend.legendCollections as LegendOptions[])[series.index as number].shape =
-                        series.legendShape as LegendShape;
-                    (legend.legendCollections as LegendOptions[])[series.index as number].fill =
-                        getSeriesGradientUrl(series, chart.element.id) ?? (legend.legendCollections as
-                            LegendOptions[])[series.index as number].fill;
+                // Some series have no legend item of their own (for example the cumulative line of a Pareto chart).
+                const legendItem: LegendOptions | undefined = legend.legendCollections?.[series.index as number];
+                if (series.name !== '' && legendItem && !(series.category === 'TrendLine' && chart.visibleSeries[series.sourceIndex].name === '') && series.category !== 'Indicator') {
+                    legendItem.shape = series.legendShape as LegendShape;
+                    legendItem.fill = getSeriesGradientUrl(series, chart.element.id) ?? legendItem.fill;
                 }
             }
 
@@ -793,27 +799,78 @@ forwardRef<SVGGElement, ChartLegendProps>((props: ChartLegendProps, ref: React.R
             if (!props.visible || !props.toggleVisibility || !layoutRef.current.chartLegend) {
                 return;
             }
+            const chart: Chart = layoutRef.current.chart as Chart;
+            const currentLegend: BaseLegend = layoutRef.current.chartLegend as BaseLegend;
+            /*
+               * Handle custom legend label template.
+               *
+               * The custom template contains data-legend-index,
+               * so clicking Gold/Silver/Bronze can be mapped directly
+               * to the corresponding legend item.
+               */
+            const target: HTMLElement = e.target as HTMLElement;
+            const templateElement: HTMLElement | null =
+                target.closest('[data-legend-index]');
+
+            if (templateElement) {
+                const templateLegendIndex: number = Number(
+                    templateElement.getAttribute('data-legend-index')
+                );
+
+                if (!Number.isNaN(templateLegendIndex)) {
+                    LegendClick(
+                        props,
+                        templateLegendIndex,
+                        chart,
+                        currentLegend
+                    );
+
+                    dispatch({
+                        type: 'TRIGGER_UPDATE'
+                    });
+
+                    return;
+                }
+            }
 
             const targetId: string = (e.target as HTMLElement).id;
             if (!targetId || !targetId.includes('_chart_legend')) {
                 return;
             }
-
-            const chart: Chart = layoutRef.current.chart as Chart;
-            const currentLegend: BaseLegend = layoutRef.current.chartLegend as BaseLegend;
-
             const legendItemsId: string[] = [
                 `${currentLegend.legendID}_text_`,
                 `${currentLegend.legendID}_shape_marker_`,
-                `${currentLegend.legendID}_shape_`
+                `${currentLegend.legendID}_shape_`,
+                `${currentLegend.legendID}_g_`
             ];
 
             for (const id of legendItemsId) {
                 if (targetId.indexOf(id) > -1) {
-                    const seriesIndex: number = parseInt(targetId.split(id)[1], 10);
-                    const visibleSeries: SeriesProperties[] = (layoutRef.current.chart as Chart).visibleSeries as SeriesProperties[];
-                    const clickedSeries: SeriesProperties = visibleSeries[seriesIndex as number];
+                    const legendItemIndex: number = parseInt(targetId.split(id)[1], 10);
 
+                    const collections: LegendOptions[] =
+                        currentLegend.legendCollections as Required<LegendOptions[]>;
+
+                    const legendIndex: number = !currentLegend.isReverse
+                        ? legendItemIndex
+                        : collections.length - 1 - legendItemIndex;
+
+                    const chartLegend: LegendOptions | undefined =
+                        collections[legendIndex as number];
+
+                    if (!chartLegend) {
+                        continue;
+                    }
+
+                    const seriesIndex: number =
+                        typeof chartLegend.seriesIndex === 'number'
+                            ? chartLegend.seriesIndex
+                            : legendItemIndex;
+
+                    const visibleSeries: SeriesProperties[] =
+                        chart.visibleSeries as SeriesProperties[];
+
+                    const clickedSeries: SeriesProperties = visibleSeries[seriesIndex as number];
                     if (clickedSeries?.category === 'TrendLine') {
                         const sourceIndex: number = clickedSeries.sourceIndex as number;
                         const sourceSeries: SeriesProperties = visibleSeries[sourceIndex as number];
@@ -822,7 +879,8 @@ forwardRef<SVGGElement, ChartLegendProps>((props: ChartLegendProps, ref: React.R
                         }
                     }
 
-                    LegendClick(props, seriesIndex, chart, currentLegend);
+                    // LegendClick(props, seriesIndex, chart, currentLegend);
+                    LegendClick(props, legendItemIndex, chart, currentLegend);
 
                     if (clickedSeries && clickedSeries.category !== 'TrendLine' && Array.isArray(clickedSeries.trendlines)) {
                         const collections: LegendOptions[] = legend.legendCollections as Required<LegendOptions[]>;
@@ -869,7 +927,6 @@ forwardRef<SVGGElement, ChartLegendProps>((props: ChartLegendProps, ref: React.R
                 changePage(props, false, updateLegendTransform, updatePageText, currentLegend);
             }
         };
-
         const unregister: () => void = registerChartEventHandler(
             'click',
             handleLegendClick,

@@ -316,6 +316,165 @@ export interface TreeViewProps<T = unknown> {
      * @default true
      */
     fullRowSelect?: boolean;
+
+    /**
+     * Specifies whether drag-and-drop is enabled for the tree nodes.
+     *
+     * @default false
+     */
+    draggable?: boolean;
+
+    /**
+     * Specifies whether the drag helper travels with the pointer. Applies only when `draggable` is enabled.
+     *
+     * @default false
+     */
+    tailMode?: boolean;
+
+    /**
+     * Specifies the element that bounds the drag movement.
+     *
+     * @default -
+     */
+    dragArea?: string | HTMLElement;
+
+    /**
+     * Triggers when the user starts dragging one or more rows.
+     *
+     * @event onItemDragStart
+     */
+    onItemDragStart?: (event: TreeViewItemDragStartEvent) => void;
+
+    /**
+     * Triggers while dragging, after the drop target and position resolve.
+     *
+     * @event onItemDrag
+     */
+    onItemDrag?: (event: TreeViewItemDragEvent) => void;
+
+    /**
+     * Triggers when the user releases the dragged row(s).
+     *
+     * @event onItemDragEnd
+     */
+    onItemDragEnd?: (event: TreeViewItemDragEndEvent) => void;
+}
+
+/**
+ * Specifies the drop position relative to a target node.
+ *
+ * - `before` - dropped as the sibling immediately above the target.
+ * - `after` - dropped as the sibling immediately below the target.
+ * - `child` - dropped as the last child of the target (parent is auto-expanded).
+ * - `none` - the drag is in flight but the pointer is not over a valid row.
+ * - `invalid` - the target is the dragged row itself, one of the dragged
+ *   rows is an ancestor of the target, or the target is disabled.
+ *
+ */
+export type TreeViewDragDropPosition = 'before' | 'after' | 'child' | 'none' | 'invalid';
+
+/**
+ * Specifies the payload of `onItemDragStart`.
+ *
+ */
+export interface TreeViewItemDragStartEvent {
+    /**
+     * Specifies whether to abort the drag before any helper is created.
+     */
+    cancel?: boolean;
+    /**
+     * Specifies the IDs of the rows that will be dragged.
+     */
+    draggedNodes: (string | number)[];
+    /**
+     * Specifies the raw data items, in the same order as `draggedNodes`.
+     */
+    draggedData: unknown[];
+    /**
+     * Specifies the original `mousedown` / `touchstart` event.
+     */
+    event: MouseEvent | TouchEvent;
+}
+
+/**
+ * Specifies the payload of `onItemDrag`.
+ *
+ */
+export interface TreeViewItemDragEvent extends TreeViewItemDragStartEvent {
+    /**
+     * Specifies the ID of the row currently under the pointer.
+     */
+    targetNode?: string | number;
+    /**
+     * Specifies the position relative to `targetNode`.
+     */
+    dropPosition?: TreeViewDragDropPosition;
+}
+
+/**
+ * Describes one node-move inside a single `onItemDragEnd` event.
+ *
+ */
+export interface TreeViewNodeMove {
+    /**
+     * Specifies the id of the node that was moved.
+     */
+    id: string | number;
+    /**
+     * Specifies the id of the node's parent before the drop.
+     */
+    oldParentId: string | number | null;
+    /**
+     * Specifies the id of the node's parent after the drop.
+     */
+    newParentId: string | number | null;
+    /**
+     * Specifies the 0-indexed position among the new parent's children.
+     */
+    newIndex: number;
+    /**
+     * Specifies the 0-indexed position among the old parent's children.
+     */
+    oldIndex: number;
+}
+
+/**
+ * Specifies the payload of `onItemDragEnd`.
+ *
+ */
+export interface TreeViewItemDragEndEvent {
+    /**
+     * Specifies whether to abort the drop entirely.
+     */
+    cancel?: boolean;
+    /**
+     * Specifies the IDs that were dragged, in drag order.
+     */
+    draggedNodes: (string | number)[];
+    /**
+     * Specifies the raw data items, in the same order as `draggedNodes`.
+     */
+    draggedData: unknown[];
+    /**
+     * Specifies the ID of the row under the pointer at release time.
+     */
+    targetNode?: string | number;
+    /**
+     * Specifies the position relative to `targetNode`.
+     */
+    dropPosition?: TreeViewDragDropPosition;
+    /**
+     * Specifies one entry per dragged id, in the same order as `draggedNodes`.
+     */
+    moves?: TreeViewNodeMove[];
+    /**
+     * Specifies the full `dataSource` array after the drop has been applied.
+     */
+    processedData?: unknown[];
+    /**
+     * Specifies the original `mouseup` / `touchend` event.
+     */
+    event: MouseEvent | TouchEvent;
 }
 
 /**

@@ -8,6 +8,20 @@ import { VirtualSettings } from './virtualization.interface';
 import { editModule } from './edit.interfaces';
 
 /**
+ * TreeView node structure for stacked header column hierarchy
+ * @private
+ */
+export interface ColumnChooserTreeNode {
+    id: string;
+    text: string;
+    field?: string;
+    isParent: boolean;
+    isChecked: boolean;
+    isIndeterminate?: boolean;
+    children?: ColumnChooserTreeNode[];
+}
+
+/**
  * ColumnChooserDialog component renders a modal dialog for column selection
  * with advanced features including custom templates, search operators, and column ordering
  *

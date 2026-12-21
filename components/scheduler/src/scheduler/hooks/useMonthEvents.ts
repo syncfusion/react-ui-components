@@ -1,6 +1,6 @@
 import { useMemo, useCallback } from 'react';
 import { EventModel } from '../types/scheduler-types';
-import { ProcessedEventsData } from '../types/internal-interface';
+import { ProcessedEventsData, ResourceDateEventsSource } from '../types/internal-interface';
 import { DateService } from '../services/DateService';
 import { EventService, EVENTS_GAP } from '../services/EventService';
 import { useSchedulerPropsContext } from '../context/scheduler-context';
@@ -9,6 +9,11 @@ import { CSS_CLASSES } from '../common/constants';
 import { ResourceLevel } from '../services/ResourceGroupingService';
 import { isBlockEventIndicator } from '../utils/actions';
 import { useResourceGroupingContext } from '../context/resource-grouping-context';
+import { useVerticalViewVirtualizer } from '../context/vertical-virtual-context';
+import { LazyResourceDateEvents } from '../classes/lazy-resource-date-events';
+import {
+    getLeafRangeEvents, getMaxEventsPerCell, getSharedResourceEventIndex, mapLeavesByGroupIndex
+} from '../virtualization/vertical-resource-utils';
 
 const EVENT_HEIGHT: number = 24; // Height of each event in pixels
 const BASE_ROW_HEIGHT: number = 124; // Base row height
@@ -98,9 +103,13 @@ export const useMonthEvents: (
         return EventService.getEventsMap(renderDates, processedEvents);
     }, [renderDates, processedEvents]);
 
+    // Virtualized vertical views read each mounted leaf's events on demand through the shared resource index, instead of
+    // preparing every leaf up front. The prepared result of a leaf is identical to the all-leaf pipeline's.
+    const isVirtualized: boolean = useVerticalViewVirtualizer().enabled && isGroupingEnabled;
+
     const eventsByResource: ResourceEventsByDate = useMemo((): ResourceEventsByDate => {
         const result: ResourceEventsByDate = new Map();
-        if (!isGroupingEnabled || !renderDates?.length || !leafResources?.length) {
+        if (isVirtualized || !isGroupingEnabled || !renderDates?.length || !leafResources?.length) {
             return result;
         }
         const rangeFilteredEvents: EventModel[] = EventService.filterEventsByDateRange(eventsData, renderDates);
@@ -130,7 +139,37 @@ export const useMonthEvents: (
         });
 
         return result;
-    }, [isGroupingEnabled, leafResources, renderDates, eventsData, resources, groupConfig]);
+    }, [isVirtualized, isGroupingEnabled, leafResources, renderDates, eventsData, resources, groupConfig]);
+
+    const resourceEventIndex: Map<string, EventModel[]> = useMemo(
+        () => (isVirtualized ? getSharedResourceEventIndex(eventsData, resources) : new Map<string, EventModel[]>()),
+        [isVirtualized, eventsData, resources]
+    );
+    const leafByGroupIndex: Map<number, ResourceLevel> = useMemo(
+        () => (isVirtualized ? mapLeavesByGroupIndex(leafResources) : new Map<number, ResourceLevel>()),
+        [isVirtualized, leafResources]
+    );
+    // One instance per set of inputs: any change to the data, resources, dates or grouping starts a fresh cache.
+    const lazyEventsByResource: ResourceDateEventsSource | undefined = useMemo(() => {
+        if (!isVirtualized) { return undefined; }
+        return new LazyResourceDateEvents<Map<string, ProcessedEventsData[]> | undefined>((groupIndex: number) => {
+            const leaf: ResourceLevel | undefined = leafByGroupIndex.get(groupIndex);
+            if (!leaf || !renderDates?.length) { return undefined; }
+            const resourceEvents: EventModel[] = getLeafRangeEvents(
+                resourceEventIndex, eventsData, leaf.groupOrder, resources, renderDates);
+            return EventService.getEventsMap(
+                renderDates,
+                EventService.processDayEvents(renderDates, resourceEvents, resources, groupConfig, groupIndex)
+            );
+        });
+    }, [isVirtualized, leafByGroupIndex, resourceEventIndex, eventsData, resources, renderDates, groupConfig]);
+
+    // Largest non-block count in any cell of any leaf: the same all-leaf value as before, counted without lane assignment.
+    const virtualizedMaxEventsInRow: number = useMemo(() => (isVirtualized
+        ? getMaxEventsPerCell({
+            leaves: leafResources, resources, eventsData, index: resourceEventIndex, renderDates, mode: 'month'
+        })
+        : 0), [isVirtualized, leafResources, resources, eventsData, resourceEventIndex, renderDates]);
 
     const getResourceScopedEvents: (
         dateKey: string,
@@ -146,9 +185,9 @@ export const useMonthEvents: (
             if (!resourceLeaf || typeof resourceLeaf.groupIndex !== 'number') {
                 return [];
             }
-            return eventsByResource.get(resourceLeaf.groupIndex)?.get(dateKey) ?? [];
+            return (lazyEventsByResource ?? eventsByResource).get(resourceLeaf.groupIndex)?.get(dateKey) ?? [];
         },
-        [isGroupingEnabled, eventsByDate, eventsByResource]
+        [isGroupingEnabled, eventsByDate, eventsByResource, lazyEventsByResource]
     );
 
     /**
@@ -156,7 +195,9 @@ export const useMonthEvents: (
      */
     const calculatedRowHeight: string = useMemo(() => {
         let maxEventsInRow: number = 0;
-        if (isGroupingEnabled) {
+        if (isVirtualized) {
+            maxEventsInRow = virtualizedMaxEventsInRow;
+        } else if (isGroupingEnabled) {
             eventsByResource.forEach((resourceDateMap: Map<string, ProcessedEventsData[]>): void => {
                 resourceDateMap.forEach((dateEvents: ProcessedEventsData[]): void => {
                     const eventCount: number = dateEvents.filter(
@@ -210,7 +251,7 @@ export const useMonthEvents: (
 
         return `${rowHeight}px`;
     }, [renderDates, eventsByDate, rowAutoHeight, numberOfWeeks, height, eventSettings?.ignoreWhitespace, maxEventsStack,
-        schedulerRef, isGroupingEnabled, eventsByResource]);
+        schedulerRef, isGroupingEnabled, eventsByResource, isVirtualized, virtualizedMaxEventsInRow]);
 
     const getAllEventsForDate: (
         dateKey: string,
@@ -258,7 +299,12 @@ export const useMonthEvents: (
                     return resourceColor ? { ...eventData, eventStyle: { backgroundColor: resourceColor } } : eventData;
                 }
             );
-            return rowAutoHeight ? eventsWithColors : eventsWithColors.slice(0, maxEventsStack);
+            if (rowAutoHeight) {
+                return eventsWithColors;
+            }
+            return eventsWithColors.filter(
+                (eventInfo: ProcessedEventsData): boolean => (eventInfo.positionIndex ?? 0) < maxEventsStack
+            );
         },
         [getAllEventsForDate, maxEventsStack, rowAutoHeight, resources, eventSettings?.resourceColorField]
     );
@@ -318,14 +364,14 @@ export const useMonthEvents: (
      */
     const getHiddenEventCount: (dateKey: string, resourceLeaf?: ResourceLevel) => number =
         useCallback((dateKey: string, resourceLeaf?: ResourceLevel): number => {
-            if (getAlldayBlockEvent(dateKey, resourceLeaf)) {
+            if (rowAutoHeight || getAlldayBlockEvent(dateKey, resourceLeaf)) {
                 return 0;
             }
-            const events: ProcessedEventsData[] = getResourceScopedEvents(dateKey, resourceLeaf).filter(
-                (eventInfo: ProcessedEventsData): boolean => !eventInfo.event.isBlock
-            );
-            return Math.max(0, events.length - maxEventsStack);
-        }, [getResourceScopedEvents, maxEventsStack, getAlldayBlockEvent]);
+            return getResourceScopedEvents(dateKey, resourceLeaf).filter(
+                (eventInfo: ProcessedEventsData): boolean =>
+                    !eventInfo.event.isBlock && (eventInfo.positionIndex ?? 0) >= maxEventsStack
+            ).length;
+        }, [getResourceScopedEvents, maxEventsStack, getAlldayBlockEvent, rowAutoHeight]);
 
     /**
      * Checks if a date has more events than can be displayed

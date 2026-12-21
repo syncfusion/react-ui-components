@@ -17,7 +17,8 @@ export const AgendaResourceRowByDate: FC<AgendaResourceRowByDateProps> = ({
     dateKey,
     dateResourceMap
 }: AgendaResourceRowByDateProps): ReactNode => {
-    const { hideEmptyAgendaDays, resourceHeader } = useSchedulerPropsContext();
+    const { hideEmptyAgendaDays, resourceHeader, group } = useSchedulerPropsContext();
+    const showNativeTitle: boolean = !group?.headerTooltipTemplate;
     const isLeaf: boolean = resourceLevel.children.length === 0;
     const textField: string = resourceLevel.resource.textField || '';
     const resourceName: string = resourceLevel.resourceData?.[`${textField}`] || '';
@@ -42,10 +43,16 @@ export const AgendaResourceRowByDate: FC<AgendaResourceRowByDateProps> = ({
 
         return (
             <div className={`${CSS_CLASSES.AGENDA_RESOURCE_ROW} ${CSS_CLASSES.AGENDA_RESOURCE_ROW_LEAF} ${resourceLevel.cssClass || ''}`}>
-                <div className={CSS_CLASSES.AGENDA_RESOURCE_NAME} title={resourceName}>
-                    {resourceHeader ? resourceHeader({ resourceData: resourceLevel.resourceData, resource: resourceLevel.resource }) : (
-                        <div className={CSS_CLASSES.ELLIPSIS}>{resourceName}</div>
-                    )}
+                <div
+                    className={CSS_CLASSES.AGENDA_RESOURCE_NAME}
+                    data-resource-key={resourceLevel.groupOrder?.join('|')}
+                    {...(showNativeTitle ? { title: resourceName } : {})}
+                >
+                    <div className={CSS_CLASSES.AGENDA_RESOURCE_HEADER_CONTENT}>
+                        {resourceHeader ? resourceHeader({ resourceData: resourceLevel.resourceData, resource: resourceLevel.resource }) : (
+                            <div className={CSS_CLASSES.ELLIPSIS}>{resourceName}</div>
+                        )}
+                    </div>
                 </div>
                 <div className={CSS_CLASSES.AGENDA_EVENTS_CONTAINER}>
                     {events.length > 0 ? (
@@ -69,10 +76,16 @@ export const AgendaResourceRowByDate: FC<AgendaResourceRowByDateProps> = ({
 
     return (
         <div className={`${CSS_CLASSES.AGENDA_RESOURCE_ROW} ${CSS_CLASSES.AGENDA_RESOURCE_ROW_BRANCH} ${resourceLevel.cssClass || ''}`}>
-            <div className={CSS_CLASSES.AGENDA_RESOURCE_NAME} title={resourceName}>
-                {resourceHeader ? resourceHeader({ resourceData: resourceLevel.resourceData, resource: resourceLevel.resource }) : (
-                    <div className={CSS_CLASSES.ELLIPSIS}>{resourceName}</div>
-                )}
+            <div
+                className={CSS_CLASSES.AGENDA_RESOURCE_NAME}
+                data-resource-key={resourceLevel.groupOrder?.join('|')}
+                {...(showNativeTitle ? { title: resourceName } : {})}
+            >
+                <div className={CSS_CLASSES.AGENDA_RESOURCE_HEADER_CONTENT}>
+                    {resourceHeader ? resourceHeader({ resourceData: resourceLevel.resourceData, resource: resourceLevel.resource }) : (
+                        <div className={CSS_CLASSES.ELLIPSIS}>{resourceName}</div>
+                    )}
+                </div>
             </div>
             <div className={CSS_CLASSES.AGENDA_RESOURCE_CHILDREN}>
                 {resourceLevel.children.map((child: ResourceLevel) => (
@@ -89,3 +102,4 @@ export const AgendaResourceRowByDate: FC<AgendaResourceRowByDateProps> = ({
 };
 
 AgendaResourceRowByDate.displayName = 'AgendaResourceRowByDate';
+

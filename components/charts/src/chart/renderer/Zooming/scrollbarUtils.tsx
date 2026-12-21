@@ -1,11 +1,11 @@
 import { JSX, useEffect, useState } from 'react';
-import { AxisModel, Chart, ChartAxisLayout, Rect } from '../../chart-area/chart-interfaces';
+import { AxisModel, Chart, ChartAxisLayout, LazyLoadRange, LazyLoadScrollbarState, Rect } from '../../chart-area/chart-interfaces';
 import { redrawOnZooming } from './zooming';
 import { minMax } from '../../utils/helper';
 import { useLayout } from '../../layout/LayoutContext';
-import { Orientation, ScrollbarPosition } from '../../base/enum';
+import { AxisValueType, Orientation, ScrollbarPosition } from '../../base/enum';
 import { useRegisterAxisRender, useRegisterSeriesRender } from '../../hooks/useClipRect';
-import { ChartScrollbarProps } from '../../base/interfaces';
+import { ChartScrollEvent, ChartScrollRangeProps, ChartScrollbarProps } from '../../base/interfaces';
 
 /**
  * The minimum allowable size of the scrollbar thumb.
@@ -96,6 +96,11 @@ interface ScrollbarDragState {
      * The thumb offset position when the drag operation began.
      */
     startThumbOffset: number;
+
+    /**
+     * Indicates whether the requested lazy-loading range changed during the interaction.
+     */
+    isRangeChanged: boolean;
 }
 
 /**
@@ -141,11 +146,15 @@ export const ChartScrollbarsRenderer: React.FC<ChartScrollbarProps> = (): JSX.El
     if (phase !== 'rendering') { return null; }
 
     const chart: Chart = layoutRef.current.chart as Chart;
-    if (chart.zoomSettings?.enableScrollbar !== true) { return null; }
+    const hasLazyScrollbar: boolean = chart.axisCollection.some((axis: AxisModel) =>
+        axis.isLazyLoad === true
+    );
+    if (chart.zoomSettings?.enableScrollbar !== true && !hasLazyScrollbar) { return null; }
     const globalScrollbars: ('Top' | 'Bottom' | 'Left' | 'Right')[] = [];
     const axisScrollbars: AxisModel[] = [];
 
     chart.axisCollection.forEach((axis: AxisModel) => {
+        if (!shouldAllocateScrollbarSpace(chart, axis)) { return; }
         const scrollbarPosition: ScrollbarPosition = axis.scrollbarSettings?.position as ScrollbarPosition;
         if (scrollbarPosition === 'Top' || scrollbarPosition === 'Bottom' || scrollbarPosition === 'Left' || scrollbarPosition === 'Right') {
             // Global scrollbars - only add first instance of each position
@@ -183,10 +192,19 @@ export const ChartScrollbarsRenderer: React.FC<ChartScrollbarProps> = (): JSX.El
         chart.delayRedraw = false;
 
         const chartId: string = chart.element.id;
+        if (axis.isLazyLoad && axis.lazyLoadScrollbarState) {
+            axis.lazyLoadScrollbarState.previousRange = { ...axis.lazyLoadScrollbarState.currentRange };
+            const scrollStartArgs: ChartScrollEvent | null = createLazyScrollEvent(axis);
+            if (scrollStartArgs) {
+                chart.chartProps?.onScrollStart?.(scrollStartArgs);
+            }
+        }
         dragStateByChart.set(chartId, {
-            axis, chart, mode: mode, startPointerPixel: orientation === 'Horizontal' ? pointerEvent.clientX : pointerEvent.clientY,
-            startZoomPosition: axis.zoomPosition as number, trackLength, thumbLength,
-            startThumbOffset: calculateThumbOffset(trackLength, thumbLength, axis, chart.enableRtl)
+            axis, chart, mode: mode,
+            startPointerPixel: orientation === 'Horizontal' ? pointerEvent.clientX : pointerEvent.clientY,
+            startZoomPosition: getScrollbarZoomPosition(axis), trackLength, thumbLength,
+            startThumbOffset: calculateThumbOffset(trackLength, thumbLength, axis, chart.enableRtl),
+            isRangeChanged: false
         });
 
         (chart.element).addEventListener('pointermove', handleThumbDragMove);
@@ -213,7 +231,7 @@ export const ChartScrollbarsRenderer: React.FC<ChartScrollbarProps> = (): JSX.El
         if (mode === 'thumb') {
             const movableSpace: number = trackLength - startThumbLength;
 
-            const zoomFactor: number = axis.zoomFactor as number;
+            const zoomFactor: number = getScrollbarZoomFactor(axis);
             const maxZoomPosition: number = 1 - zoomFactor;
             if (maxZoomPosition <= 0) {
                 return;
@@ -239,8 +257,21 @@ export const ChartScrollbarsRenderer: React.FC<ChartScrollbarProps> = (): JSX.El
                 newlyNormalizedPosition = 1 - newlyNormalizedPosition;
             }
 
-            axis.zoomPosition = minMax(newlyNormalizedPosition * maxZoomPosition, 0, maxZoomPosition);
-
+            const newZoomPosition: number = minMax(
+                newlyNormalizedPosition * maxZoomPosition, 0, maxZoomPosition
+            );
+            if (axis.isLazyLoad && axis.lazyLoadScrollbarState) {
+                const hasRangeChanged: boolean = updateLazyLoadRange(axis, zoomFactor, newZoomPosition);
+                if (!hasRangeChanged) { return; }
+                state.isRangeChanged = true;
+                const scrollChangedArgs: ChartScrollEvent | null = createLazyScrollEvent(axis);
+                if (scrollChangedArgs) {
+                    chart.chartProps?.onScrollChanged?.(scrollChangedArgs);
+                }
+                triggerScrollbarRender(chart.element.id);
+                return;
+            }
+            axis.zoomPosition = newZoomPosition;
             triggerScrollbarRender(chart.element.id);
 
             const plot: Rect = chart.chartAxislayout?.seriesClipRect;
@@ -284,9 +315,22 @@ export const ChartScrollbarsRenderer: React.FC<ChartScrollbarProps> = (): JSX.El
             normalizedPosition = 1 - normalizedPosition;
         }
 
+        const newZoomPosition: number = minMax(
+            normalizedPosition * (1 - newZoomFactor), 0, 1 - newZoomFactor
+        );
+        if (axis.isLazyLoad && axis.lazyLoadScrollbarState) {
+            const hasRangeChanged: boolean = updateLazyLoadRange(axis, newZoomFactor, newZoomPosition);
+            if (!hasRangeChanged) { return; }
+            state.isRangeChanged = true;
+            const scrollChangedArgs: ChartScrollEvent | null = createLazyScrollEvent(axis);
+            if (scrollChangedArgs) {
+                chart.chartProps?.onScrollChanged?.(scrollChangedArgs);
+            }
+            triggerScrollbarRender(chart.element.id);
+            return;
+        }
         axis.zoomFactor = newZoomFactor;
-        axis.zoomPosition = minMax(normalizedPosition * (1 - newZoomFactor), 0, 1 - newZoomFactor);
-
+        axis.zoomPosition = newZoomPosition;
         triggerScrollbarRender(chart.element.id);
 
         chart.isGestureZooming = true;
@@ -299,19 +343,30 @@ export const ChartScrollbarsRenderer: React.FC<ChartScrollbarProps> = (): JSX.El
     };
 
     const handleThumbDragEnd: () => void = (): void => {
-        let state: ScrollbarDragState | undefined;
-        dragStateByChart.forEach((currentState: ScrollbarDragState) => { state = currentState; });
+        // Direct map lookup using the chart id from the closure. The previous
+        // forEach-based scan was unsafe in multi-chart dashboards: the wrong
+        // chart's state could be picked up when several drag sessions overlap.
+        const chartId: string = chart.element.id;
+        const state: ScrollbarDragState | undefined = dragStateByChart.get(chartId);
         if (!state) { return; }
-        const chart: Chart = state.chart;
-        const chartId: string = state.chart.element.id;
-        chart.isChartDrag = false;
-        chart.startPanning = false;
-        chart.disableTrackTooltip = false;
-        chart.isScrollbarThumbDrag = false;
-        chart.pendingGestureEnd = true;
+        const dragChart: Chart = state.chart;
+        dragChart.isChartDrag = false;
+        dragChart.startPanning = false;
+        dragChart.disableTrackTooltip = false;
+        dragChart.isScrollbarThumbDrag = false;
+        dragChart.pendingGestureEnd = true;
+        if (state.axis.isLazyLoad && state.axis.lazyLoadScrollbarState && state.isRangeChanged) {
+            const scrollEndArgs: ChartScrollEvent | null = createLazyScrollEvent(state.axis);
+            if (scrollEndArgs) {
+                dragChart.chartProps?.onScrollEnd?.(scrollEndArgs);
+            }
+            state.axis.lazyLoadScrollbarState.previousRange = {
+                ...state.axis.lazyLoadScrollbarState.currentRange
+            };
+        }
         dragStateByChart.delete(chartId);
-        chart.element.removeEventListener('pointermove', handleThumbDragMove);
-        chart.isScrollbarThumbDrag = false;
+        dragChart.element.removeEventListener('pointermove', handleThumbDragMove);
+        dragChart.isScrollbarThumbDrag = false;
     };
 
     return (
@@ -385,6 +440,241 @@ export function triggerScrollbarRender(chartId: string): void {
 function clampToUnitRange(value: number): number { return isFinite(value) ? Math.max(0, Math.min(1, value)) : 0; }
 
 /**
+ * Resolves the zoom factor used only for scrollbar thumb geometry.
+ *
+ * @param {AxisModel} axis - The axis associated with the scrollbar.
+ * @returns {number} The normalized scrollbar zoom factor.
+ * @private
+ */
+function getScrollbarZoomFactor(axis: AxisModel): number {
+    return axis.isLazyLoad && axis.lazyLoadScrollbarState
+        ? axis.lazyLoadScrollbarState.zoomFactor
+        : axis.zoomFactor as number;
+}
+
+/**
+ * Resolves the zoom position used only for scrollbar thumb geometry.
+ *
+ * @param {AxisModel} axis - The axis associated with the scrollbar.
+ * @returns {number} The normalized scrollbar zoom position.
+ * @private
+ */
+function getScrollbarZoomPosition(axis: AxisModel): number {
+    return axis.isLazyLoad && axis.lazyLoadScrollbarState
+        ? axis.lazyLoadScrollbarState.zoomPosition
+        : axis.zoomPosition as number;
+}
+
+/**
+ * Converts an internal lazy range to the public callback range.
+ *
+ * @param {AxisModel} axis - Axis associated with the range.
+ * @param {LazyLoadRange} range - Internal numeric range.
+ * @returns {ChartScrollRangeProps} Public scroll range.
+ * @private
+ */
+function getPublicScrollRange(axis: AxisModel, range: LazyLoadRange): ChartScrollRangeProps {
+    return axis.valueType === 'DateTime' ? {
+        minimum: new Date(range.minimum),
+        maximum: new Date(range.maximum)
+    } : {
+        minimum: range.minimum,
+        maximum: range.maximum
+    };
+}
+
+/**
+ * Creates lazy-loading scrollbar event arguments.
+ *
+ * @param {AxisModel} axis - Axis associated with the interaction.
+ * @returns {ChartScrollEvent | null} Scroll event arguments when lazy state exists.
+ * @private
+ */
+function createLazyScrollEvent(axis: AxisModel): ChartScrollEvent | null {
+    const state: LazyLoadScrollbarState | undefined = axis.lazyLoadScrollbarState;
+    if (!state) { return null; }
+    return {
+        axisValueType: axis.valueType as AxisValueType,
+        axisName: axis.name as string,
+        previousRange: getPublicScrollRange(axis, state.previousRange),
+        currentRange: getPublicScrollRange(axis, state.currentRange),
+        zoomFactor: state.zoomFactor,
+        zoomPosition: state.zoomPosition
+    };
+}
+
+/**
+ * Resolves the values announced by a scrollbar thumb.
+ *
+ * @param {AxisModel} axis - Axis associated with the scrollbar.
+ * @returns {object} Accessible range values and text.
+ * @private
+ */
+function getScrollbarAccessibilityValues(axis: AxisModel): {
+    minimum: number;
+    maximum: number;
+    current: number;
+} {
+    const state: LazyLoadScrollbarState | undefined = axis.isLazyLoad ? axis.lazyLoadScrollbarState : undefined;
+    const minimum: number = state?.totalRange.minimum ?? axis.actualRange?.minimum ?? 0;
+    const maximum: number = state?.totalRange.maximum ?? axis.actualRange?.maximum ?? 1;
+    const current: number = minMax(
+        state?.currentRange.minimum ?? axis.visibleRange?.minimum ?? minimum,
+        minimum,
+        maximum
+    );
+    return {
+        minimum,
+        maximum,
+        current
+    };
+}
+
+/**
+ * Handles keyboard navigation for a scrollbar thumb.
+ *
+ * @param {KeyboardEvent} event - Keyboard event.
+ * @param {AxisModel} axis - Axis associated with the scrollbar.
+ * @param {Chart} chart - Chart containing the scrollbar.
+ * @param {'Horizontal' | 'Vertical'} orientation - Scrollbar orientation.
+ * @returns {void}
+ * @private
+ */
+function handleScrollbarKeyDown(
+    event: React.KeyboardEvent<SVGRectElement>,
+    axis: AxisModel,
+    chart: Chart,
+    orientation: 'Horizontal' | 'Vertical'
+): void {
+    const zoomFactor: number = getScrollbarZoomFactor(axis);
+    const currentPosition: number = getScrollbarZoomPosition(axis);
+    const maxPosition: number = 1 - zoomFactor;
+    let newPosition: number = currentPosition;
+    let direction: number = 0;
+    let pageStep: boolean = false;
+    switch (event.key) {
+    case 'ArrowRight':
+        if (orientation === 'Horizontal') { direction = 1; }
+        break;
+    case 'ArrowLeft':
+        if (orientation === 'Horizontal') { direction = -1; }
+        break;
+    case 'ArrowDown':
+        if (orientation === 'Vertical') { direction = 1; }
+        break;
+    case 'ArrowUp':
+        if (orientation === 'Vertical') { direction = -1; }
+        break;
+    case 'PageDown':
+        direction = 1;
+        pageStep = true;
+        break;
+    case 'PageUp':
+        direction = -1;
+        pageStep = true;
+        break;
+    case 'Home':
+        newPosition = 0;
+        break;
+    case 'End':
+        newPosition = maxPosition;
+        break;
+    default:
+        return;
+    }
+
+    event.preventDefault();
+    event.stopPropagation();
+    if (direction !== 0) {
+        if (axis.isAxisInverse || (chart.enableRtl && orientation === 'Horizontal')) {
+            direction *= -1;
+        }
+        const step: number = pageStep ? zoomFactor : Math.min(zoomFactor / 10, maxPosition);
+        newPosition = currentPosition + direction * step;
+    }
+    newPosition = minMax(newPosition, 0, maxPosition);
+    if (newPosition === currentPosition) { return; }
+
+    if (axis.isLazyLoad && axis.lazyLoadScrollbarState) {
+        const state: LazyLoadScrollbarState = axis.lazyLoadScrollbarState;
+        state.previousRange = { ...state.currentRange };
+        const scrollStartArgs: ChartScrollEvent | null = createLazyScrollEvent(axis);
+        if (scrollStartArgs) {
+            chart.chartProps?.onScrollStart?.(scrollStartArgs);
+        }
+        if (!updateLazyLoadRange(axis, zoomFactor, newPosition)) { return; }
+        const scrollChangedArgs: ChartScrollEvent | null = createLazyScrollEvent(axis);
+        if (scrollChangedArgs) {
+            chart.chartProps?.onScrollChanged?.(scrollChangedArgs);
+            chart.chartProps?.onScrollEnd?.(scrollChangedArgs);
+        }
+        state.previousRange = { ...state.currentRange };
+        triggerScrollbarRender(chart.element.id);
+        return;
+    }
+
+    axis.zoomPosition = newPosition;
+    redrawOnZooming(chart, true, true);
+}
+
+/**
+ * Updates the requested lazy range from normalized scrollbar state.
+ *
+ * @param {AxisModel} axis - Lazy-loading axis to update.
+ * @param {number} zoomFactor - Normalized thumb size.
+ * @param {number} zoomPosition - Normalized thumb position.
+ * @returns {void}
+ * @private
+ */
+function updateLazyLoadRange(axis: AxisModel, zoomFactor: number, zoomPosition: number): boolean {
+    const state: LazyLoadScrollbarState | undefined = axis.lazyLoadScrollbarState;
+    if (!state) { return false; }
+    const isPointsMode: boolean = (axis.valueType === 'Double' || axis.valueType === 'Logarithmic') &&
+        typeof axis.scrollbarSettings?.pointsLength === 'number';
+    const factor: number = minMax(zoomFactor, 0, 1);
+    const position: number = minMax(zoomPosition, 0, 1 - factor);
+    const rangeDelta: number = state.totalRange.delta * factor;
+    let minimum: number = state.totalRange.minimum + (state.totalRange.delta * position);
+    let maximum: number = minimum + rangeDelta;
+    if (maximum > state.totalRange.maximum) {
+        maximum = state.totalRange.maximum;
+        minimum = Math.max(state.totalRange.minimum, maximum - rangeDelta);
+    }
+    // Capture the pre-snap minimum so state.zoomPosition can track the user's
+    // drag input exactly. The scrollbar thumb position must follow the pointer;
+    // only the data window (state.currentRange) needs integer boundaries in
+    // Points mode.
+    const preSnapMinimum: number = minimum;
+    if (isPointsMode) {
+        // Discrete indices: snap the data window to whole points so the requested
+        // range never asks for a fractional slice of the underlying data source.
+        const windowPoints: number = Math.max(1, Math.round(rangeDelta) + 1);
+        minimum = Math.ceil(minimum);
+        maximum = minimum + windowPoints - 1;
+        if (maximum > state.totalRange.maximum) {
+            maximum = state.totalRange.maximum;
+            minimum = Math.max(state.totalRange.minimum, maximum - windowPoints + 1);
+        }
+    }
+    const tolerance: number = Math.max(1e-7, Math.abs(state.totalRange.delta) * 1e-10);
+    const hasChanged: boolean = Math.abs(state.currentRange.minimum - minimum) > tolerance ||
+        Math.abs(state.currentRange.maximum - maximum) > tolerance;
+    if (!hasChanged) { return false; }
+    state.zoomFactor = factor;
+    // Derive the thumb position from the pre-snap value so the scrollbar thumb
+    // tracks the pointer exactly. (preSnapMinimum - totalRange.minimum) / totalRange.delta
+    // is algebraically equal to the input `position` for the standard case.
+    state.zoomPosition = state.totalRange.delta > 0 ?
+        minMax((preSnapMinimum - state.totalRange.minimum) / state.totalRange.delta, 0, 1 - factor) : 0;
+    state.currentRange = {
+        minimum,
+        maximum,
+        delta: maximum - minimum
+    };
+    return true;
+}
+
+/**
  * Calculates the length of the scrollbar thumb based on the track length and zoom factor.
  *
  * Ensures that the thumb length does not fall below the minimum allowed size.
@@ -413,12 +703,12 @@ function getThumbLength(trackLength: number, zoomFactor: number): number {
  */
 function calculateThumbOffset(trackLength: number, thumbLength: number, axis: AxisModel, enableRtl: boolean): number {
 
-    const zoomFactor: number = axis.zoomFactor as number;
+    const zoomFactor: number = getScrollbarZoomFactor(axis);
     const maxZoomPosition: number = 1 - zoomFactor;
     if (maxZoomPosition <= 0) { return 0; }
 
     // Normalize zoomPosition from data-space → thumb-space
-    let position: number = (axis.zoomPosition as number) / maxZoomPosition;
+    let position: number = getScrollbarZoomPosition(axis) / maxZoomPosition;
     if (axis.isAxisInverse) { position = 1 - position; }
     if (enableRtl && axis.orientation === 'Horizontal') { position = 1 - position; }
     const movable: number = trackLength - thumbLength;
@@ -454,8 +744,8 @@ function handleTrackClick(pointerEvent: React.PointerEvent<SVGRectElement>, axis
     const clickPosition: number = orientation === 'Horizontal' ? pointerEvent.clientX - rect.left : pointerEvent.clientY - rect.top;
 
     const clickedBeforeThumb: boolean = clickPosition < thumbOffset;
-    const zoomFactor: number = axis.zoomFactor as number;
-    const currentPosition: number = axis.zoomPosition as number;
+    const zoomFactor: number = getScrollbarZoomFactor(axis);
+    const currentPosition: number = getScrollbarZoomPosition(axis);
 
     let shouldDecrease: boolean = clickedBeforeThumb;
     if (axis.isAxisInverse) { shouldDecrease = !shouldDecrease; }
@@ -463,6 +753,23 @@ function handleTrackClick(pointerEvent: React.PointerEvent<SVGRectElement>, axis
     let newPosition: number = shouldDecrease ? currentPosition - zoomFactor : currentPosition + zoomFactor;
 
     newPosition = minMax(newPosition, 0, 1 - zoomFactor);
+    if (axis.isLazyLoad && axis.lazyLoadScrollbarState) {
+        axis.lazyLoadScrollbarState.previousRange = { ...axis.lazyLoadScrollbarState.currentRange };
+        const scrollStartArgs: ChartScrollEvent | null = createLazyScrollEvent(axis);
+        if (scrollStartArgs) {
+            chart.chartProps?.onScrollStart?.(scrollStartArgs);
+        }
+        const hasRangeChanged: boolean = updateLazyLoadRange(axis, zoomFactor, newPosition);
+        if (!hasRangeChanged) { return; }
+        const scrollChangedArgs: ChartScrollEvent | null = createLazyScrollEvent(axis);
+        if (scrollChangedArgs) {
+            chart.chartProps?.onScrollChanged?.(scrollChangedArgs);
+            chart.chartProps?.onScrollEnd?.(scrollChangedArgs);
+        }
+        axis.lazyLoadScrollbarState.previousRange = { ...axis.lazyLoadScrollbarState.currentRange };
+        triggerScrollbarRender(chart.element.id);
+        return;
+    }
     axis.zoomPosition = newPosition;
     chart.isChartDrag = true;
     chart.startPanning = true;
@@ -493,13 +800,11 @@ export function drawVerticalScrollbar(axis: AxisModel, chart: Chart, rect: Rect,
                                           thumbLength: number, orientation: 'Horizontal' | 'Vertical'
                                       ) => void
 ): JSX.Element | null {
-    const zoomFactor: number = axis.zoomFactor as number;
-    const zoomPosition: number = axis.zoomPosition as number;
-
+    const zoomFactor: number = getScrollbarZoomFactor(axis);
+    const zoomPosition: number = getScrollbarZoomPosition(axis);
     const isAxisZoomed: boolean = zoomFactor < 1 || (zoomFactor === 1 && zoomPosition !== 0);
-
-
-    if (!chart.zoomSettings?.enableScrollbar || axis.scrollbarSettings?.enable === false ||
+    const isScrollbarEnabled: boolean = axis.isLazyLoad === true || chart.zoomSettings?.enableScrollbar === true;
+    if (!isScrollbarEnabled || axis.scrollbarSettings?.enable === false ||
         (axis.scrollbarThickness as number) <= 0 || !isAxisZoomed) { return null; }
 
     const scrollbarThickness: number = axis.scrollbarThickness as number;
@@ -508,8 +813,13 @@ export function drawVerticalScrollbar(axis: AxisModel, chart: Chart, rect: Rect,
     const scrollbarRect: Rect = rect && rect.width > 0 && rect.height > 0 ? rect : axis.updatedRect;
 
     const trackHeight: number = scrollbarRect.height;
-    const thumbHeight: number = getThumbLength(trackHeight, axis.zoomFactor as number);
+    const thumbHeight: number = getThumbLength(trackHeight, zoomFactor);
     const thumbOffset: number = calculateThumbOffset(trackHeight, thumbHeight, axis, chart.enableRtl);
+    const accessibilityValues: {
+        minimum: number;
+        maximum: number;
+        current: number;
+    } = getScrollbarAccessibilityValues(axis);
 
     // Determine if this is a global scrollbar (by checking position)
     const isGlobalScrollbar: boolean = axis.scrollbarSettings?.position === 'Left' ||
@@ -561,6 +871,13 @@ export function drawVerticalScrollbar(axis: AxisModel, chart: Chart, rect: Rect,
             <rect
                 key={`${axis.name}_thumb`}
                 data-is-thumb="true"
+                role="scrollbar"
+                tabIndex={0}
+                aria-label={`${axis.titleStyle?.text || axis.name} scrollbar`}
+                aria-controls={`${chart.element.id}_svg`}
+                aria-valuemin={accessibilityValues.minimum}
+                aria-valuemax={accessibilityValues.maximum}
+                aria-valuenow={accessibilityValues.current}
                 x={thumbX}
                 y={thumbOffset}
                 width={scrollbarThickness - 2}
@@ -569,6 +886,9 @@ export function drawVerticalScrollbar(axis: AxisModel, chart: Chart, rect: Rect,
                 fill={axis.scrollbarSettings?.thumbColor ?? chart.themeStyle.scrollbarThumbColor}
                 cursor="grab"
                 style={{ pointerEvents: 'all' }}
+                onKeyDown={(e: React.KeyboardEvent<SVGRectElement>) =>
+                    handleScrollbarKeyDown(e, axis, chart, 'Vertical')
+                }
                 onPointerDown={(e: React.PointerEvent<SVGGraphicsElement>) =>
                     startThumbDrag?.(e, axis, chart, trackHeight, thumbHeight, 'Vertical')
                 }
@@ -644,12 +964,11 @@ export function drawHorizontalScrollbar(axis: AxisModel, chart: Chart, rect: Rec
                                             thumbLength: number, orientation: 'Horizontal' | 'Vertical'
                                         ) => void
 ): JSX.Element | null {
-    const zoomFactor: number = axis.zoomFactor as number;
-    const zoomPosition: number = axis.zoomPosition as number;
-
+    const zoomFactor: number = getScrollbarZoomFactor(axis);
+    const zoomPosition: number = getScrollbarZoomPosition(axis);
     const isAxisZoomed: boolean = zoomFactor < 1 || (zoomFactor === 1 && zoomPosition !== 0);
-
-    if (!chart.zoomSettings?.enableScrollbar || axis.scrollbarSettings?.enable === false ||
+    const isScrollbarEnabled: boolean = axis.isLazyLoad === true || chart.zoomSettings?.enableScrollbar === true;
+    if (!isScrollbarEnabled || axis.scrollbarSettings?.enable === false ||
         (axis.scrollbarThickness as number) <= 0 || !isAxisZoomed) { return null; }
 
     const thickness: number = axis.scrollbarThickness as number;
@@ -658,8 +977,13 @@ export function drawHorizontalScrollbar(axis: AxisModel, chart: Chart, rect: Rec
     const scrollbarRect: Rect = rect && rect.width > 0 && rect.height > 0 ? rect : axis.updatedRect;
 
     const trackWidth: number = scrollbarRect.width;
-    const thumbWidth: number = getThumbLength(trackWidth, axis.zoomFactor as number);
+    const thumbWidth: number = getThumbLength(trackWidth, zoomFactor);
     const thumbOffset: number = calculateThumbOffset(trackWidth, thumbWidth, axis, chart.enableRtl);
+    const accessibilityValues: {
+        minimum: number;
+        maximum: number;
+        current: number;
+    } = getScrollbarAccessibilityValues(axis);
 
     // Determine if this is a global scrollbar
     const isGlobalScrollbar: boolean = axis.scrollbarSettings?.position === 'Top' ||
@@ -706,6 +1030,14 @@ export function drawHorizontalScrollbar(axis: AxisModel, chart: Chart, rect: Rec
             <rect
                 key={`${axis.name}_thumb`}
                 data-is-thumb="true"
+                role="scrollbar"
+                tabIndex={0}
+                aria-label={`${axis.titleStyle?.text || axis.name} scrollbar`}
+                aria-controls={`${chart.element.id}_svg`}
+                aria-orientation="horizontal"
+                aria-valuemin={accessibilityValues.minimum}
+                aria-valuemax={accessibilityValues.maximum}
+                aria-valuenow={accessibilityValues.current}
                 x={thumbOffset}
                 y={1}
                 width={thumbWidth}
@@ -714,6 +1046,9 @@ export function drawHorizontalScrollbar(axis: AxisModel, chart: Chart, rect: Rec
                 fill={axis.scrollbarSettings?.thumbColor ?? chart.themeStyle.scrollbarThumbColor}
                 cursor="grab"
                 style={{ pointerEvents: 'all' }}
+                onKeyDown={(e: React.KeyboardEvent<SVGRectElement>) =>
+                    handleScrollbarKeyDown(e, axis, chart, 'Horizontal')
+                }
                 onPointerDown={(e: React.PointerEvent<SVGRectElement>) =>
                     startThumbDrag?.(e, axis, chart, trackWidth, thumbWidth, 'Horizontal')
                 }
@@ -781,11 +1116,12 @@ export function drawHorizontalScrollbar(axis: AxisModel, chart: Chart, rect: Rec
  * @private
  */
 export function shouldAllocateScrollbarSpace(chart: Chart, axis: AxisModel): boolean {
-    const isZoomed: boolean = (axis.zoomFactor as number) < 1 || (axis.zoomPosition as number) > 0;
-    return (isZoomed && chart.zoomSettings?.enableScrollbar === true &&
-        axis.scrollbarSettings?.enable !== false &&
-        (axis.scrollbarThickness as number) > 0
-    );
+    const zoomFactor: number = getScrollbarZoomFactor(axis);
+    const zoomPosition: number = getScrollbarZoomPosition(axis);
+    const isZoomed: boolean = zoomFactor < 1 || zoomPosition > 0;
+    const isScrollbarEnabled: boolean = axis.isLazyLoad === true || chart.zoomSettings?.enableScrollbar === true;
+    return isZoomed && isScrollbarEnabled && axis.scrollbarSettings?.enable !== false &&
+        (axis.scrollbarThickness as number) > 0;
 }
 
 /**

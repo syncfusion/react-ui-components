@@ -26,6 +26,92 @@ export type AccordionValue = Array<AccordionPanelValue>;
 export type RenderMode = 'All' | 'Retained' | 'Active';
 
 /**
+ * Specifies the transform effect applied when a panel's content opens.
+ *
+ */
+export type AccordionExpandEffect = 'None' | 'SlideDown';
+
+/**
+ * Specifies the transform effect applied when a panel's content closes.
+ *
+ */
+export type AccordionCollapseEffect = 'None' | 'SlideUp';
+
+/**
+ * Specifies the animation settings applied when a panel's content opens.
+ *
+ */
+export interface AccordionExpandTransitionProps {
+    /**
+     * Specifies the transform effect shown when the content opens.
+     *
+     * @default 'SlideDown'
+     */
+    effect?: AccordionExpandEffect;
+
+    /**
+     * Specifies the time duration in milliseconds for the transform animation.
+     *
+     * @default 400
+     */
+    duration?: number;
+
+    /**
+     * Specifies the easing effect applied during the transform animation.
+     *
+     * @default 'ease'
+     */
+    easing?: string;
+}
+
+/**
+ * Specifies the animation settings applied when a panel's content closes.
+ *
+ */
+export interface AccordionCollapseTransitionProps {
+    /**
+     * Specifies the transform effect shown when the content closes.
+     *
+     * @default 'SlideUp'
+     */
+    effect?: AccordionCollapseEffect;
+
+    /**
+     * Specifies the time duration in milliseconds for the transform animation.
+     *
+     * @default 400
+     */
+    duration?: number;
+
+    /**
+     * Specifies the easing effect applied during the transform animation.
+     *
+     * @default 'ease'
+     */
+    easing?: string;
+}
+
+/**
+ * Specifies the animation settings applied to a panel's content transitions.
+ *
+ */
+export interface AccordionAnimationProps {
+    /**
+     * Specifies the animation settings applied when the content opens.
+     *
+     * @default { effect: 'SlideDown', duration: 400, easing: 'ease' }
+     */
+    expand?: AccordionExpandTransitionProps;
+
+    /**
+     * Specifies the animation settings applied when the content closes.
+     *
+     * @default { effect: 'SlideUp', duration: 400, easing: 'ease' }
+     */
+    collapse?: AccordionCollapseTransitionProps;
+}
+
+/**
  * Specifies the value change event detail.
  *
  */
@@ -110,6 +196,13 @@ export interface UseAccordionOptions extends AccordionBaseOptions {
  * @private
  */
 export interface AccordionProps extends UseAccordionOptions {
+
+    /**
+     * Specifies the animation settings applied to panel content open/close transitions.
+     *
+     * @default { expand: { effect: 'SlideDown', duration: 400, easing: 'ease' }, collapse: { effect: 'SlideUp', duration: 400, easing: 'ease' } }
+     */
+    animation?: AccordionAnimationProps;
 
     /**
      * Specifies whether built-in theme classes are suppressed.

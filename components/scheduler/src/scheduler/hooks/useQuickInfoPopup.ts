@@ -107,7 +107,11 @@ export const usePopup: (
         onClose?.();
     }, [onClose]);
 
-    useEscapeKey(handleClose);
+    // Escape closes only an open popup, so onClose does not fire for a popup that is already closed.
+    const handleEscape: () => void = useCallback((): void => {
+        if (visible) { handleClose(); }
+    }, [visible, handleClose]);
+    useEscapeKey(handleEscape);
 
     useEffect(() => {
         if (target) {
@@ -213,15 +217,15 @@ export const usePopup: (
  * Legacy hook to handle Escape key press for popups
  * This is exported directly from usePopup.ts for backward compatibility
  *
- * @param {Function} onClose Callback to execute on Escape key press
+ * @param {Function} onClose Callback to execute on Escape key press; receives the native keydown event
  * @returns {void} No return value
  * @private
  */
-export const useEscapeKey: (onClose: () => void) => void = (onClose: () => void): void => {
+export const useEscapeKey: (onClose: (event: KeyboardEvent) => void) => void = (onClose: (event: KeyboardEvent) => void): void => {
     useEffect(() => {
         const handleEscKey: (event: KeyboardEvent) => void = (event: KeyboardEvent): void => {
             if (event.key === 'Escape') {
-                onClose();
+                onClose(event);
             }
         };
 
@@ -259,6 +263,9 @@ export const useFocusTrap: (isOpen: boolean) => RefObject<HTMLDivElement> = (isO
             const lastEle: Element = focusableElements[focusableElements.length - 1];
 
             const handleTabKey: (e: KeyboardEvent) => void = (e: KeyboardEvent): void => {
+                if (e.key !== 'Tab') {
+                    return;
+                }
                 if (lastEle && document?.activeElement === lastEle && !e.shiftKey) {
                     e.preventDefault();
                     (firstEle as HTMLElement).focus();

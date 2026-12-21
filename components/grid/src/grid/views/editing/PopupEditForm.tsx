@@ -4,6 +4,7 @@ import { Dialog, IDialog } from '@syncfusion/react-popups/src/dialog/index';
 import { Button } from '@syncfusion/react-buttons/src/button/button';
 import { ICheckbox } from '@syncfusion/react-buttons/src/check-box/check-box';
 import { useGridComputedProvider, useGridMutableProvider } from '../../contexts';
+import { useAdaptiveDialogConfig } from '../../hooks/useAdaptiveDialogConfig';
 import { ValidationTooltips } from '../editing/ValidationTooltips';
 import { handleFieldBlurFn, handleFieldChangeFn, internalDataFn } from '../editing/InlineEditForm';
 import { EditCell } from '../editing/EditCell';
@@ -20,6 +21,8 @@ import { getObject } from '../../utils/utils';
 import { IDatePicker } from '@syncfusion/react-calendars/src/datepicker/datepicker';
 import { IDropDownList } from '@syncfusion/react-dropdowns/src/drop-down-list/drop-down-list';
 import { useFormValidationRules } from '../../hooks/useFormValidationRules';
+import type { AdaptiveModuleType } from '../../types/adaptive.interfaces';
+import { Color } from '@syncfusion/react-base/src/enums';
 
 // CSS class names for popup edit form
 const POPUP_EDIT_CLASS: string = 'sf-grid-popup-edit';
@@ -30,6 +33,18 @@ const EDIT_FORM_CLASS: string = 'sf-grid-edit-form';
 const EDIT_TABLE_CLASS: string = 'sf-grid-edit-table';
 const DATE_WRAPPER_CLASS: string = 'sf-date-wrapper';
 const DATEPICKER_CLASS: string = 'sf-datepicker';
+
+/**
+ * Whether any form field has been touched (blurred after interaction), so
+ * validation feedback only appears after user interaction or a submit attempt.
+ *
+ * @param {FormState} state - Current form state from the Form component.
+ * @returns {boolean} True when at least one field has been touched.
+ */
+const hasTouchedField: (state: FormState) => boolean = (state: FormState): boolean => {
+    const touched: Record<string, boolean> = state.touched ?? {};
+    return Object.values(touched).some((isTouched: boolean) => isTouched);
+};
 
 /**
  * PopupEditForm component renders a modal dialog for editing grid records with form validation.
@@ -43,7 +58,10 @@ export const PopupEditForm: React.ForwardRefExoticComponent<React.RefAttributes<
     memo(forwardRef((_props: {}, ref: React.ForwardedRef<InlineEditFormRef<Record<string, unknown>>>) => {
 
         const { id, serviceLocator, getPrimaryKeyFieldNames, columns } = useGridComputedProvider<Record<string, unknown>>();
-        const { cssClass, editModule } = useGridMutableProvider<Record<string, unknown>>();
+        const { isAdaptive: isAdaptiveDialog, dialogStyle, dialogTarget } = useAdaptiveDialogConfig();
+        const adaptiveFirstButtonRef: React.RefObject<HTMLElement> = useRef<HTMLElement>(null);
+        const { cssClass, editModule, adaptiveModule } = useGridMutableProvider<Record<string, unknown>>();
+        const AdaptiveDialogShell: AdaptiveModuleType['AdaptiveDialogShell'] = adaptiveModule?.AdaptiveDialogShell;
         const formatter: IValueFormatter = serviceLocator?.getService<IValueFormatter>('valueFormatter');
         const { editSettings, editData, originalData, editRowIndex, validationErrors, updateEditData } = editModule;
         const primaryKey: string = getPrimaryKeyFieldNames?.()[0];
@@ -213,6 +231,29 @@ export const PopupEditForm: React.ForwardRefExoticComponent<React.RefAttributes<
             return internalData as Record<string, unknown>;
         }, [internalData]);
 
+        const popupOnClose: IDialog['onClose'] = editSettings.popupSettings?.onClose;
+        const handlePopupClose: IDialog['onClose'] = (event: React.SyntheticEvent | React.KeyboardEvent | undefined) => {
+            const target: Element | null = event?.target instanceof Element ? event.target : null;
+            const isCloseIcon: boolean = !!target?.closest('.sf-dlg-closeicon-btn');
+            const isEscape: boolean = event?.type === 'keydown' && (event as React.KeyboardEvent).key === 'Escape';
+
+            if (editSettings.mode === 'Popup' && (isCloseIcon || isEscape)) {
+                event?.stopPropagation();
+                editModule.cancelDataChanges();
+            }
+            popupOnClose?.(event);
+        };
+
+        const handlePopupCancel: React.MouseEventHandler<HTMLButtonElement> = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
+            event.stopPropagation();
+            editModule.cancelDataChanges();
+        }, [editModule]);
+
+        const handlePopupSave: React.MouseEventHandler<HTMLButtonElement> = useCallback((event: React.MouseEvent<HTMLButtonElement>) => {
+            event.stopPropagation();
+            void editModule.saveDataChanges();
+        }, [editModule]);
+
         /**
          * Creates popup template element from editSettings when custom template mode is enabled.
          */
@@ -238,6 +279,84 @@ export const PopupEditForm: React.ForwardRefExoticComponent<React.RefAttributes<
         }), [validateForm, getEditCells, getFormElement, getCurrentData, formState,
             editCellRefs.current, formRef.current, rowRef]);
 
+        if (isAdaptiveDialog) {
+            // Mobile-style adaptive Add/Edit overlay: Close (left), title (center),
+            // Save (right); the classes keep the existing delegated save/cancel handling.
+            // Compatible popupSettings (className, header, footer, onClose) are honored
+            // while the shell keeps responsive geometry inside the adaptive target.
+            const adaptivePopupSettings: { className?: string; header?: React.ReactNode;
+                footer?: React.ReactNode; onClose?: IDialog['onClose'] } =
+                (editSettings.popupSettings ?? {}) as { className?: string; header?: React.ReactNode;
+                    footer?: React.ReactNode; onClose?: IDialog['onClose'] };
+            const adaptiveClassName: string = [
+                adaptivePopupSettings.className,
+                cssClass,
+                POPUP_EDIT_CLASS
+            ].filter(Boolean).join(' ');
+            const adaptiveTitle: string = (typeof adaptivePopupSettings.header === 'string' ?
+                adaptivePopupSettings.header : undefined) ??
+                (isAddOperation
+                    ? (localization?.getConstant('addNewRecordLabel') ?? 'Add New Record')
+                    : ((localization?.getConstant('detailsOfLabel') ?? 'Details of') + ' ' + String(editData[`${primaryKey}`] ?? '')));
+            return (
+                <AdaptiveDialogShell
+                    dialogId="_popup_edit_adaptive"
+                    title={adaptiveTitle}
+                    className={adaptiveClassName}
+                    onClose={(): void => {
+                        editModule?.cancelDataChanges?.();
+                        const adaptiveOnClose: IDialog['onClose'] = adaptivePopupSettings.onClose;
+                        adaptiveOnClose?.(undefined);
+                    }}
+                    headerRight={
+                        <Button
+                            ref={adaptiveFirstButtonRef as never}
+                            variant={Variant.Standard}
+                            color={Color.Primary}
+                            className={cssClass ? cssClass + ' ' + POPUP_EDIT_SAVE_CLASS : POPUP_EDIT_SAVE_CLASS}
+                            aria-label={localization?.getConstant('saveButtonLabel')}
+                        >
+                            {localization?.getConstant('saveButtonLabel') ?? 'Save'}
+                        </Button>
+                    }
+                >
+                    {editSettings.mode === 'PopupTemplate' ? popupTemplate : (
+                        <div ref={rowRef}>
+                            <Form
+                                ref={formRef}
+                                rules={formValidationRules}
+                                initialValues={internalData as Record<string, FormValueType>}
+                                validateOnChange={true}
+                                onFormStateChange={(args: FormState) => {
+                                    setFormState(args);
+                                }}
+                                className={EDIT_FORM_CLASS + (cssClass !== '' ? ' ' + cssClass : '')}
+                                id={`grid-edit-form-${editRowIndex}`}
+                                aria-label={`${isAddOperation ? localization?.getConstant('addButtonLabel') : localization?.getConstant('editButtonLabel')} ${localization?.getConstant('recordFormLabel')}`}
+                                role='form'
+                            >
+                                <table
+                                    className={EDIT_TABLE_CLASS}
+                                    role='grid'
+                                >
+                                    {colGroupContent}
+                                    <tbody role='rowgroup'>
+                                        {renderEditFields}
+                                    </tbody>
+                                </table>
+
+                                {formState && (formState.submitted || hasTouchedField(formState)) &&
+                                    Object.keys(formState.errors).length > 0 && (
+                                    <ValidationTooltips formState={formState} editCellRefs={editCellRefs} rowRef={rowRef} />
+                                )}
+                            </Form>
+                        </div>
+                    )}
+                    {adaptivePopupSettings.footer && <div className='sf-adaptive-dialog-footer'>{adaptivePopupSettings.footer}</div>}
+                </AdaptiveDialogShell>
+            );
+        }
+
         return (
             <Dialog
                 ref={popupRef}
@@ -245,16 +364,18 @@ export const PopupEditForm: React.ForwardRefExoticComponent<React.RefAttributes<
                 open={true}
                 modal={true}
                 draggable={true}
-                target={document.body}
+                target={dialogTarget ?? document.body}
                 header={isAddOperation ? localization?.getConstant('addNewRecordLabel') : localization?.getConstant('detailsOfLabel') + ' ' + editData[`${primaryKey}`]}
-                style={{ width: '464px' }}
-                initialFocusRef={focusableInputRef}
+                style={dialogStyle ?? { width: '464px' }}
+                initialFocusRef={isAdaptiveDialog ? adaptiveFirstButtonRef : focusableInputRef}
                 footer={
                     <>
                         <Button
+                            ref={adaptiveFirstButtonRef as never}
                             variant={Variant.Standard}
                             className={cssClass ? cssClass + ' ' + POPUP_EDIT_CANCEL_CLASS : POPUP_EDIT_CANCEL_CLASS}
                             aria-label={localization?.getConstant('cancelButtonLabel')}
+                            onClick={editSettings.mode === 'Popup' ? handlePopupCancel : undefined}
                         >
                             {localization?.getConstant('cancelButtonLabel')}
                         </Button>
@@ -262,12 +383,14 @@ export const PopupEditForm: React.ForwardRefExoticComponent<React.RefAttributes<
                             variant={Variant.Standard}
                             className={cssClass ? cssClass + ' ' + POPUP_EDIT_SAVE_CLASS : POPUP_EDIT_SAVE_CLASS}
                             aria-label={localization?.getConstant('saveButtonLabel')}
+                            onClick={editSettings.mode === 'Popup' ? handlePopupSave : undefined}
                         >
                             {localization?.getConstant('saveButtonLabel')}
                         </Button>
                     </>
                 }
                 {...editSettings.popupSettings}
+                onClose={handlePopupClose}
                 className={editSettings.popupSettings?.className ? editSettings.popupSettings.className + ' ' + dialogClass : dialogClass}
             >
                 {editSettings.mode === 'PopupTemplate' ?

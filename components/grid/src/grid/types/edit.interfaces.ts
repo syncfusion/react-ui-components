@@ -19,6 +19,7 @@ import { VirtualSettings } from './virtualization.interface';
 import { PinningModuleResult } from './pinning.interfaces';
 import { ActiveCellEditor, StagedRowData, UseBatchEditResult } from './batch-edit.interfaces';
 import { UseUndoRedoResult } from './undoredo.interfaces';
+import { ITreeAddOptions } from './treeData.interfaces';
 
 /**
  * Defines the editing interaction mode for grid records.
@@ -370,11 +371,11 @@ export interface UseEditResult<T = unknown> {
     editRecord: (rowElement?: HTMLTableRowElement, initialField?: string, initialValue?: ValueType) => Promise<void>;
     saveDataChanges: () => Promise<boolean>;
     cancelDataChanges: () => Promise<void>;
-    addRecord: (data?: T | null, index?: number) => void;
+    addRecord: (data?: T | null, index?: number, options?: ITreeAddOptions) => void;
     deleteRecord: (fieldName?: string, data?: T) => Promise<void>;
     updateRecord: (index: number, data: T) => void;
-    addRecordAsync: (data?: T | null, index?: number) => Promise<void>;
-    addRecordAtIndexAsync: (data?: T | null, index?: number) => Promise<void>;
+    addRecordAsync: (data?: T | null, index?: number, options?: ITreeAddOptions) => Promise<void>;
+    addRecordAtIndexAsync: (data?: T | null, index?: number, options?: ITreeAddOptions) => Promise<void>;
     deleteRecordAsync: (fieldName?: string, data?: T) => Promise<void>;
     updateRecordAsync: (index: number, data: T) => Promise<void>;
     validateEditForm: () => boolean;
@@ -385,6 +386,21 @@ export interface UseEditResult<T = unknown> {
     handleGridClick: (event: React.MouseEvent) => void;
     handleGridDoubleClick: (event: React.MouseEvent, rowElement?: HTMLTableRowElement) => void;
     checkUnsavedChanges: () => Promise<boolean>;
+    /**
+     * Commits an active regular Cell Edit through the existing `saveCellChanges`
+     * path, so a data operation runs against a clean edit state.
+     *
+     * @returns `true` when the operation may proceed, `false` when the staged
+     * value failed validation and the cell editor stays open.
+     */
+    closeActiveCellEdit?: () => Promise<boolean>;
+    /**
+     * Synchronous predicate that returns true when an active Cell Edit is open
+     * and the data operation must wait for it to close. Used by the common data
+     * operation gate to keep the data fetch synchronous when no edit is open,
+     * preserving the original behavior for every non-editing data operation.
+     */
+    hasActiveCellEdit?: boolean;
     confirmUndoRedoClear?: () => Promise<boolean>;
     editCell: (primaryKeyValue: string | number, field: string, rowUid?: string, initialValue?: ValueType) => void;
     saveCellChanges: () => Promise<boolean>;
@@ -524,6 +540,73 @@ export type CellEditModule = {
 };
 
 /**
+ * The arguments a cell edit commit strategy receives.
+ *
+ * The strategy owns the write to the underlying collection. The Grid owns the
+ * validation, the events, the undo recording and the focus restoration, and
+ * passes the commit arguments to the strategy.
+ *
+ * @private
+ */
+export interface CellEditCommitArgs {
+    /** The primary key value of the edited record. */
+    primaryKeyValue: string | number;
+    /** The edited column field. */
+    field: string;
+    /** The new value being committed. */
+    value: ValueType | Object | null;
+    /** The index of the row in the rendered view at commit time. */
+    rowIndex: number;
+    /** The uid of the row in the rendered view, when available. */
+    rowUid?: string;
+    /** The previous cell value, used to build the undo snapshot. */
+    previousValue?: ValueType | Object | null;
+}
+
+/**
+ * The result a cell edit commit strategy returns.
+ *
+ * @private
+ */
+export interface CellEditCommitResult {
+    /** True when the underlying collection was updated. */
+    success: boolean;
+    /** The authoritative record snapshot after the commit, used by the undo history. */
+    snapshot?: Object;
+    /**
+     * The authoritative record snapshot before the commit, used by the undo
+     * history to restore the previous value.
+     */
+    previousSnapshot?: Object;
+}
+
+/**
+ * An optional strategy that replaces the flat cell edit commit.
+ *
+ * A TreeGrid supplies a strategy that writes the value into the authoritative
+ * hierarchical source collection, because the flat data manager only knows the
+ * flat root array. A grid without a strategy keeps the existing flat path
+ * unchanged.
+ *
+ * @private
+ */
+export interface CellEditCommitStrategy {
+    /**
+     * Commits the cell edit to the underlying collection.
+     *
+     * @param args - The commit arguments.
+     * @returns The commit result.
+     */
+    commit: (args: CellEditCommitArgs) => Promise<CellEditCommitResult>;
+    /**
+     * Waits for the strategy-owned view to finish its next React commit.
+     *
+     * @returns A promise that resolves after the view commit.
+     */
+    waitForViewCommit?: () => Promise<void>;
+}
+
+/**
  * Type definition for the useCellEdit hook function.
  * Manages cell-level editing functionality.
  *
@@ -543,7 +626,8 @@ export type UseCellEditHook = <T>(
     setResponseData?: Dispatch<SetStateAction<Object>>,
     pinningModule?: PinningModuleResult<T>,
     batchEditModule?: UseBatchEditResult<T>,
-    undoRedoModule?: UseUndoRedoResult
+    undoRedoModule?: UseUndoRedoResult,
+    commitStrategy?: CellEditCommitStrategy
 ) => CellEditModule;
 
 /**
@@ -1356,6 +1440,9 @@ export interface CellEditFormProps<T = unknown> {
      * Zero-based data row index used for spreadsheet-style formula references.
      */
     rowIndex: number;
+
+    /** Stable primary-key value for the edited row. */
+    rowKey?: string | number;
 
     /**
      * Full row data object.

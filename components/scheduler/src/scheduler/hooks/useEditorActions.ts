@@ -47,7 +47,9 @@ export const useEditorActions: (onClose: () => void) => UseEditorActionsResult =
         onEditorSubmit,
         enableRecurrenceValidation,
         resources,
-        group
+        group,
+        groupedResourceFields,
+        dateRange
     } = useSchedulerPropsContext();
     const { eventsData, eventsProcessed } = useSchedulerEventsContext();
 
@@ -162,7 +164,9 @@ export const useEditorActions: (onClose: () => void) => UseEditorActionsResult =
      * @returns {boolean} True if event can be saved, false if conflicts exist
      */
     const validateEventConflicts: (eventData: EventModel) => boolean = useCallback((eventData: EventModel): boolean => {
-        if (!eventOverlap && EventService.checkEventOverlap(eventData, eventsData)) {
+        if (!eventOverlap && EventService.checkEventOverlap(
+            eventData, eventsData, groupedResourceFields
+        )) {
             confirmationDialog?.show({
                 title: getString('eventOverlap'),
                 message: getString('overlapAlert'),
@@ -173,7 +177,7 @@ export const useEditorActions: (onClose: () => void) => UseEditorActionsResult =
             return false;
         }
 
-        if (EventService.isBlockRange(eventData, eventsData)) {
+        if (EventService.isBlockRange(eventData, eventsData, groupedResourceFields)) {
             confirmationDialog?.show({
                 title: getString('alert'),
                 message: getString('blockAlert'),
@@ -184,7 +188,7 @@ export const useEditorActions: (onClose: () => void) => UseEditorActionsResult =
             return false;
         }
         return true;
-    }, [eventOverlap, eventsData, eventSettings, confirmationDialog]);
+    }, [eventOverlap, eventsData, eventSettings, confirmationDialog, groupedResourceFields]);
 
     /**
      * Handles save action with validation and data merging.
@@ -233,6 +237,7 @@ export const useEditorActions: (onClose: () => void) => UseEditorActionsResult =
             }
         }
 
+        if (!DateService.isEventWithinDateRange(eventData.startTime, eventData.endTime, dateRange)) { return; }
         if (!validateEventConflicts(eventData)) { return; }
         const recurrenceValidationError: string | null = validateRecurrencePattern(eventData);
         if (recurrenceValidationError) {
@@ -307,7 +312,7 @@ export const useEditorActions: (onClose: () => void) => UseEditorActionsResult =
         onClose();
 
     }, [validateRequiredFields, buildEventData, validateEventConflicts, validateRecurrencePattern, action, originalData,
-        schedulerRef, onClose, confirmationDialog]);
+        schedulerRef, onClose, confirmationDialog, dateRange]);
 
     /**
      * Delete handler with confirmation.
@@ -315,13 +320,14 @@ export const useEditorActions: (onClose: () => void) => UseEditorActionsResult =
     const handleDelete: () => void = useCallback((): void => {
         if (!originalData) { return; }
         const internalData: EventModel | null = makeInternalRecord(originalData, eventSettings?.fields);
+        if (!DateService.isEventOverlappingDateRange(internalData.startTime, internalData.endTime, dateRange)) { return; }
         const performDelete: () => void = (): void => {
             const deleteAction: CrudAction = getActionBasedDeleteAction(action, !!internalData.recurrenceID);
             schedulerRef?.current?.deleteEvent?.(internalData, deleteAction);
         };
         onClose();
         showDeleteAlert?.(performDelete);
-    }, [originalData, action, schedulerRef, onClose, showDeleteAlert]);
+    }, [originalData, action, schedulerRef, onClose, showDeleteAlert, dateRange]);
 
     /**
      * Cancel handler - simply closes the editor.

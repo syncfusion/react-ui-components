@@ -1,5 +1,43 @@
 # Changelog
 
+## 35.1.37 (2026-12-17)
+
+### Chart
+
+#### Features
+
+- **Legend Template:** Supports custom templates for legend labels, allowing rich HTML content, icons, and dynamic values (via `{value}` and `{text}` placeholders or a formatter callback) for a more informative and visually tailored legend. View [Legend Template](https://react.syncfusion.com/react-ui/charts/chart-elements/legend/#legend-template) demo.
+
+- **Legend Layout and Maximum Columns:** Introduces configurable legend item arrangement with `Auto`, `Horizontal`, and `Vertical` layouts. The `Auto` layout intelligently arranges legend items within a maximum number of columns, keeping legends readable on any chart width. View [Legend Layout](https://react.syncfusion.com/react-ui/charts/chart-elements/legend/#layout-and-maximum-columns) demo.
+
+- **Split Tooltip:** Enables splitting tooltips into individual tooltips for each series, improving readability when multiple series share the same data point. View [Split Tooltip](https://react.syncfusion.com/react-ui/charts/interactivity/tooltip/#split-tooltip) demo.
+
+- **Lazy Loading:** Enables efficient loading of large datasets through a range-based lazy-loading scrollbar on Double, Logarithmic, and DateTime axes, loading only the visible data range on demand. View [Lazy Loading](https://react.syncfusion.com/react-ui/charts/data-binding/lazy-loading) demo.
+
+- **Group Separator:** Groups large numbers with locale-aware separators (thousands separators) in axis labels and data labels for improved readability. View [Group Separator](https://react.syncfusion.com/react-ui/charts/layout-and-styling/#grouping-separator) demo.
+
+- **Date Time Category Axis Support:** Introduces the DateTime Category axis, which displays date-time values as ordered categories with equal spacing, combining date-time semantics with category-axis layout. View [Date Time Category Axis](https://react.syncfusion.com/react-ui/charts/axis-configuration/datetime-category-axis/) demo.
+
+### Pie Chart
+
+#### Features
+
+- **Nested Donut and Shared Legend:** Supports rendering multiple pie series as concentric donut rings, with each series defining its own data source, radii, palette, and labels. It also provides a shared legend, tooltip, selection, and explode behavior across all rings. View [Nested Donut](https://react.syncfusion.com/react-ui/charts/pie-charts/donut/#multiple-rings) demo.
+
+- **Linear and Radial Gradient:** Introduces linear and radial gradient fill support for pie and donut segments, enabling smoother color transitions and richer visual styling. View [Gradient](https://react.syncfusion.com/react-ui/charts/pie-charts/donut/#gradient) demo.
+
+- **Legend Template:** Supports custom templates for legend labels, allowing rich HTML content, icons, and dynamic values (via `{value}` and `{text}` placeholders or a formatter callback) for a more informative and visually tailored legend. View [Legend Template](https://react.syncfusion.com/react-ui/charts/pie-charts/pie/#pie-with-legend-template) demo.
+
+- **Legend Layout and Maximum Columns:** Introduces configurable legend item arrangement with `Auto`, `Horizontal`, and `Vertical` layouts. The `Auto` layout intelligently arranges legend items within a maximum number of columns, keeping legends readable on any chart width. View [Legend Layout](https://react.syncfusion.com/react-ui/charts/pie-charts/pie/#pie-with-legend-layout) demo.
+
+## 35.1.39 (2026-10-08)
+
+### Chart
+
+#### Bug Fixes
+
+- `#I873178` - Improved the Chart to adjust its width automatically for percentage-based widths when the container size changes.
+
 ## 35.1.37 (2026-09-29)
 
 ### Chart

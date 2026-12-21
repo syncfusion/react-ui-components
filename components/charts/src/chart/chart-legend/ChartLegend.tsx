@@ -24,7 +24,8 @@ export const ChartLegend: React.FC<ChartLegendProps> = (props: ChartLegendProps)
         props.margin, props.containerPadding, props.shapePadding, props.background, props.opacity,
         props.toggleVisibility, props.title, props.titleStyle,
         props.maxTitleWidth, props.maxLabelWidth, props.enablePages,
-        props.inversed, props.reverse, props.fixedWidth, props.accessibility, props.titleAlign, props.mode
+        props.inversed, props.reverse, props.fixedWidth, props.accessibility, props.titleAlign, props.mode,
+        props.layout, props.maximumColumns, props.formatter, props.template
     ]);
 
     // Only update context when legendConfig changes

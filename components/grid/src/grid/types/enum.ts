@@ -352,7 +352,23 @@ export enum FilterBarType {
      *
      * @default 'DatePickerFilter'
      */
-    DatePicker = 'DatePickerFilter'
+    DatePicker = 'DatePickerFilter',
+
+    /**
+     * Applies a date range filter using a date range picker.
+     * Used for date columns without a time component when the `Between` operator is selected.
+     *
+     * @default 'DateRangePickerFilter'
+     */
+    DateRangePicker = 'DateRangePickerFilter',
+
+    /**
+     * Applies a single-value date and time filter using a date time picker.
+     * Used for `datetime` columns.
+     *
+     * @default 'DateTimePickerFilter'
+     */
+    DateTimePicker = 'DateTimePickerFilter'
 }
 
 /**
@@ -501,6 +517,8 @@ export enum AutoSelectMode {
 /**
  * Defines group selection behavior in hierarchical or grouped data scenarios.
  * Controls whether selection applies only to the group item itself or also includes its child records.
+ * Equivalent cascade modes for tree data are defined by `HierarchyCheckboxMode`
+ * (`Self`, `Hierarchy`, `FilteredHierarchy`).
  *
  * @default GroupSelectType.Self
  * @example
@@ -519,9 +537,15 @@ export enum GroupSelectType {
      * Selects the group record and all its descendant rows.
      * Ensures that selection is propagated to child records within the group hierarchy.
      *
-     * @private
      */
-    Descendants = 'Descendants'
+    Descendants = 'Descendants',
+
+    /**
+     * Selects the group record and only those descendant rows that satisfy the active filter or search criteria.
+     * Descendants hidden by the filter are left untouched.
+     * Mirrors `HierarchyCheckboxMode.FilteredHierarchy` used by tree data.
+     */
+    FilteredDescendants = 'FilteredDescendants'
 }
 
 /**
@@ -764,7 +788,25 @@ export enum NewRowPosition {
      *
      * @default 'Bottom'
      */
-    Bottom = 'Bottom'
+    Bottom = 'Bottom',
+
+    /**
+     * Inserts the new row at the same hierarchy level, immediately above the selected row.
+     * Tree-mode only. Falls back to `Top` when no row is selected.
+     */
+    Above = 'Above',
+
+    /**
+     * Inserts the new row at the same hierarchy level, immediately below the selected row.
+     * Tree-mode only. Falls back to `Top` when no row is selected.
+     */
+    Below = 'Below',
+
+    /**
+     * Inserts the new row as a child of the selected row at the next tree level.
+     * Tree-mode only. Falls back to `Top` when no row is selected.
+     */
+    Child = 'Child'
 }
 
 /**
@@ -942,6 +984,8 @@ export enum GroupType {
  * * Search :- Displays input for row filtering. Supports keyword match, column-level queries
  * * ColumnChooser :- Opens column chooser dialog for showing/hiding columns
  * * Print :- Prints the grid with configured data range and formatting options.
+ * * Indent :- TreeGrid only. Makes the selected row a child of the previous visible row.
+ * * Outdent :- TreeGrid only. Moves the selected row one level up, after its former parent.
  * ```
  */
 export type ToolbarItems =
@@ -953,7 +997,12 @@ export type ToolbarItems =
     'Search' |
     'ColumnChooser' |
     'Print' |
-    'PdfExport';
+    'PdfExport' |
+    'ExcelExport' |
+    'CsvExport' |
+    'AdvancedFilter' |
+    'Indent' |
+    'Outdent' ;
 
 /**
  * Defines the available edit types for grid columns.
@@ -1085,7 +1134,25 @@ export enum Theme {
      *
      * @default 'Material'
      */
-    Material = 'Material'
+    Material = 'Material',
+
+    /**
+     * Bootstrap theme configuration for the Data Grid component.
+     * Used internally for Bootstrap default calculations such as row height (40px) in the Data Grid.
+     * Requires importing Bootstrap theme CSS for the Data Grid: '@syncfusion/react-grids/styles/bootstrap.css'.
+     *
+     * @default 'Material'
+     */
+    Bootstrap = 'Bootstrap',
+
+    /**
+     * Tailwind theme configuration for the Data Grid component.
+     * Used internally for Tailwind default calculations such as row height (44px) in the Data Grid.
+     * Requires importing Tailwind theme CSS for the Data Grid: '@syncfusion/react-grids/styles/tailwind.css'.
+     *
+     * @default 'Material'
+     */
+    Tailwind = 'Tailwind'
 }
 
 /**
@@ -1203,9 +1270,45 @@ export enum CommandItemType {
     Cancel
 }
 
-/** @private */
-export const ThemeDefaults: Record<Theme, { rowHeight: number, groupingIndent: number }> = {
-    [Theme.Material]: { rowHeight: 50, groupingIndent: 20 }
+/**
+ * Defines the theme-scoped default dimension values used by the Data Grid component.
+ * Holds the row height, grouping indentation, and TreeGrid hierarchy indentation
+ * applied for a given theme. Values are expressed in pixels.
+ */
+export interface ThemeDefaultsSettings {
+    /**
+     * The default row height in pixels applied to content rows.
+     * Used when row DOM virtualization is enabled and no explicit row height is configured.
+     *
+     * @default 50
+     */
+    rowHeight: number;
+
+    /**
+     * The indentation in pixels applied at each grouping level.
+     * Applied to the grouping caption cell for a grouped row.
+     *
+     * @default 20
+     */
+    groupingIndent: number;
+
+    /**
+     * The indentation in pixels applied at each TreeGrid hierarchy level.
+     * Applied to the tree cell of a TreeGrid row, where the level 0 root row receives no indentation.
+     *
+     * @default 20
+     */
+    treeGridLevelIndent: number;
+}
+
+/**
+ * Defines the default dimension values for each supported theme.
+ * Holds the theme-scoped defaults applied by the Data Grid component for the given theme.
+ */
+export const ThemeDefaults: Record<Theme, ThemeDefaultsSettings> = {
+    [Theme.Material]: { rowHeight: 50, groupingIndent: 20, treeGridLevelIndent: 20 },
+    [Theme.Bootstrap]: { rowHeight: 40, groupingIndent: 20, treeGridLevelIndent: 20 },
+    [Theme.Tailwind]: { rowHeight: 44, groupingIndent: 20, treeGridLevelIndent: 20 }
 };
 
 /** @private */
@@ -1213,6 +1316,7 @@ export enum GridTelemetryFeatures {
     Sort = 'Sort',
     Filter = 'Filter',
     Search = 'Search',
+    Find = 'Find',
     Group = 'Group',
     Crud = 'Edit',
     Resize = 'Resize',
@@ -1333,7 +1437,7 @@ export enum CellSelectionType {
  * * `StackingArea100` - Renders a 100% Stacking Area chart.
  * * `Scatter` - Renders a Scatter chart.
  */
-export type ContextMenuItem = 'Edit' | 'Delete' | 'Save' | 'Cancel' | 'SortAscending' | 'SortDescending' | 'ClearSort' | 'FirstPage' | 'PrevPage' | 'LastPage' | 'NextPage' | 'SelectRow' | 'ClearRowSelection' | 'ClearSelection' | 'Sum' | 'Average' | 'Min' | 'Max' | 'Count' | 'TrueCount' | 'FalseCount' | 'Custom' | 'UnpinRow' | 'PinToTop' | 'PinToBottom' | 'UnpinColumn' | 'PinToLeft' | 'PinToRight' | 'Bar' | 'StackingBar' | 'StackingBar100' | 'Pie' | 'Column' | 'StackingColumn' | 'StackingColumn100' | 'Line' | 'StackingLine' | 'StackingLine100' | 'Area' | 'StackingArea' | 'StackingArea100' | 'Scatter';
+export type ContextMenuItem = 'Edit' | 'Delete' | 'Save' | 'Cancel' | 'SortAscending' | 'SortDescending' | 'ClearSort' | 'FirstPage' | 'PrevPage' | 'LastPage' | 'NextPage' | 'SelectRow' | 'UnselectRow' | 'ClearRowSelection' | 'ClearSelection' | 'Sum' | 'Average' | 'Min' | 'Max' | 'Count' | 'TrueCount' | 'FalseCount' | 'Custom' | 'UnpinRow' | 'PinToTop' | 'PinToBottom' | 'UnpinColumn' | 'PinToLeft' | 'PinToRight' | 'Expand' | 'Collapse' | 'ExpandAll' | 'CollapseAll' | 'AutoFit' | 'AutoFitAll' | 'Cut' | 'Copy' | 'Paste' | 'Bar' | 'StackingBar' | 'StackingBar100' | 'Pie' | 'Column' | 'StackingColumn' | 'StackingColumn100' | 'Line' | 'StackingLine' | 'StackingLine100' | 'Area' | 'StackingArea' | 'StackingArea100' | 'Scatter'  | 'PdfExport' | 'ExcelExport' | 'CsvExport';
 
 /**
  * Defines the range of rows to include in the print operation.
@@ -1443,4 +1547,23 @@ export enum AutoFitMode {
      * @default 'Content'
      */
     Content = 'Content'
+}
+
+/**
+ * Specifies how rows are rendered when the grid is in adaptive mode.
+ */
+export enum RowRenderingMode {
+    /**
+     * Rows render in the standard horizontal layout, with cells side by side.
+     *
+     * @default 'Horizontal'
+     */
+    Horizontal = 'Horizontal',
+
+    /**
+     * Rows render vertically, with each cell stacked under the previous one.
+     *
+     * @default 'Vertical'
+     */
+    Vertical = 'Vertical'
 }

@@ -1,4 +1,4 @@
-import { RefObject, useCallback, useEffect, useMemo, useRef, type KeyboardEventHandler, type SyntheticEvent } from 'react';
+import { RefObject, useCallback, useEffect, useMemo, useRef, type KeyboardEvent, type KeyboardEventHandler, type SyntheticEvent } from 'react';
 import { useControlledState } from './hooks/use-controlled-state';
 import { useSidebarClickOutside } from './hooks/use-sidebar-click-outside';
 import { getZindexPartial } from '@syncfusion/react-popups';
@@ -42,11 +42,19 @@ const getFocusableElements: (root: HTMLElement) => HTMLElement[] = (
 ): HTMLElement[] => Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
     .filter((el: HTMLElement): boolean => el.tabIndex !== -1);
 
+const handleEventAndFocus: (e: React.KeyboardEvent<HTMLDivElement>, element: HTMLElement | null | undefined) => void = (
+    e: React.KeyboardEvent<HTMLDivElement>, element: HTMLElement | null | undefined): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    element?.focus({ preventScroll: true });
+};
+
 const useSidebarKeyboard: (
     open: boolean,
+    backdrop: boolean,
     onOpenChange: (event: SidebarChangeEvent) => void
 ) => KeyboardEventHandler<HTMLDivElement> = (
-    open: boolean, onOpenChange: (event: SidebarChangeEvent) => void
+    open: boolean, backdrop: boolean, onOpenChange: (event: SidebarChangeEvent) => void
 ): KeyboardEventHandler<HTMLDivElement> => {
     return useCallback<KeyboardEventHandler<HTMLDivElement>>(
         (e: React.KeyboardEvent<HTMLDivElement>): void => {
@@ -62,24 +70,35 @@ const useSidebarKeyboard: (
             case 'Tab': {
                 const focusableElements: HTMLElement[] = getFocusableElements(root);
                 if (!focusableElements.length) { return; }
-                e.preventDefault();
-                e.stopPropagation();
                 const currentElement: HTMLElement | null =
                     document.activeElement as HTMLElement | null;
                 const currentIndex: number = currentElement
                     ? focusableElements.indexOf(currentElement)
                     : -1;
-                const nextIndex: number = e.shiftKey
-                    ? (currentIndex <= 0 ? focusableElements.length - 1 : currentIndex - 1)
-                    : (currentIndex >= focusableElements.length - 1 ? 0 : currentIndex + 1);
-                focusableElements[nextIndex as number]?.focus();
+                if (e.shiftKey) {
+                    if (currentIndex <= 0) {
+                        if (backdrop) {
+                            handleEventAndFocus(e, focusableElements[focusableElements.length - 1]);
+                        }
+                        return;
+                    }
+                    handleEventAndFocus(e, focusableElements[(currentIndex - 1) as number]);
+                    return;
+                }
+                if (currentIndex >= focusableElements.length - 1) {
+                    if (backdrop) {
+                        handleEventAndFocus(e, focusableElements[0]);
+                    }
+                    return;
+                }
+                handleEventAndFocus(e, focusableElements[(currentIndex + 1) as number]);
                 return;
             }
             default:
                 return;
             }
         },
-        [open, onOpenChange]
+        [open, backdrop, onOpenChange]
     );
 };
 
@@ -122,6 +141,7 @@ const clampedZIndex: (anchor: HTMLElement | null, base: number) => number =
  * }
  *
  * ```
+ *
  * @private
  * @param {UseSidebarProps} [props] - Optional configuration for the sidebar. May be omitted for fully uncontrolled usage.
  * @returns {UseSidebarReturn} The sidebar state and the prop getters needed to render a custom UI.
@@ -202,7 +222,7 @@ export const useSidebar: (props?: UseSidebarProps) => UseSidebarReturn =
             [setOpen]
         );
 
-        const onKeyDown: KeyboardEventHandler<HTMLDivElement> = useSidebarKeyboard(open, handleChange);
+        const onKeyDown: KeyboardEventHandler<HTMLDivElement> = useSidebarKeyboard(open, backdrop, handleChange);
 
         useSidebarClickOutside({
             rootRef,
@@ -212,7 +232,7 @@ export const useSidebar: (props?: UseSidebarProps) => UseSidebarReturn =
         });
 
         useEffect(() => {
-            if (!open) {
+            if (!open || !backdrop) {
                 return;
             }
             const root: HTMLDivElement | null = rootRef?.current ?? null;
@@ -221,9 +241,9 @@ export const useSidebar: (props?: UseSidebarProps) => UseSidebarReturn =
             }
             const focusableElements: HTMLElement[] = getFocusableElements(root);
             if (focusableElements.length > 0) {
-                focusableElements[0].focus({ preventScroll: true });
+                focusableElements[0]?.focus({ preventScroll: true });
             }
-        }, [open, rootRef]);
+        }, [open, backdrop, rootRef]);
 
         const sidebarZIndex: number = useMemo(
             (): number => clampedZIndex(rootRef?.current?.parentElement ?? null, SIDEBAR_ZINDEX_BASE),
@@ -246,11 +266,24 @@ export const useSidebar: (props?: UseSidebarProps) => UseSidebarReturn =
                 handleChange({ open: !open, event });
             }, [open, handleChange]);
 
+        const onTriggerKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void =
+            useCallback((event: KeyboardEvent<HTMLButtonElement>): void => {
+                if (event.key !== 'Tab' || event.shiftKey || !open || !rootRef?.current) {
+                    return;
+                }
+                const focusableElements: HTMLElement[] = getFocusableElements(rootRef.current);
+                if (focusableElements.length === 0) {
+                    return;
+                }
+                handleEventAndFocus(event as unknown as React.KeyboardEvent<HTMLDivElement>, focusableElements[0]);
+            }, [open, rootRef]);
+
         const triggerProps: UseSidebarReturn['triggerProps'] = useMemo(() => ({
             onMouseDown: onTriggerMouseDown,
             onClick: onTriggerClick,
+            onKeyDown: onTriggerKeyDown,
             type: 'button' as const
-        }), [onTriggerMouseDown, onTriggerClick]);
+        }), [onTriggerMouseDown, onTriggerClick, onTriggerKeyDown]);
 
         const onBackdropClick: (event: React.MouseEvent<HTMLDivElement>) => void = useCallback(
             (event: React.MouseEvent<HTMLDivElement>): void => {

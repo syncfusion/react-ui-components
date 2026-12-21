@@ -7,10 +7,10 @@ import {
 } from '../../chart-area/chart-interfaces';
 import {
     ChartGradientColorStopProps,
-    GradientRenderInfo,
     ChartLinearGradientProps,
     ChartRadialGradientProps
 } from '../../base/interfaces';
+import { GradientFillTarget, GradientRenderInfo } from '../../../common';
 import { makeRenderInfo, GradientDefSpec } from '../../renderer/SeriesRenderer/GradientDefs';
 import { buildParsedGradient, buildStrokeEndpoints, extractGradientChildren, extractStops } from './gradientParsing';
 
@@ -36,57 +36,6 @@ export type GradientStrokeTarget =
     | 'IndicatorMACDStroke'
     | 'IndicatorLineStroke';
 
-/**
- * Targets that prefer fill (per-shape) — they stay on `objectBoundingBox`.
- *
- * @private
- */
-export type GradientFillTarget =
-    | 'Column'
-    | 'Bar'
-    | 'Area'
-    | 'SplineArea'
-    | 'StepArea'
-    | 'StackingColumn'
-    | 'StackingBar'
-    | 'StackingArea'
-    | 'StackingStepArea'
-    | 'MultiColoredArea'
-    | 'RangeArea'
-    | 'RangeColumn'
-    | 'RangeStepArea'
-    | 'SplineRangeArea'
-    | 'Bubble'
-    | 'Scatter'
-    | 'PolarLine'
-    | 'PolarColumn'
-    | 'PolarArea'
-    | 'PolarStackingArea'
-    | 'PolarStackingColumn'
-    | 'PolarRangeColumn'
-    | 'PolarScatter'
-    | 'PolarSpline'
-    | 'PolarSplineArea'
-    | 'RadarLine'
-    | 'RadarColumn'
-    | 'RadarArea'
-    | 'RadarStackingArea'
-    | 'RadarStackingColumn'
-    | 'RadarRangeColumn'
-    | 'RadarScatter'
-    | 'RadarSpline'
-    | 'RadarSplineArea'
-    | 'Histogram'
-    | 'Waterfall'
-    | 'BoxAndWhisker'
-    | 'Pareto'
-    | 'Candle'
-    | 'Hilo'
-    | 'HiloOpenClose'
-    | 'BollingerBands'
-    | 'MACDHistogram'
-    | 'TooltipMarker'
-    | 'Marker';
 
 /**
  * Represents all supported gradient rendering targets.
@@ -124,7 +73,7 @@ export function isStrokeGradientTarget(target: GradientTarget): boolean {
  */
 export function getGradientId(
     chartId: string | undefined,
-    owner: 'series' | 'marker' | 'tooltip' | 'trendline' | 'indicator',
+    owner: 'series' | 'marker' | 'tooltip' | 'trendline' | 'indicator' | 'point',
     index: number,
     kind: string
 ): string {
@@ -148,7 +97,7 @@ export interface GradientApplyResult {
  */
 export interface GradientApplierSpec {
     chartId: string;
-    owner: 'series' | 'marker' | 'tooltip' | 'trendline' | 'indicator';
+    owner: 'series' | 'marker' | 'tooltip' | 'trendline' | 'indicator' | 'point';
     index: number;
     target: GradientTarget;
     gradientProps: ChartLinearGradientProps | ChartRadialGradientProps;

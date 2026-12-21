@@ -1,11 +1,14 @@
-import { HorizontalAlignment, isNullOrUndefined, merge, VerticalAlignment } from '@syncfusion/react-base';
+import { getValue, HorizontalAlignment, isNullOrUndefined, merge, VerticalAlignment } from '@syncfusion/react-base';
 import { PieChartSizeProps, PieChartFontProps, PieChartLocationProps, PieChartBorderProps, PieLegendClickEvent } from '../../base/interfaces';
 import { createLegendOption, createPathOption, createRectOption, degreeToLocation, getTitle, measureText, stringToNumber, subtractThickness, titlePositionX, useTextWrap } from '../../utils/helper';
 import { useRegisterSeriesRender } from '../../hooks/events';
 import { TextOverflow, Theme, LegendPosition } from '../../../common';
-import { BaseLegend, SeriesProperties, Chart, Rect, LegendOptions, TextOption, RectOption, PathOptions, Points } from '../../base/internal-interfaces';
-import { patternForIndex } from '../series-renderer/series-helper';
+import { BaseLegend, SeriesProperties, Chart, Rect, LegendOptions, PieLegendPointTarget, TextOption, RectOption, PathOptions, Points } from '../../base/internal-interfaces';
+import { patternForIndex, getPointGradientFill, getSeriesGradientFill } from '../series-renderer/series-helper';
 import { PieSelectionPattern } from '../../base/enum';
+import { resolvePointDisplayFill } from '../../utils/helper';
+import { applyLegendLabelTemplate } from './LegendLabelTemplateHelper';
+
 
 // === LEGEND INITIALIZATION & CONFIGURATION ===
 
@@ -23,26 +26,107 @@ export function getLegendOptions(chartLegend: BaseLegend, visibleSeriesCollectio
     chart.chartLegend.isReverse = !chartLegend.isRtlEnable && chartLegend.reverse;
     chart.chartLegend.legendID = chart.element.id + '_chart_legend';
     chart.chartLegend.legendCollections = [];
+    const groupedOptions: Map<string, LegendOptions> = new Map<string, LegendOptions>();
+    const isLegendGrouped: boolean = !!chartLegend.keyField && visibleSeriesCollection.length > 1;
     for (const series of visibleSeriesCollection) {
-        const seriesType: string = (series.innerRadius && series.innerRadius !== '0' && series.innerRadius !== '0%') ?
-            'Doughnut' : 'Pie';
+        const seriesType: string = series.innerRadius && series.innerRadius !== '0' && series.innerRadius !== '0%'
+            ? 'Doughnut' : 'Pie';
+        series.gradientFill = series.gradientFill || getSeriesGradientFill(chart.element?.id, series) || undefined;
         for (const point of series.points) {
-            if (!isNullOrUndefined(point.x) && !isNullOrUndefined(point.y)) {
-                const colorHash: string = point.color.replace(/[^\w]/g, '');
-                const customPattern: PieSelectionPattern | undefined = point.pattern as PieSelectionPattern | undefined;
-                const patternName: PieSelectionPattern = customPattern ?? patternForIndex(point.index);
-                const patternId: string = `${chart.element.id}_${patternName}_Initial_${colorHash}_${point.index}`;
-                chart.chartLegend.legendCollections.push(createLegendOption(
-                    point.x.toString(), series.applyPattern ? `url(#${patternId})` : point.color, chart.chartLegend.shape,
-                    point.visible, seriesType, chartLegend.imageUrl, point.index, series.index, null, point.x.toString()
-                ));
+            if (isNullOrUndefined(point.x) || isNullOrUndefined(point.y)) { continue; }
+            const colorHash: string = point.color.replace(/[^\w]/g, '');
+            const customPattern: PieSelectionPattern | undefined = point.pattern as PieSelectionPattern | undefined;
+            const patternName: PieSelectionPattern = customPattern ?? patternForIndex(point.index);
+            const patternIndex: string = visibleSeriesCollection.length > 1
+                ? `${series.index}_${point.index}` : `${point.index}`;
+            const patternId: string = `${chart.element.id}_${patternName}_Initial_${colorHash}_${patternIndex}`;
+            point.gradientFill = point.gradientFill || getPointGradientFill(chart.element?.id, series, point) || undefined;
+            // Resolve legend fill with the same priority the slice renderer uses:
+            // point gradient > series gradient > pattern overlay > point color.
+            // When no gradient is set, this preserves the prior solid-color behavior.
+            const legendFill: string = resolvePointDisplayFill(series, point, {
+                patternId, applyPattern: series.applyPattern
+            });
+            const option: LegendOptions = createLegendOption(
+                point.x.toString(), legendFill,
+                chart.chartLegend.shape, point.visible, seriesType, chartLegend.imageUrl,
+                point.index, series.index, null, point.x.toString()
+            );
+            const target: PieLegendPointTarget = { seriesIndex: series.index, pointIndex: point.index };
+            if (!isLegendGrouped) {
+                option.targets = [target];
+                chart.chartLegend.legendCollections.push(option);
+                applyLegendLabelTemplate(chartLegend, option, chart.chartLegend.legendCollections.length - 1);
+                continue;
+            }
+            const value: Object = getLegendMappingValue(point, chartLegend.keyField as string);
+            const groupKey: string = getLegendGroupKey(value);
+            const existing: LegendOptions | undefined = groupedOptions.get(groupKey);
+            if (existing) {
+                existing.targets?.push(target);
+                existing.visible = existing.visible && point.visible;
+            } else {
+                option.targets = [target];
+                option.mappingKeyValue = value;
+                groupedOptions.set(groupKey, option);
+                chart.chartLegend.legendCollections.push(option);
+                applyLegendLabelTemplate(chartLegend, option, chart.chartLegend.legendCollections.length - 1);
             }
         }
     }
     if (chartLegend.reverse) {
         chart.chartLegend.legendCollections.reverse();
     }
+}
 
+/**
+ * Resolves the source-data value used to group a point into a legend item.
+ *
+ * @param {Points} point - The point whose mapping value is required.
+ * @param {string} mappingKey - The source-data field used for grouping.
+ * @returns {Object} The resolved grouping value.
+ * @private
+ */
+function getLegendMappingValue(point: Points, mappingKey: string): Object {
+    if (!point.data) {
+        return point.x;
+    }
+    const value: Object = getValue(mappingKey, point.data);
+    return isNullOrUndefined(value) ? point.x : value;
+}
+
+/**
+ * Creates a type-preserving key for grouping legend values.
+ *
+ * @param {Object} value - The mapping value used by the legend.
+ * @returns {string} A stable key for the value and its type.
+ * @private
+ */
+function getLegendGroupKey(value: Object): string {
+    return `${typeof value}:${String(value)}`;
+}
+
+/**
+ * Resolves grouped legend targets from the current series data.
+ *
+ * @param {Chart} chart - The chart containing the current series points.
+ * @param {string} mappingKey - The source-data field used for grouping.
+ * @param {Object} mappingValue - The mapped value represented by the legend item.
+ * @returns {PieLegendPointTarget[]} The current points matching the mapping value.
+ * @private
+ */
+function getGroupedLegendTargets(chart: Chart, mappingKey: string, mappingValue: Object): PieLegendPointTarget[] {
+    const groupKey: string = getLegendGroupKey(mappingValue);
+    const targets: PieLegendPointTarget[] = [];
+    for (const series of chart.visibleSeries) {
+        for (const point of series.points) {
+            if (isNullOrUndefined(point.x) || isNullOrUndefined(point.y)) { continue; }
+            if (getLegendGroupKey(getLegendMappingValue(point, mappingKey)) === groupKey) {
+                targets.push({ seriesIndex: series.index, pointIndex: point.index });
+            }
+        }
+    }
+    return targets;
 }
 
 /**
@@ -69,7 +153,8 @@ export function calculateLegendBound(
     legend.legendBounds = { x: rect.x, y: rect.y, width: 0, height: 0 };
     legend.legendPosition = (legend.position !== 'Auto') ? legend.position :
         (availableSize.width > availableSize.height ? 'Right' : 'Bottom');
-    legend.isVertical = (legend.legendPosition === 'Left' || legend.legendPosition === 'Right');
+    legend.isVertical = legend.layout === 'Vertical' ? true : legend.layout === 'Horizontal' ? false :
+        (legend.legendPosition === 'Left' || legend.legendPosition === 'Right');
     legend.legendItemPadding = legend.itemPadding ? legend.itemPadding : legend.isVertical ? 8 : 20;
     if (legend.isVertical) {
         legend.legendBounds.height = stringToNumber(
@@ -120,6 +205,8 @@ export function getLegendBounds(
     let extraWidth: number = 0;
     const arrowWidth: number = legend.arrowWidth as Required<number>;
     const arrowHeight: number = legend.arrowHeight as Required<number>;
+    const maximumColumns: number = legend.maximumColumns && legend.maximumColumns > 1 ? Math.floor(legend.maximumColumns) : 0;
+    const isAutoMultiColumn: boolean = legend.layout === 'Auto' && maximumColumns > 1;
     const verticalArrowSpace: number = legend.isVertical && !legend.enablePages ? arrowHeight : 0;
     const titleSpace: number = legend.isTitle ? legend.legendTitleSize?.height as Required<number> +
         (legend.fivePixel as Required<number>) : 0;
@@ -142,6 +229,32 @@ export function getLegendBounds(
     let render: boolean = false;
     const textStyle: PieChartFontProps = legend.textStyle as Required<PieChartFontProps>;
     legend.maxItemHeight = Math.max(measureText('MeasureText', textStyle, chart.themeStyle.legendLabelFont).height, (legend.shapeHeight || 10) as Required<number>);
+    if (isAutoMultiColumn && legend.isVertical) {
+        for (let i: number = 0; legend.legendCollections && i < legend.legendCollections.length; i++) {
+            legendOption = legend.legendCollections[i as number];
+            const hasTemplate: boolean = !!legendOption.templateHtml;
+            const itemTextSize: PieChartSizeProps = hasTemplate && legendOption.templateSize
+                ? legendOption.templateSize
+                : measureText(
+                    legendOption.text,
+                    (legend.textStyle as Required<PieChartFontProps>),
+                    chart.themeStyle.legendLabelFont
+                );
+            const itemShapeWidth: number = legendOption.text
+                ? (legend.shapeWidth || 10) as Required<number>
+                : hasTemplate
+                    ? (legend.shapeWidth || 10) as Required<number>
+                    : 0;
+            const itemShapePadding: number = legendOption.text || hasTemplate
+                ? legend.shapePadding as Required<number>
+                : 0;
+            const itemPaddingValue: number = i === 0
+                ? (maximumColumns > 2 ? (legend.legendItemPadding as Required<number>) : padding)
+                : (legend.legendItemPadding as Required<number>);
+            const itemWidth: number = itemShapeWidth + itemShapePadding + itemTextSize.width + itemPaddingValue;
+            legend.maxWidth = Math.max(legend.maxWidth as Required<number>, itemWidth);
+        }
+    }
     if (legend.fixedWidth) {
         for (let i: number = 0; legend.legendCollections && i < legend.legendCollections.length; i++) {
             const textWidth: number = shapeWidth + shapePadding + (!(legend.isVertical as Required<boolean>) ? (i === 0) ? padding :
@@ -156,11 +269,13 @@ export function getLegendBounds(
         legendOption = legend.legendCollections[i as number];
         legendOption.textSize = measureText(legendOption.text, legend.textStyle as Required<PieChartFontProps>,
                                             chart.themeStyle.legendLabelFont);
+        // Use template size if available
+        const effectiveSize : PieChartSizeProps = legendOption.templateSize || legendOption.textSize;
         shapeWidth = legendOption.text ? (legend.shapeWidth || 10) as Required<number> : 0;
         shapePadding = legendOption.text ? legend.shapePadding as Required<number> : 0;
         if (legendOption.render && legendOption.text) {
             render = true;
-            const textWidth: number = legend.maxLabelWidth || legendOption.textSize.width;
+            const textWidth: number = legend.maxLabelWidth || effectiveSize.width;
             let paddingValue: number = padding;
             const isHorizontalLayout: boolean = !legend.isVertical;
 
@@ -174,7 +289,8 @@ export function getLegendBounds(
 
             legendWidth = legend.fixedWidth ?
                 legend.maxWidth as Required<number> :
-                shapeWidth + shapePadding + textWidth + paddingValue;
+                (isAutoMultiColumn && legend.isVertical ? legend.maxWidth as Required<number> :
+                    shapeWidth + shapePadding + textWidth + paddingValue);
 
             rowWidth = rowWidth + legendWidth;
             if (!legend.enablePages && !legend.isVertical) {
@@ -182,8 +298,18 @@ export function getLegendBounds(
                 titlePlusArrowSpace += arrowWidth;
             }
             getLegendHeight(legendOption, legend, legendBounds, rowWidth, legend.maxItemHeight, padding, chart);
-            if (legendBounds.width < (rowWidth + titlePlusArrowSpace) || (legend.isVertical)) {
-                maximumWidth = Math.max(maximumWidth, (rowWidth + padding + titlePlusArrowSpace - (legend.isVertical ? 0 : legendWidth)));
+            const isMaxColumnWrap: boolean = isAutoMultiColumn && columnCount >= maximumColumns;
+            if (legendBounds.width < (rowWidth + titlePlusArrowSpace) ||
+                (legend.isVertical && !isAutoMultiColumn) ||
+                isMaxColumnWrap) {
+                const columnExtraPadding: number = isMaxColumnWrap && legend.isVertical ? (legend.legendItemPadding as Required<number>)
+                * Math.max(0, maximumColumns - 2) : 0;
+                maximumWidth = Math.max(
+                    maximumWidth,
+                    isMaxColumnWrap
+                        ? (rowWidth + padding + titlePlusArrowSpace + columnExtraPadding)
+                        : (rowWidth + padding + titlePlusArrowSpace - (legend.isVertical ? 0 : legendWidth))
+                );
                 if (rowCount === 0 && (legendWidth !== rowWidth)) {
                     rowCount = 1;
                 }
@@ -194,11 +320,11 @@ export function getLegendBounds(
             }
             const len: number = (rowCount > 0 ? (rowCount - 1) : 0);
             legend.rowHeights[len as number] = Math.max((legend.rowHeights[len as number] ? legend.rowHeights[len as number] : 0)
-                , Math.max(legendOption.textSize.height, (legend.shapeHeight || 10) as Required<number>));
+                , Math.max(effectiveSize.height, (legend.shapeHeight || 10) as Required<number>));
             legend.columnHeights[columnCount as number] = (legend.columnHeights[columnCount as number] ?
                 legend.columnHeights[columnCount as number] : 0) + (((legend.isVertical as Required<boolean>) || (rowCount > 0 &&
                     legend.itemPadding)) ? (i === 0) ? padding : legend.legendItemPadding as Required<number> : padding) +
-                Math.max(legendOption.textSize.height, (legend.shapeHeight || 10) as Required<number>);
+                Math.max(effectiveSize.height, (legend.shapeHeight || 10) as Required<number>);
             columnCount++;
         }
     }
@@ -270,10 +396,12 @@ export function getLegendHeight(
     padding: number,
     chart: Chart
 ): void {
-    const legendWidth: number = legendOption.textSize.width;
+    const legendWidth: number = legendOption.templateSize ? legendOption.templateSize.width : legendOption.textSize.width;
     const textPadding: number = chartLegend.shapePadding as Required<number> + (padding * 2) +
         ((chartLegend.shapeWidth || 10) as Required<number>);
-    if (legendWidth > (chartLegend.maxLabelWidth as Required<number>) || legendWidth + rowWidth > legendBounds.width) {
+    // Skip text wrapping for HTML templates
+    if (!legendOption.isLegendLabelTemplate && (legendWidth > (chartLegend.maxLabelWidth as Required<number>)
+         || legendWidth + rowWidth > legendBounds.width)) {
         legendOption.textCollection = useTextWrap(
             legendOption.text,
             (chartLegend.maxLabelWidth ? Math.min(chartLegend.maxLabelWidth, (legendBounds.width - textPadding)) :
@@ -308,7 +436,15 @@ export function setBounds(
         titleHeight = legend.title ? (legend.legendTitleSize?.height as Required<number>) + (legend.fivePixel as Required<number>) : 0;
         titleHeight += ((legend.pageButtonSize as Required<number>) + (legend.fivePixel as Required<number>));
     }
-    computedWidth = Math.min(computedWidth, legendBounds.width);
+    const isAutoSideMultiColumn: boolean = !!legend.isVertical && legend.layout === 'Auto' && (legend.maximumColumns as Required<number>) > 1;
+    if (isAutoSideMultiColumn && !legend.width) {
+        const sideColumnCount: number = Math.max(1, legend.maximumColumns as Required<number>);
+        const sideLegendWidth: number = (legend.maxWidth as Required<number>) * sideColumnCount +
+            (legend.legendItemPadding as Required<number>) * Math.max(0, sideColumnCount - 1);
+        computedWidth = Math.max(computedWidth, legendBounds.width, sideLegendWidth);
+    } else {
+        computedWidth = Math.min(computedWidth, legendBounds.width);
+    }
     computedHeight = Math.min(computedHeight, legendBounds.height);
     legendBounds.width = !legend.width ? computedWidth : legendBounds.width;
     legendBounds.height = !legend.height ? computedHeight : legendBounds.height;
@@ -586,19 +722,59 @@ export function getRenderPoint(
     legend: BaseLegend
 ): void {
     const padding: number = legend.padding as Required<number>;
+    const maximumColumns: number = legend.maximumColumns && legend.maximumColumns > 0 ? Math.floor(legend.maximumColumns) : 0;
+    const previousSize: PieChartSizeProps = previousLegend.templateSize || previousLegend.textSize;
+    const currentSize: PieChartSizeProps = legendOption.templateSize || legendOption.textSize;
+    const isAutoSideMultiColumn: boolean = !!legend.isVertical && legend.layout === 'Auto' && maximumColumns > 1;
+    // For horizontal Auto layouts, maximumColumns limits the number of items per row.
+    // Start a new row at the configured boundary while preserving the legacy positioning
+    // logic for the remaining items in that row.
+    const isAutoMultiColumn: boolean = legend.layout === 'Auto' && maximumColumns > 1;
+    if (isAutoMultiColumn && !legend.isVertical) {
+        const itemIndex: number = Math.max(0, count - firstLegend);
+        if (itemIndex > 0 && itemIndex % maximumColumns === 0) {
+            const itemHeight: number = Math.max(currentSize.height, (legend.shapeHeight || 10) as Required<number>);
+            const rowIndex: number = Math.floor(itemIndex / maximumColumns);
+            legendOption.location.x = start.x;
+            legendOption.location.y = start.y + rowIndex * (itemHeight + padding);
+            legend.chartRowCount = Math.max(legend.chartRowCount as Required<number>, rowIndex + 1);
+            return;
+        }
+    }
+    if (isAutoSideMultiColumn) {
+        const itemIndex: number = Math.max(0, count - firstLegend);
+        const columns: number = maximumColumns;
+        const columnIndex: number = itemIndex % columns;
+        const rowIndex: number = Math.floor(itemIndex / columns);
+        const itemWidth: number = legend.fixedWidth
+            ? legend.maxWidth as Required<number>
+            : (legend.maxWidth && legend.maxWidth > 0
+                ? legend.maxWidth as Required<number>
+                : textPadding + (legend.maxLabelWidth ? legend.maxLabelWidth as Required<number> : previousLegend.textSize.width));
+        const itemHeight: number = Math.max(currentSize.height, (legend.shapeHeight || 10) as Required<number>);
+        const columnSpacing: number = itemWidth + (legend.legendItemPadding as Required<number>);
+        const rowSpacing: number = itemHeight + (legend.legendItemPadding as Required<number>);
+
+        legendOption.location.x = legend.isRtlEnable
+            ? start.x - (columnIndex * columnSpacing)
+            : start.x + (columnIndex * columnSpacing);
+        legendOption.location.y = start.y + (rowIndex * rowSpacing);
+        legend.chartRowCount = Math.max(legend.chartRowCount as Required<number>, rowIndex + 1);
+        return;
+    }
     const textWidth: number = legend.fixedWidth ? legend.maxWidth as Required<number> : textPadding +
-        (legend.maxLabelWidth ? legend.maxLabelWidth as Required<number> : previousLegend.textSize.width);
+        (legend.maxLabelWidth ? legend.maxLabelWidth as Required<number> : previousSize.width);
     const rightSpace: number = 0;
     const previousBound: number = previousLegend.location.x + ((!legend.isRtlEnable) ? textWidth : -textWidth);
     if (isWithinBounds(previousBound + rightSpace, (legend.maxLabelWidth ?
-        legend.maxLabelWidth : legendOption.textSize.width) + textPadding - (legend.legendItemPadding as Required<number>), rect, legend)
+        legend.maxLabelWidth : currentSize.width) + textPadding - (legend.legendItemPadding as Required<number>), rect, legend)
         || (legend.isVertical)) {
         legendOption.location.x = start.x;
         if (count !== firstLegend) {
             (legend.chartRowCount as Required<number>)++;
         }
         legendOption.location.y = (count === firstLegend) ? previousLegend.location.y : previousLegend.location.y +
-            (legend.isVertical ? Math.max(previousLegend.textSize.height, (legend.shapeHeight || 10) as Required<number>) :
+            (legend.isVertical ? Math.max(previousSize.height, (legend.shapeHeight || 10) as Required<number>) :
                 (legend.rowHeights as Required<number[]>)[(legend.chartRowCount as Required<number> - 2)]) +
             ((legend.isVertical || ((legend.chartRowCount as Required<number>) > 1
                 && legend.itemPadding)) ? legend.legendItemPadding as Required<number> : padding);
@@ -986,47 +1162,69 @@ export function changePage(
  * @private
  */
 export function LegendClick(index: number, chart: Chart, legend: BaseLegend): void {
-    const pointIndex: number = index;
-    const currentSeries: SeriesProperties = chart.visibleSeries[0];
-    const point: Points = pointByIndex(pointIndex, currentSeries.points) as Points;
-    const chartLegend: LegendOptions = legendByIndex(pointIndex, legend.legendCollections as LegendOptions[]) as LegendOptions;
+    const chartLegend: LegendOptions | undefined = legend.legendCollections?.[index as number];
+    if (!chartLegend) { return; }
+    let targets: PieLegendPointTarget[];
+    if (legend.keyField && chart.visibleSeries.length > 1 && chartLegend.mappingKeyValue !== undefined) {
+        targets = getGroupedLegendTargets(chart, legend.keyField, chartLegend.mappingKeyValue);
+    } else {
+        targets = chartLegend.targets?.length
+            ? chartLegend.targets
+            : [{ seriesIndex: chartLegend.seriesIndex ?? 0, pointIndex: chartLegend.pointIndex as number }];
+    }
+    if (targets.length === 0) { return; }
+    const primaryTarget: PieLegendPointTarget = targets[0];
+    const currentSeries: SeriesProperties | undefined = chart.visibleSeries[primaryTarget.seriesIndex];
+    const point: Points | null = currentSeries ? pointByIndex(primaryTarget.pointIndex, currentSeries.points) : null;
+    if (!currentSeries || !point) { return; }
     const legendClickArgs: PieLegendClickEvent = {
         text: chartLegend.text, shape: chartLegend.shape,
         seriesName: currentSeries.name as string, cancel: false
     };
     chart?.onLegendClick?.(legendClickArgs);
-
     legend.shape = legendClickArgs.shape;
-    if (!legendClickArgs.cancel) {
-        point.visible = !point.visible;
-        chartLegend.visible = (point.visible as Required<boolean>);
-        currentSeries.sumOfPoints += point.visible ? point.y : -point.y;
-        if (chartLegend.markerOption) {
-            chartLegend.markerOption.fill = chartLegend.visible ? point.color as Required<string> : '#D3D3D3';
-            chartLegend.markerOption.stroke = chartLegend.visible ? point.color as Required<string> : '#D3D3D3';
-        }
-        if (chartLegend.symbolOption) {
-            if (chart.visibleSeries[0]?.applyPattern && chartLegend.visible) {
-                const colorHash: string = point.color.replace(/[^\w]/g, '');
-                const customPattern: PieSelectionPattern | undefined = point?.pattern;
-                const patternName: PieSelectionPattern = customPattern ?? patternForIndex(point.index);
-                const patternId: string = `${chart.element.id}_${patternName}_Initial_${colorHash}_${point.index}`;
-                chartLegend.symbolOption.fill = `url(#${patternId})`;
-            } else {
-                chartLegend.symbolOption.fill = chartLegend.visible ? point.color as Required<string> : '#D3D3D3';
-                //chartLegend.symbolOption.stroke = chartLegend.visible ? point.color as Required<string> : '#D3D3D3';
-            }
-        }
-        if (chartLegend.textOption) {
-            chartLegend.textOption.fill = chartLegend.visible ? (legend.textStyle as Required<PieChartFontProps>).color ||
-                chart.themeStyle.legendLabelFont.color : '#D3D3D3';
-        }
-        chart.animateSeries = false;
-        chart.isLegendClicked = true;
-        const chartId: string = chart.element.id;
-        const triggerSeriesRender: (chartId?: string) => void = useRegisterSeriesRender();
-        triggerSeriesRender(chartId);
+    if (legendClickArgs.cancel) { return; }
+    const visible: boolean = !chartLegend.visible;
+    targets.forEach((target: PieLegendPointTarget) => {
+        const series: SeriesProperties | undefined = chart.visibleSeries[target.seriesIndex];
+        const targetPoint: Points | null = series ? pointByIndex(target.pointIndex, series.points) : null;
+        if (!series || !targetPoint || targetPoint.visible === visible) { return; }
+        targetPoint.visible = visible;
+        series.sumOfPoints += visible ? targetPoint.y : -targetPoint.y;
+    });
+    chartLegend.visible = visible;
+    if (chartLegend.markerOption) {
+        // Mirror the slice renderer's priority so the marker keeps its
+        // per-slice gradient, then series gradient, then solid color.
+        const markerFill: string = visible
+            ? resolvePointDisplayFill(currentSeries, point) : '#D3D3D3';
+        chartLegend.markerOption.fill = markerFill as Required<string>;
+        chartLegend.markerOption.stroke = markerFill as Required<string>;
     }
+    if (chartLegend.symbolOption) {
+        if (visible) {
+            const colorHash: string = point.color.replace(/[^\w]/g, '');
+            const customPattern: PieSelectionPattern | undefined = point?.pattern;
+            const patternName: PieSelectionPattern = customPattern ?? patternForIndex(point.index);
+            const patternIndex: string = chart.visibleSeries.length > 1
+                ? `${currentSeries.index}_${point.index}` : `${point.index}`;
+            const patternId: string = `${chart.element.id}_${patternName}_Initial_${colorHash}_${patternIndex}`;
+            chartLegend.symbolOption.fill = resolvePointDisplayFill(
+                currentSeries, point, { patternId, applyPattern: currentSeries.applyPattern }
+            ) as Required<string>;
+        } else {
+            chartLegend.symbolOption.fill = '#D3D3D3';
+        }
+    }
+    if (chartLegend.textOption) {
+        chartLegend.textOption.fill = visible
+            ? (legend.textStyle as Required<PieChartFontProps>).color || chart.themeStyle.legendLabelFont.color
+            : '#D3D3D3';
+    }
+    chart.animateSeries = false;
+    chart.isLegendClicked = true;
+    const triggerSeriesRender: (chartId?: string) => void = useRegisterSeriesRender();
+    triggerSeriesRender(chart.element.id);
 }
 
 /**

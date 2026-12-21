@@ -5,6 +5,7 @@ import {
     RefAttributes,
     ForwardRefExoticComponent,
     ReactElement,
+    cloneElement,
     useMemo,
     useCallback,
     memo,
@@ -14,6 +15,7 @@ import {
     ReactNode,
     RefObject,
     useEffect,
+    useContext,
     SetStateAction,
     Dispatch,
     ComponentType,
@@ -26,26 +28,37 @@ import {
     LoadingIndicatorType,
     GroupType,
     ActionType,
-    ColumnType
+    ColumnType,
+    RowRenderingMode
 } from '../types/enum';
 import { GroupedData, OnGroupArgs } from '../types/grouping.interfaces';
 import { ColumnProps, ColumnTemplateProps, IColumnBase } from '../types/column.interfaces';
 import { CellEditFormRef, EditFormTemplate, InlineEditFormRef } from '../types/edit.interfaces';
 import { MAX_ROWS_LIMIT_WARNING_MESSAGE } from '../constants/warnings';
 import { useGridComputedProvider, useGridMutableProvider } from '../contexts/GridProviders';
-import { ColumnBase } from '../components/Column';
+import { ColumnBase, wrapFindMatches } from '../components/Column';
 import { RowBase } from '../components/Row';
 import { computeSpanMatrix } from '../hooks/useSpanning';
 import { IL10n } from '@syncfusion/react-base/src/l10n';
 import { isNullOrUndefined } from '@syncfusion/react-base/src/util';
 import { getPageFromRowIndex, getUid, isRowPinningEnabled } from '../utils/utils';
+import { safeGet } from '../utils/safeAccess';
 import { ColumnsChildren, ValueType, ContentRowsRef, ICell, IContentRowsBase, IRow,
     RowRef, IRowBase } from '../types/interfaces';
 import { DetailRowTemplateParams } from '../types/master-detail';
 
 import { detailGridModule } from '../types/detail-grid.interfaces';
 import { DetailCellRendererParams } from '../types/detail-cell-renderer.interfaces';
+import { FindAPI, FindDetailTemplateText } from '../types/find.interfaces';
+import { FindDetailText } from '../components/FindDetailText';
+import {
+    FindDetailTemplateContext,
+    FindDetailTemplateContextValue,
+    FindGridContext,
+    FindGridContextValue
+} from '../contexts/FindContexts';
 import { TreeGridRow } from '../types/treeData.interfaces';
+import { resolveAddFormRenderIndex, IAddFormPlacementRow } from './contentRowsAddFormPlacement';
 const CSS_EMPTY_ROW: string = 'sf-empty-row';
 const CSS_DATA_ROW: string = 'sf-grid-content-row';
 const CSS_ROW_HEIGHT: string = 'sf-grid-row-height';
@@ -53,6 +66,157 @@ const CSS_ALT_ROW: string = 'sf-alt-row';
 const CSS_DETAIL_ROW: string = 'sf-grid-detail-row';
 const CSS_DETAIL_CELL: string = 'sf-grid-detail-cell';
 const CSS_GROUP_CAPTION_ROW: string = 'sf-grid-groupcaptionrow';
+
+/**
+ * Identifies Grid elements whose records are registered by the nested Grid itself.
+ *
+ * @private
+ * @param {ReactElement} element - React element rendered by a detail-row template.
+ * @returns {boolean} Whether the element is a Grid component.
+ */
+const isGridTemplateElement: (element: ReactElement) => boolean = (element: ReactElement): boolean => {
+    const type: { displayName?: string; name?: string } = element.type as { displayName?: string; name?: string };
+    const name: string | undefined = type.displayName ?? type.name;
+    return name === 'Grid' || name === 'GridBase';
+};
+
+/**
+ * Collects text nodes exposed by the React element tree of an expanded template.
+ *
+ * @private
+ * @param {ReactNode} node - Template React node.
+ * @param {string} path - Stable location within the template tree.
+ * @returns {FindDetailTemplateText[]} Text nodes and their stable locations.
+ */
+const collectDetailTemplateText: (node: ReactNode, path: string) => FindDetailTemplateText[] =
+    (node: ReactNode, path: string): FindDetailTemplateText[] => {
+        if (typeof node === 'string' || typeof node === 'number') {
+            return [{ field: path, text: String(node) }];
+        }
+        if (Array.isArray(node)) {
+            return node.flatMap((child: ReactNode, index: number) =>
+                collectDetailTemplateText(child, `${path}.${index}`));
+        }
+        if (!isValidElement(node) || isGridTemplateElement(node) || node.type === FindDetailText) {
+            return [];
+        }
+        const children: ReactNode | undefined = (node.props as { children?: ReactNode }).children;
+        return children === undefined ? [] : collectDetailTemplateText(children, `${path}.children`);
+    };
+
+/**
+ * Renders React-owned Find reporting and highlighting for an expanded detail template.
+ *
+ * @private
+ * @param {Object} props - Template content and Find identity.
+ * @param {string} props.detailRowId - Stable identity of the expanded detail row.
+ * @param {unknown} props.parentRecord - Parent record associated with the detail row.
+ * @param {number} props.rowIndex - Parent row position.
+ * @param {ReactNode} props.children - Detail-template content.
+ * @returns {JSX.Element} Detail-template content with Find-aware text rendering.
+ */
+const FindDetailTemplateContent: (props: {
+    detailRowId: string;
+    parentRecord: unknown;
+    rowIndex: number;
+    children: ReactNode;
+}) => JSX.Element = ({
+    detailRowId,
+    parentRecord,
+    rowIndex,
+    children
+}: {
+    detailRowId: string;
+    parentRecord: unknown;
+    rowIndex: number;
+    children: ReactNode;
+}): JSX.Element => {
+    const gridContext: FindGridContextValue | null = useContext(FindGridContext);
+    const findModule: FindAPI | undefined = gridContext?.findModule;
+    const templateId: string = `${gridContext?.gridId ?? 'grid'}:${detailRowId}`;
+    const textNodes: FindDetailTemplateText[] = useMemo(
+        (): FindDetailTemplateText[] => collectDetailTemplateText(children, 'template'),
+        [children]
+    );
+    const textNodeKey: string = useMemo(
+        (): string => JSON.stringify(textNodes.map((textNode: FindDetailTemplateText) =>
+            [textNode.field, textNode.text])) ?? '',
+        [textNodes]
+    );
+    const templateContext: FindDetailTemplateContextValue | null = useMemo(
+        (): FindDetailTemplateContextValue | null => gridContext ? ({
+            ...gridContext,
+            templateId,
+            parentRecord,
+            rowIndex
+        }) : null,
+        [gridContext, templateId, parentRecord, rowIndex]
+    );
+
+    useEffect(() => {
+        if (!findModule || !gridContext) {
+            return undefined;
+        }
+        if (!findModule.findSettings.searchDetail) {
+            findModule.unregisterDetailTemplate(templateId);
+            return undefined;
+        }
+        findModule.registerDetailTemplate({
+            id: templateId,
+            parentRecord,
+            rowIndex,
+            gridRef: gridContext.gridRef,
+            pageSettings: gridContext.pageSettings,
+            textNodes
+        });
+        return () => findModule.unregisterDetailTemplate(templateId);
+    }, [findModule, findModule?.findSettings.searchDetail, gridContext?.gridRef, gridContext?.pageSettings,
+        parentRecord, rowIndex, templateId, textNodeKey]);
+
+    const renderNode: (node: ReactNode, path: string) => ReactNode = useCallback(
+        (node: ReactNode, path: string): ReactNode => {
+            if (typeof node === 'string' || typeof node === 'number') {
+                const text: string = String(node);
+                const state: { isMatch: boolean; isActive: boolean; activeOccurrence: number } =
+                    findModule?.getMatchState(parentRecord, path, templateId, rowIndex) ??
+                    { isMatch: false, isActive: false, activeOccurrence: -1 };
+                return state.isMatch && gridContext?.findState.query
+                    ? wrapFindMatches(
+                        text,
+                        gridContext.findState.query,
+                        gridContext.findState.caseSensitive,
+                        state.activeOccurrence
+                    )
+                    : node;
+            }
+            if (Array.isArray(node)) {
+                return node.map((child: ReactNode, index: number) =>
+                    renderNode(child, `${path}.${index}`));
+            }
+            if (!isValidElement(node) || isGridTemplateElement(node)) {
+                return node;
+            }
+            const element: ReactElement<{ children?: ReactNode }> = node as ReactElement<{ children?: ReactNode }>;
+            const elementChildren: ReactNode | undefined = element.props.children;
+            return elementChildren === undefined
+                ? node
+                : cloneElement(element, undefined, renderNode(elementChildren, `${path}.children`));
+        },
+        [findModule, gridContext?.findState.caseSensitive, gridContext?.findState.query,
+            parentRecord, rowIndex, templateId]
+    );
+    const content: ReactNode = renderNode(children, 'template');
+
+    if (!templateContext) {
+        return <>{content}</>;
+    }
+
+    return (
+        <FindDetailTemplateContext.Provider value={templateContext}>
+            {content}
+        </FindDetailTemplateContext.Provider>
+    );
+};
 
 /**
  * RenderEmptyRow component displays when no data is available
@@ -142,9 +306,10 @@ function DetailGridRenderer<T extends Record<string, any> = Record<string, any>>
         maxNestingDepth?: number;
         nestingDepth?: number;
         detailGridModule?: detailGridModule;
+        findModule?: FindAPI;
     }
 ): JSX.Element | null {
-    const { parentData, rendererParams, maxNestingDepth = 3, nestingDepth = 0, detailGridModule } = props;
+    const { parentData, rendererParams, maxNestingDepth = 3, nestingDepth = 0, detailGridModule, findModule } = props;
 
     // Validate that the renderer params exist
     if (!rendererParams) {
@@ -164,6 +329,7 @@ function DetailGridRenderer<T extends Record<string, any> = Record<string, any>>
             params={rendererParams as any}
             nestingDepth={nestingDepth}
             maxNestingDepth={maxNestingDepth}
+            findModule={findModule}
             className='sf-detail-cell-renderer'
         />
     );
@@ -189,8 +355,8 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
             const { columnsDirective, currentViewData, virtualCachedViewData, editModule, uiColumns, selectionModule,
                 commandColumnModule, totalRecordsCount, groupModule, singleGroupColumn, groupCaptionAggregateType,
                 offsetY, offsetX, virtualSettings, scrollMode, isInitialLoad, expansionState,
-                loadedPageWiseVirtualGroupStartEndRowIndexes, expandedGroupCountRef, gridAction, pinningModule,
-                treeModule, treeDataSettings
+                loadedPageWiseVirtualGroupStartEndRowIndexes, expandedGroupCountRef, gridAction, pinningModule, findModule,
+                treeModule, treeDataSettings, leftPinnedColumns, rightPinnedColumns
             } = useGridMutableProvider<T>();
             const { groupSettings, isRowPinned, isRowPinnable, pinningSettings, getContentTableRowsObject, getContentTableCachedRowObjects
             } = useGridComputedProvider<T>();
@@ -199,7 +365,7 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                 loadingIndicatorSettings, contentScrollRef, element, enableAutoSpan, isSpannedColumns,
                 isMasterDetail, detailRowTemplate, detailRowHeight,
                 getVisibleColumns, serviceLocator, enableDevMode, isStackedHeader, stackedFlattedColumns,
-                detailCellRendererParams, childDataPath, maxNestingDepth, detailGridModule
+                detailCellRendererParams, childDataPath, maxNestingDepth, detailGridModule, adaptiveSettings
             } = useGridComputedProvider<T>();
             const localization: IL10n = serviceLocator?.getService<IL10n>('localization');
             const { indicatorType } = loadingIndicatorSettings;
@@ -214,12 +380,38 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
             const editCellFormRef: RefObject<CellEditFormRef> = useRef<CellEditFormRef>(null);
             const cachedRowObjects: RefObject<Map<number | string, IRow<ColumnProps<T>>>> =
                 useRef<(Map<number | string, IRow<ColumnProps<T>>>)>(new Map());
+            // Stamps cached heights so off-window rows are reset lazily after adaptive mode changes.
+            const cachedRowHeightModes: RefObject<Map<number | string, string>> =
+                useRef<Map<number | string, string>>(new Map());
             const cachedDetailRowObjects: RefObject<Map<number | string, IRow<ColumnProps<T>>>> =
                 useRef<(Map<number | string, IRow<ColumnProps<T>>>)>(new Map());
             const totalRenderedRowHeight: RefObject<number> = useRef<number>(0);
             const totalAddFormRenderedRowHeight: RefObject<number> = useRef<number>(0);
             const prevRowHeightRef: RefObject<number | undefined> = useRef<number | undefined>(rowHeight);
+            const prevAdaptiveSettingsRef: RefObject<{ enabled: boolean; rowRenderingMode: string }> =
+                useRef<{ enabled: boolean; rowRenderingMode: string }>({
+                    enabled: adaptiveSettings.enabled,
+                    rowRenderingMode: adaptiveSettings.rowRenderingMode
+                });
+            const isAdaptiveRenderingChanged: boolean =
+                prevAdaptiveSettingsRef.current.enabled !== adaptiveSettings.enabled ||
+                prevAdaptiveSettingsRef.current.rowRenderingMode !== adaptiveSettings.rowRenderingMode;
+            const adaptiveRenderingModeKey: string =
+                `${adaptiveSettings.enabled}:${adaptiveSettings.rowRenderingMode}`;
             const [_requireMoreVirtualRowsForceRefresh, setRequireMoreVirtualRowsForceRefresh] = useState<Object>({});
+            // Anchor of the tree-mode add form.
+            //
+            // The `Above`, `Below` and `Child` positions insert the new record next to
+            // the selected row, so the anchor has to be captured when the form opens.
+            // The primary key value is used when a primary key column is configured,
+            // because it stays stable across the re-renders that follow the insertion.
+            // Otherwise the row data reference is used, which is stable for the same
+            // reason. A single ref keeps the hook count of this component unchanged.
+            const anchorPkValueRef: RefObject<string | number | T | null> = useRef<string | number | T | null>(null);
+            const getAddFormAnchorPk: () => string | number | T | undefined = useCallback(
+                (): string | number | T | undefined => {
+                    return anchorPkValueRef.current ?? undefined;
+                }, []);
             /**
              * Returns the collection of content row elements
              *
@@ -286,6 +478,13 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                 currentViewData, addInlineFormRef.current, editInlineFormRef.current, editCellFormRef.current, totalRenderedRowHeight,
                 setRequireMoreVirtualRowsForceRefresh, totalAddFormRenderedRowHeight]);
 
+            const visibleRowKeys: Set<string> = useMemo(() => {
+                const primaryKeyField: string | undefined = getPrimaryKeyFieldNames?.()?.[0];
+                return new Set((currentViewData ?? []).map((row: T) => String(primaryKeyField ?
+                    // eslint-disable-next-line security/detect-object-injection
+                    (row as Record<string, unknown>)[primaryKeyField] : row)));
+            }, [currentViewData, getPrimaryKeyFieldNames]);
+
             /**
              * Memoized empty row component to display when no data is available
              */
@@ -312,8 +511,10 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                 let top: number = 0;
                 let bottom: number = 0;
                 for (const state of pinnedStates) {
-                    if (state.isPinned && state.pinBucket === 'top') { top++; }
-                    if (state.isPinned && state.pinBucket === 'bottom') { bottom++; }
+                    const hasVisibleRowKeys: boolean = visibleRowKeys.has(String(getPrimaryKeyFieldNames?.()?.[0] ?
+                        (state.rowData as Record<string, unknown>)?.[getPrimaryKeyFieldNames?.()?.[0]] : state.rowData));
+                    if (state.isPinned && state.pinBucket === 'top' && hasVisibleRowKeys) { top++; }
+                    if (state.isPinned && state.pinBucket === 'bottom' && hasVisibleRowKeys) { bottom++; }
                 }
                 const content: number = currentViewData.length;
                 const hasFiltering: boolean = !!(filterSettings?.columns?.length || searchSettings?.value);
@@ -390,7 +591,13 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                         rowsObjectRef.current[index as number].setRowObject = setRowObject;
                         if (textWrapSettings?.enabled || cellRef?.find((cell: ICell<ColumnProps<T>>) => cell?.column?.autoHeight) ||
                             (rowTemplate && rowsObjectRef.current?.[index as number]?.isDataRow &&
-                                rowsObjectRef.current?.[index as number]?.data)) { // Lazy/Auto/TextWrap RowHeight Calculation
+                                rowsObjectRef.current?.[index as number]?.data) ||
+                            // Full-width rows render user content taller than the fixed row height;
+                            // measure them like row-template rows so virtual heights stay accurate.
+                            element.classList.contains('sf-full-width-row') ||
+                            // Vertical adaptive rows stack one cell per field with CSS auto height,
+                            // so the measured height replaces rowHeight / getRowHeight estimates.
+                            element.classList.contains('sf-vertical-row')) { // Lazy/Auto/TextWrap RowHeight Calculation
                             const rowElementHeight: number = element.offsetHeight || Math.ceil(element.getBoundingClientRect().height);
                             if (rowsObjectRef.current[index as number]?.height !== Math.round(rowElementHeight)) {
                                 totalRenderedRowHeight.current = (totalRenderedRowHeight.current -
@@ -410,6 +617,44 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                 }, []);
 
 
+            // Capture the anchor of a tree-mode add form.
+            //
+            // The `Above`, `Below` and `Child` positions insert the new record next to
+            // the selected row, so the anchor is the selected row when the form opens.
+            // The capture runs in an effect instead of inside the `inlineAddForm`
+            // memo, because the memo must not depend on the selection: a changed
+            // dependency would rebuild the form element and remount the inline edit
+            // form, which discards the values the user already typed.
+            useEffect(() => {
+                const newRowPosition: string = editModule?.editSettings?.newRowPosition as string;
+                if (!treeDataSettings?.enabled ||
+                    (newRowPosition !== 'Above' && newRowPosition !== 'Below' && newRowPosition !== 'Child')) {
+                    anchorPkValueRef.current = null;
+                    return;
+                }
+                const selectedIndexes: number[] = selectionModule?.getSelectedRowIndexes?.() || [];
+                if (selectedIndexes.length === 0) {
+                    anchorPkValueRef.current = null;
+                    return;
+                }
+                const selectedRow: T = currentViewData[selectedIndexes[0]] as T;
+                if (!selectedRow) {
+                    anchorPkValueRef.current = null;
+                    return;
+                }
+                if (primaryKey?.field) {
+                    // eslint-disable-next-line security/detect-object-injection
+                    const pkValue: unknown = (selectedRow as Record<string, unknown>)[primaryKey.field];
+                    anchorPkValueRef.current = (pkValue !== undefined && pkValue !== null)
+                        ? pkValue as string | number
+                        : null;
+                } else {
+                    // Without a primary key the data reference identifies the row.
+                    anchorPkValueRef.current = selectedRow;
+                }
+            }, [treeDataSettings?.enabled, editModule?.editSettings?.newRowPosition,
+                selectionModule, primaryKey?.field, currentViewData]);
+
             const inlineAddForm: JSX.Element | JSX.Element[] = useMemo(() => {
                 const options: IRow<ColumnProps<T>> = {
                     uid: getUid('grid-add-row'),
@@ -425,6 +670,7 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                     (editModule?.editSettings?.showAddNewRow ||
                     (!options.data && editModule?.isEdit) || isCommandAdd);
                 if (!editModule) { return null; }
+
                 const { InlineEditForm } = editModule;
                 return showAddForm ? isCommandAdd ?
                     commandColumnModule?.commandAddRef.current.map((row: IRow<ColumnProps>) => {
@@ -493,7 +739,7 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                 commandColumnModule?.commandAddRef?.current?.length,
                 editModule?.InlineEditForm
             ]);
-            useLayoutEffect(() => {
+            useLayoutEffect((): (() => void) | void => {
                 totalAddFormRenderedRowHeight.current = 0;
                 const commandKeys: string[] = commandColumnModule ? Object.keys(commandColumnModule?.commandAddInlineFormRef.current) : [];
                 if (addInlineFormRef.current) {
@@ -514,13 +760,68 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                 }
                 if (totalAddFormRenderedRowHeight.current !== 0 && editModule?.editSettings?.allowAdd && contentScrollRef &&
                     editModule?.editSettings.mode === 'Normal') {
-                    if (editModule?.editSettings?.newRowPosition === 'Top') {
+                    const newRowPosition: string = editModule?.editSettings?.newRowPosition as string;
+                    // The tree positions place the form next to the anchor row, so the
+                    // scroll is resolved from the form's own position below instead of
+                    // being pinned to the top or the bottom of the content.
+                    const isTreePosition: boolean = treeDataSettings?.enabled &&
+                        (newRowPosition === 'Above' || newRowPosition === 'Below' || newRowPosition === 'Child');
+                    if (isTreePosition) {
+                        return;
+                    }
+                    if (newRowPosition === 'Top') {
                         contentScrollRef.scrollTop = 0;
                     } else {
                         contentScrollRef.scrollTop = contentScrollRef.scrollHeight;
                     }
                 }
             }, [inlineAddForm]);
+
+            // Bring the tree-mode inline Add form into the grid content viewport.
+            //
+            // The `Above`, `Below` and `Child` positions splice the form next to the
+            // anchor row, so the form can land outside the current scroll window.
+            // This effect owns the scroll for those positions: it centers the form in
+            // the content viewport and re-applies the offset after the browser has
+            // scrolled the focused input into view, so the final position is the
+            // resolved one and not the focus driven one.
+            //
+            // The focus itself stays with the inline edit form, which owns the
+            // first-editable-field behaviour. This effect only adjusts the scroll,
+            // so the two do not compete.
+            useLayoutEffect((): (() => void) | void => {
+                const newRowPosition: string = editModule?.editSettings?.newRowPosition as string;
+                if (!treeDataSettings?.enabled || !contentScrollRef ||
+                    (newRowPosition !== 'Above' && newRowPosition !== 'Below' && newRowPosition !== 'Child') ||
+                    pinBucket !== undefined || !editModule?.isEdit) {
+                    return;
+                }
+                const rowElement: HTMLTableRowElement | null | undefined = addInlineFormRef.current?.rowRef.current;
+                if (!rowElement) { return; }
+                const viewportHeight: number = contentScrollRef.clientHeight;
+                if (!viewportHeight) { return; }
+                // The offset between the form and the viewport is read from the
+                // rectangles, so the measurement does not depend on the offset parent
+                // chain of the rendered row.
+                const formRect: DOMRect = rowElement.getBoundingClientRect();
+                const viewportRect: DOMRect = contentScrollRef.getBoundingClientRect();
+                const formHeight: number = formRect.height;
+                if (!formHeight) { return; }
+                // Center the form in the viewport, clamped to the scrollable range.
+                const targetScrollTop: number = Math.min(
+                    Math.max(contentScrollRef.scrollTop + (formRect.top - viewportRect.top) -
+                        Math.floor((viewportHeight - formHeight) / 2), 0),
+                    Math.max(contentScrollRef.scrollHeight - viewportHeight, 0)
+                );
+                contentScrollRef.scrollTop = targetScrollTop;
+                // The inline edit form focuses the first editable field in a deferred
+                // callback. The browser scrolls a focused element into view, so the
+                // resolved offset is applied again after that focus has settled.
+                const frameId: number = requestAnimationFrame(() => {
+                    contentScrollRef.scrollTop = targetScrollTop;
+                });
+                return () => { cancelAnimationFrame(frameId); };
+            }, [inlineAddForm, treeDataSettings?.enabled, editModule?.editSettings?.newRowPosition, editModule?.isEdit, pinBucket]);
 
             const generateCell: () => IRow<ColumnProps<T>>[] = useCallback((): IRow<ColumnProps<T>>[] => {
                 const cells: ICell<IColumnBase<T>>[] = [];
@@ -558,6 +859,7 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                 totalRenderedRowHeight.current = 0;
                 rowsObjectRef.current = [];
                 cachedRowObjects.current.clear();
+                cachedRowHeightModes.current.clear();
             }, [filterSettings?.columns, filterSettings?.columns.length, sortSettings?.columns, sortSettings?.columns.length,
                 searchSettings?.value, groupSettings?.columns, groupSettings?.columns?.length]);
 
@@ -593,8 +895,11 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                             }
                         }
 
-                        // Clear cachedRowObjects in one pass
-                        keysToRemove.forEach((key: number) => cachedRowObjects.current.delete(key));
+                        // Clear cached row objects and their height-mode metadata in one pass.
+                        keysToRemove.forEach((key: number) => {
+                            cachedRowObjects.current.delete(key);
+                            cachedRowHeightModes.current.delete(key);
+                        });
 
                         // Filter rowsObjectRef in one pass
                         rowsObjectRef.current = rowsObjectRef.current.filter((row: IRow<ColumnProps<T>>) =>
@@ -609,6 +914,7 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                     totalRenderedRowHeight.current = 0;
                     rowsObjectRef.current = [];
                     cachedRowObjects.current.clear();
+                    cachedRowHeightModes.current.clear();
                 }
             }, [currentViewData, pageSettings, getRowHeight, virtualSettings, scrollMode]);
 
@@ -622,7 +928,11 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
 
             useEffect(() => {
                 prevRowHeightRef.current = rowHeight;
-            }, [rowHeight]);
+                prevAdaptiveSettingsRef.current = {
+                    enabled: adaptiveSettings.enabled,
+                    rowRenderingMode: adaptiveSettings.rowRenderingMode
+                };
+            }, [rowHeight, adaptiveSettings.enabled, adaptiveSettings.rowRenderingMode]);
 
             /**
              * Memoized callback to compute and apply span matrix to rows and rowOptions
@@ -644,7 +954,20 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                     renderedData: T[],
                     groupColumn?: ColumnProps
                 ) => {
-                    const spanColumns: ColumnProps<T>[] = (scrollModule?.virtualColumnInfo?.visibleHeaderColumns as ColumnProps<T>[]) || [];
+                    const pinnedColumnElements: ReactElement<IColumnBase<T>>[] = Children.toArray([
+                        ...Array.from(leftPinnedColumns?.values() ?? [], (item: {Column: ReactNode}) => item.Column),
+                        ...Array.from(rightPinnedColumns?.values() ?? [], (item: {Column: ReactNode}) => item.Column)
+                    ]) as ReactElement<IColumnBase<T>>[];
+                    const spanColumnsByUid: Map<string, ColumnProps<T>> = new Map<string, ColumnProps<T>>();
+                    for (const pinnedColumn of pinnedColumnElements) {
+                        spanColumnsByUid.set(pinnedColumn.props.uid, pinnedColumn.props as ColumnProps<T>);
+                    }
+                    for (const column of (scrollModule?.virtualColumnInfo?.visibleHeaderColumns as ColumnProps<T>[]) || []) {
+                        spanColumnsByUid.set(column.uid, column);
+                    }
+                    const spanColumns: ColumnProps<T>[] = Array.from(spanColumnsByUid.values()).sort(
+                        (first: ColumnProps<T>, second: ColumnProps<T>) => (first.orderIndex ?? 0) - (second.orderIndex ?? 0)
+                    );
                     const spanMatrix: ICell<ColumnProps<T>>[][] = computeSpanMatrix(spanColumns, renderedData, enableAutoSpan, groupColumn);
                     for (let idx: number = 0, spanEnd: number = rows.length; idx < spanEnd; idx++) {
                         if (idx >= 0 && idx < spanMatrix.length && spanMatrix[parseInt(idx.toString(), 10)]) {
@@ -698,6 +1021,9 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                     );
                     const cachedRowObject: IRow<ColumnProps<T>> = cachedRowObjects.current.get(options.rowIndex) ??
                         (!virtualSettings?.enableRow ? tempRowsObjectRef?.[rowIdentityIndex as number] : undefined);
+                    const cachedHeightMode: string | undefined = cachedRowHeightModes.current.get(options.rowIndex);
+                    const isCachedRowHeightStale: boolean = cachedHeightMode !== undefined &&
+                        cachedHeightMode !== adaptiveRenderingModeKey;
                     const isSamePrimaryKeyValue: boolean = !isCaption ? (!primaryKey?.field ||
                         cachedRowObject?.data?.[`${primaryKey?.field}`] === row?.[`${primaryKey.field}`]) :
                         ((cachedRowObject?.data as GroupedData)?.flattedKey === (row as GroupedData)?.flattedKey);
@@ -786,7 +1112,9 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                     options.isAltRow = enableAltRow ? ariaRowIndex % 2 !== 0 : false;
                     // Initialize row selection based on persisted state and remote "Select All" mode
                     const primaryKeys: string[] = getPrimaryKeyFieldNames?.();
-                    const rowKey: string = row?.[primaryKeys[0]] ?? row?.['flattedKey'];
+                    const rowKey: string = isCaption
+                        ? row?.['flattedKey']
+                        : (row?.[primaryKeys[0]] ?? row?.['flattedKey']);
                     if (selectionModule.isHeaderSelectAllMode) {
                         const rowSelectability: boolean = !selectionModule.isRowSelectableProp
                             ? true
@@ -823,7 +1151,8 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                     const isRowHeightPropChanged: boolean = prevRowHeightRef.current !== undefined &&
                                                 prevRowHeightRef.current !== rowHeight;
                     options.height = !isVisible && getRowHeight ? getRowHeight(options) :
-                        (isRowHeightPropChanged ? rowHeight : (cachedRowObject?.height || rowHeight));
+                        (isRowHeightPropChanged || isAdaptiveRenderingChanged || isCachedRowHeightStale ? rowHeight :
+                            (cachedRowObject?.height || rowHeight));
                     if (element.querySelector('.sf-grid-resize-helper')) {
                         let visibleColumns: ColumnProps<T>[] = getVisibleColumns?.();
                         if (virtualSettings.enableColumn) {
@@ -838,13 +1167,17 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                     rowOptions.push({ ...options });
 
                     const renderedRowIndexGlobal: number = dataRowIndex + renderedRowIndexOffset;
+                    // Vertical rows size to their stacked content (CSS height: auto); the fixed-height row class
+                    // would collapse cell line-height and padding, so it is withheld from them.
+                    const isVerticalRendering: boolean = !!(adaptiveSettings?.enabled &&
+                        adaptiveSettings?.rowRenderingMode === RowRenderingMode.Vertical);
                     const customAttributes: Partial<IRowBase<T>> | ({'data-uid': string, 'data-rowindex': number}) = {
-                        className: `${CSS_DATA_ROW + (rowHeight ? (' ' + CSS_ROW_HEIGHT) : '') + (options.isAltRow ? (' ' + CSS_ALT_ROW) : '')}${options.isCaptionRow ? (' ' + CSS_GROUP_CAPTION_ROW) : ''}`,
+                        className: `${CSS_DATA_ROW + (rowHeight && !isVerticalRendering ? (' ' + CSS_ROW_HEIGHT) : '') + (options.isAltRow ? (' ' + CSS_ALT_ROW) : '')}${options.isCaptionRow ? (' ' + CSS_GROUP_CAPTION_ROW) : ''}`,
                         role: 'row',
                         'data-rowindex': renderedRowIndexGlobal + 1, // unique rendered row index across buckets
                         'aria-rowindex': options.rowIndex + 1, // accessibility (global data index)
                         'data-uid': options.uid, // each row data purpose primarykey
-                        style: { height: `${options.height}px` }
+                        style: { height: isVerticalRendering ? 'auto' : `${options.height}px` }
                     };
 
                     // Create the row element with a callback ref to store the element reference
@@ -857,8 +1190,9 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                                     storeRowRef(dataRowIndex + detailCount, element.rowRef.current,
                                                 element.getCells(), element.setRowObject);
 
-                                    const selectedRowIndex: number = selectionModule.selectedRowIndexes.indexOf(
-                                        rowsObjectRef.current[dataRowIndex as number]?.rowIndex);
+                                    const rowObject: IRow<ColumnProps<T>> = rowsObjectRef.current[dataRowIndex as number];
+                                    const selectionRowIndex: number = rowObject?.rowIndex - resolvedPinnedCounts.top;
+                                    const selectedRowIndex: number = selectionModule.selectedRowIndexes.indexOf(selectionRowIndex);
                                     // const groupFooterUpdates: () => void = () => {
                                     //     if (groupSummary !== GroupSummaryPosition.Undefined && rowsObjectRef.current[ariaRowIndex as number]?.isCaptionRow) {
                                     //         const rowObject: IRow<ColumnProps<T>> = getRowObjectFromUID(rowsObjectRef.current[ariaRowIndex as number]?.uid + '-footer');
@@ -886,12 +1220,11 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                                     //         }
                                     //     }
                                     // };
-                                    if (rowsObjectRef.current[dataRowIndex as number]?.isSelected && selectedRowIndex === -1) {
-                                        selectionModule.selectedRowIndexes.push(rowsObjectRef.current[dataRowIndex as number]?.rowIndex);
+                                    if (pinBucket === undefined && rowObject?.isSelected && selectedRowIndex === -1) {
+                                        selectionModule.selectedRowIndexes.push(selectionRowIndex);
                                     }
-                                    else if (!rowsObjectRef.current[dataRowIndex as number]?.isSelected && selectedRowIndex !== -1) {
-                                        selectionModule.selectedRowIndexes.splice(
-                                            rowsObjectRef.current[dataRowIndex as number]?.rowIndex, 1);
+                                    else if (pinBucket === undefined && !rowObject?.isSelected && selectedRowIndex !== -1) {
+                                        selectionModule.selectedRowIndexes.splice(selectedRowIndex, 1);
                                     }
                                 // else if ((rowsObjectRef.current[ariaRowIndex as number]?.isSelected && selectedRowIndex !== -1) ||
                                 //     (!rowsObjectRef.current[ariaRowIndex as number]?.isSelected && selectedRowIndex === -1)) {
@@ -967,7 +1300,6 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                 const rowOptions: IRow<ColumnProps<T>>[] = [];
 
                 const contentHeight: number = contentSectionRef.current?.closest('.sf-grid-content')?.clientHeight;
-                // For pinned sections, always render all rows in the bucket (no virtual scrolling)
                 const from: number = pinBucket !== undefined ? 0 : (offsetY ? scrollModule?.virtualRowInfo?.startIndex : offsetY);
                 const to: number = pinBucket !== undefined
                     ? resolvedViewData.length
@@ -1053,11 +1385,24 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                                                         maxNestingDepth={maxNestingDepth}
                                                         nestingDepth={0}
                                                         detailGridModule={detailGridModule}
+                                                        findModule={findModule}
                                                     />
                                                 ) :
-                                                (typeof detailRowTemplate === 'function' ?
-                                                    () => detailRowTemplate(detailTemplateParams) :
-                                                    detailRowTemplate)}
+                                                () => {
+                                                    const detailTemplateContent: ReactNode =
+                                                        typeof detailRowTemplate === 'function'
+                                                            ? detailRowTemplate(detailTemplateParams)
+                                                            : detailRowTemplate;
+                                                    return (
+                                                        <FindDetailTemplateContent
+                                                            detailRowId={detailRowKey}
+                                                            parentRecord={rowObj.data}
+                                                            rowIndex={detailTemplateParams.rowIndex}
+                                                        >
+                                                            {detailTemplateContent}
+                                                        </FindDetailTemplateContent>
+                                                    );
+                                                }}
                                         />
                                     </RowBase>
                                 );
@@ -1104,6 +1449,7 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                             };
                         if (rowToCache) {
                             cachedRowObjects.current.set(currentTempRow.rowIndex, rowToCache);
+                            cachedRowHeightModes.current.set(currentTempRow.rowIndex, adaptiveRenderingModeKey);
                         }
                     }
                     if (virtualSettings.enableRow) {
@@ -1111,7 +1457,9 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                             buffer++;
                         }
                     } else if (!virtualSettings.preventMaxRenderedRows) {
-                        if (enableDevMode && !buffer) {
+                        const isAdaptiveVertical: boolean = !!(adaptiveSettings?.enabled &&
+                            adaptiveSettings?.rowRenderingMode === RowRenderingMode.Vertical);
+                        if (enableDevMode && !buffer && !isAdaptiveVertical) {
                             console.warn(MAX_ROWS_LIMIT_WARNING_MESSAGE);
                         }
                         buffer++;
@@ -1167,16 +1515,69 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                         groupSettings?.type === GroupType.GroupRows ? groupColumn : undefined);
                 }
                 rowsObjectRef.current = rowOptions;
+                // Tree-mode add form positioning.
+                //
+                // The `Above`, `Below` and `Child` positions insert the new record next
+                // to the selected row, so the add form is spliced into the rendered rows
+                // at the anchor position. The anchor is matched by its primary key value
+                // when a primary key column is configured, otherwise by the row data
+                // reference. Both are stable across re-renders.
+                const treeNewRowPosition: string = editModule?.editSettings?.newRowPosition as string;
+                if (treeDataSettings?.enabled && inlineAddForm &&
+                    (treeNewRowPosition === 'Above' || treeNewRowPosition === 'Below' || treeNewRowPosition === 'Child') &&
+                    pinBucket === undefined) {
+                    // The captured anchor is matched against the rendered rows, so the
+                    // splice index addresses the same collection the form is spliced
+                    // into. When the anchor is unresolved the resolver reports `-1`
+                    // and the no-selection fallback stays in charge.
+                    const anchorPk: string | number | T | undefined = getAddFormAnchorPk();
+                    let anchorIndex: number = -1;
+                    if (anchorPk !== undefined && anchorPk !== null) {
+                        const fieldName: string | undefined = primaryKey?.field;
+                        for (let index: number = 0; index < rowOptions.length; index++) {
+                            const option: IRow<ColumnProps<T>> | undefined = safeGet<IRow<ColumnProps<T>>>(rowOptions, index);
+                            if (!option || !option.data) { continue; }
+                            const optionData: T = option.data as T;
+                            if (fieldName) {
+                                if (safeGet<unknown>(optionData as Record<string, unknown>, fieldName) === anchorPk) {
+                                    anchorIndex = index;
+                                    break;
+                                }
+                            } else if (optionData === anchorPk) {
+                                anchorIndex = index;
+                                break;
+                            }
+                        }
+                    }
+                    const resolvedIndex: number = resolveAddFormRenderIndex(
+                        rowOptions as unknown as IAddFormPlacementRow[], anchorIndex, treeNewRowPosition,
+                        { isNestedMode: !!treeDataSettings?.treeDataChildrenField });
+                    let insertAt: number;
+                    if (resolvedIndex < 0) {
+                        // Missing anchors fall back to the top for every tree insert position.
+                        insertAt = 0;
+                    } else {
+                        insertAt = Math.min(resolvedIndex, rows.length);
+                    }
+                    if (Array.isArray(inlineAddForm)) {
+                        rows.splice(insertAt, 0, ...inlineAddForm);
+                    } else {
+                        rows.splice(insertAt, 0, inlineAddForm);
+                    }
+                }
                 return rows;
             }, [columnsDirective, currentViewData, storeRowRef, expansionState, rowHeight, enableAltRow, offsetY, getRowHeight,
                 _requireMoreVirtualRowsForceRefresh, scrollMode, virtualSettings?.enableRow, isInitialLoad, groupModule?.groupSettings,
                 isSpannedColumns && offsetX, commandColumnModule?.CommandColumnBase, pinBucket, isRowPinned, isRowPinnable,
-                pinningSettings?.enabled, resolvedPinnedCounts, editModule?.batchEditModule?.stagedRows]);
+                inlineAddForm, treeDataSettings, editModule?.editSettings?.newRowPosition,
+                pinningSettings?.enabled, resolvedPinnedCounts, editModule?.batchEditModule?.stagedRows,
+                adaptiveSettings?.enabled, adaptiveSettings?.rowRenderingMode]);
 
             useEffect(() => {
                 if (cachedRowObjects.current.size) {
                     if (!virtualSettings.enableRow) {
                         cachedRowObjects.current.clear(); // Clears all entries
+                        cachedRowHeightModes.current.clear();
                     }
                     else if (pinningModule?.dynamicallyChangedPinnedRows?.current) {
                         const changedPinnedRowsCount: number = pinningModule.dynamicallyChangedPinnedRowsCount?.current ?? 0;
@@ -1226,6 +1627,7 @@ const ContentRowsBase: <T>(props: Partial<IContentRowsBase> & RefAttributes<Cont
                     rowsObjectRef.current = [];
                     rowElementRefs.current = [];
                     cachedRowObjects.current.clear(); // Clears all entries
+                    cachedRowHeightModes.current.clear();
                 };
             }, []);
 

@@ -87,7 +87,7 @@ export const TrackballRenderer: React.ForwardRefExoticComponent<ChartTooltipProp
          * Initialize trackball markers for each series
          */
         useEffect(() => {
-            if (phase !== 'rendering' || !layoutRef.current.chart) {
+            if (phase !== 'rendering' || props.split || !layoutRef.current.chart) {
                 return;
             }
             markersCreatedRef.current = false;
@@ -149,12 +149,12 @@ export const TrackballRenderer: React.ForwardRefExoticComponent<ChartTooltipProp
             }
             setTrackballMarkers(initialMarkers);
             markersCreatedRef.current = true;
-        }, [phase, props.enable, props.shared, props.showNearestTooltip, (layoutRef.current.chart as Chart)?.visibleSeries.map((s: SeriesProperties) => s.visible).join('')]);
+        }, [phase, props.enable, props.shared, props.split, props.showNearestTooltip, (layoutRef.current.chart as Chart)?.visibleSeries.map((s: SeriesProperties) => s.visible).join('')]);
         /**
          * Set up mouse event listeners for trackball tracking
          */
         useEffect(() => {
-            if (phase !== 'rendering' || !layoutRef.current.chart) {
+            if (phase !== 'rendering' || props.split || !layoutRef.current.chart) {
                 return;
             }
             /**
@@ -873,7 +873,7 @@ export const TrackballRenderer: React.ForwardRefExoticComponent<ChartTooltipProp
             }
         }
         // Only render if in rendering phase and tooltip is enabled
-        if (phase !== 'rendering' || !props.enable) {
+        if (phase !== 'rendering' || !props.enable || props.split) {
             return null;
         }
 

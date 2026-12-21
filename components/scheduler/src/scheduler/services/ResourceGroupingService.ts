@@ -1,4 +1,4 @@
-import { SchedulerResource, SchedulerGroup } from '../types/scheduler-types';
+import { SchedulerResource, SchedulerGroup, WorkHoursProps } from '../types/scheduler-types';
 import { CellData, ResourceNodeRef, ResourceTreeItem } from '../types/internal-interface';
 import { isNullOrUndefined } from '@syncfusion/react-base';
 import { getItemByIndex, getItemByKey } from '../utils/array-utils';
@@ -355,7 +355,7 @@ export class ResourceGroupingService {
      * @param {SchedulerGroup} groupConfig - Grouping configuration
      * @param {Date[] | CellData[]} slots - Generic slot data (Date objects OR weekday slots with CellData)
      * @param {ResourceLevel[]} [leafResources] - Pre-calculated leaf resources (avoids recalculation)
-     * @returns {ColumnLevel[]} Hierarchical column level structure for rendering
+     * @returns {Array<Array<CellData>>} Hierarchical column level structure for rendering
      *
      * @private
      */
@@ -525,7 +525,6 @@ export class ResourceGroupingService {
      * Builds flat timeline resource headers from hierarchical tree with proper group indexing.
      *
      * @param {ResourceLevel[]} resourceTree - Root resource tree
-     * @param {string} textField - Field name to use for resource name display
      * @returns {TimelineResourceRowMeta[]} Flat array of timeline resource rows with parent relationships
      *
      * @private
@@ -578,6 +577,42 @@ export class ResourceGroupingService {
             return String(leafId) === String(id);
         });
         return matchIndex >= 0 ? matchIndex : 0;
+    }
+
+    /**
+     * Resolves the per-resource work hours for a resource row based on the
+     * `startHourField`/`endHourField` mappings of its resource configuration
+     * (defaulting to `'StartHour'`/`'EndHour'`).
+     * Falls back to the scheduler-level work hours when the mapped values are
+     * unavailable or invalid, so the return value is always usable.
+     *
+     * @param {ResourceLevel | TimelineResourceRowMeta} resourceRow - The resource row whose work hours should be resolved.
+     * @param {WorkHoursProps} workHours - The scheduler-level work hours; its `highlight` flag is honored.
+     * @returns {WorkHoursProps} The resource-specific work hours when both the mapped values are
+     *   available on the resource data as strings (malformed strings degrade the same way as the
+     *   scheduler-level work hours); otherwise the scheduler-level work hours.
+     *
+     * @private
+     */
+    static getResourceWorkHours(
+        resourceRow: ResourceLevel | TimelineResourceRowMeta | null | undefined,
+        workHours: WorkHoursProps
+    ): WorkHoursProps {
+        const resource: SchedulerResource | undefined = resourceRow?.resource;
+        const data: Record<string, any> | undefined = resourceRow?.resourceData;
+        if (!resource || !data) {
+            return workHours;
+        }
+        const start: string = getItemByKey(data, resource.startHourField ?? 'StartHour') as string;
+        const end: string = getItemByKey(data, resource.endHourField ?? 'EndHour') as string;
+        if (typeof start !== 'string' || typeof end !== 'string' || !start || !end) {
+            return workHours;
+        }
+        return {
+            start,
+            end,
+            highlight: !!workHours?.highlight
+        };
     }
 
     /**

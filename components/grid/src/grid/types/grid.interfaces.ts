@@ -1,23 +1,36 @@
 import { ComponentType, Dispatch, HTMLAttributes, ReactElement, ReactNode, RefObject, SetStateAction } from 'react';
 import { IL10n } from '@syncfusion/react-base/src/l10n';
-import { HeaderCellRenderEvent, CellRenderEvent, RowRenderEvent, ServiceLocator, RenderRef, MutableGridBase, DataChangeRequestEvent, DataRequestEvent, IRowBase, IValueFormatter, ValueType, UseDataResult } from '../types/interfaces';
+import type { RuleGroup } from '@syncfusion/react-querybuilder';
+import { HeaderCellRenderEvent, CellRenderEvent, RowRenderEvent, ServiceLocator, RenderRef, MutableGridBase, DataChangeRequestEvent, DataRequestEvent, IRowBase, IValueFormatter, ValueType, UseDataResult, FullWidthRowArgs } from '../types/interfaces';
 import { GridLine, SortDirection, WrapMode, Action, ClipMode, RowType, ToolbarItems, Theme, LoadingIndicatorType, ScrollMode, ActionType, GroupSummaryPosition, AutoFitMode, ColumnPinDirection } from '../types/enum';
 import { DataResponse } from './infinite-scroll.interface';
 import { ContextMenuClickEvent, contextMenuModule, ContextMenuOpenEvent, ContextMenuSettings } from './context.interfaces';
 import { FilterSettings, FilterEvent, FilterDialogBeforeOpenEvent, FilterDialogAfterOpenEvent, filterModule } from '../types/filter.interfaces';
+import {
+    AdvancedFilterOpenEventArgs, AdvancedFilterCloseEventArgs, FilterBeforeApplyEventArgs,
+    FilterAfterApplyEventArgs, FilterBeforeResetEventArgs, FilterAfterResetEventArgs
+} from '../types/advanced-filter.interfaces';
+import {
+    InlineFilterSettings
+} from '../types/inline-filter.interfaces';
 import { ColumnProps, FlattenedColumn, IColumnBase } from '../types/column.interfaces';
 import { CellFocusEvent, FocusStrategyResult } from '../types/focus.interfaces';
-import { EditSettings, FormRenderEvent, RowEditEvent, CellEditEvent, DeleteEvent,
-    RowAddEvent, SaveEvent, FormCancelEvent, DeleteDialogEventArgs, UseEditResult, editModule } from '../types/edit.interfaces';
-import { AggregateCellRenderEvent, AggregateRowRenderEvent, AggregateRowProps, aggregateModule } from '../types/aggregate.interfaces';
+import {
+    EditSettings, FormRenderEvent, RowEditEvent, CellEditEvent, DeleteEvent,
+    RowAddEvent, SaveEvent, FormCancelEvent, DeleteDialogEventArgs, UseEditResult, editModule
+} from '../types/edit.interfaces';
+import { AggregateCellRenderEvent, AggregateRowRenderEvent, AggregateRowProps } from '../types/aggregate.interfaces';
+import type { aggregateModule } from '../types/aggregate.interfaces';
 import { GroupedData, GroupSettings, GroupSummary, OnGroupArgs, ShouldExpandGroupEvent, UseGroupResult } from '../types/grouping.interfaces';
 import { ToolbarAPI, ToolbarClickEvent, ToolbarConfig, ToolbarItemProps } from '../types/toolbar.interfaces';
 import { IsRowSelectable, RowSelectEvent, RowSelectingEvent, SelectionModel, SelectionSettings, selectionModule } from '../types/selection.interfaces';
 import { PageEvent, pagerModule, PageSettings } from '../types/page.interfaces';
 import { SortEvent, SortSettings } from '../types/sort.interfaces';
 import { SearchAPI, SearchEvent, SearchSettings } from '../types/search.interfaces';
+import { FindAPI, FindSettings } from '../types/find.interfaces';
 import { VirtualizationSettings, VirtualSettings } from './virtualization.interface';
 import { SpinnerProps } from '@syncfusion/react-popups/src/spinner/spinner';
+import { TooltipProps } from '@syncfusion/react-popups/src/tooltip/tooltip';
 import { SkeletonProps } from '@syncfusion/react-notifications/src/skeleton/skeleton';
 import { CellSelectionModel, CellSelectEvent, CellSelectingEvent, CellDeselectEvent, CellDeselectingEvent, RowCellInfo, CellIdentifier } from '../types/cell-selection.interfaces';
 import { MenuSelectEvent } from '@syncfusion/react-navigations/src/menu/types';
@@ -37,14 +50,22 @@ import { ColumnReorderEndEvent, ColumnReorderEvent, ColumnReorderStartEvent, Reo
 import { RowPinningEvent, PinningSettings, PinningModuleType, PinningModuleResult } from './pinning.interfaces';
 import { FormulaModuleType, FormulaSettings } from './formula.interfaces';
 import { StagedRowData } from './batch-edit.interfaces';
-import { TreeGridRow } from './treeData.interfaces';
+import { TreeGridRow, ITreeDataResult, ITreeAddOptions } from './treeData.interfaces';
 import { TreeDataSettings, UseTreeDataResult } from '../hooks/useTreeData';
 import { PivotModuleType } from './pivot.interfaces';
-import { PivotSettings, PivotColumnContext, PivotColumnOverrides,
-    PivotColumnGroupContext, PivotColumnGroupOverrides } from './pivot.interfaces';
+import type { AdvancedFilterModuleType } from './advanced-filter.interfaces';
+import type { InlineFilterModuleType } from './inline-filter.interfaces';
+import {
+    PivotSettings, PivotColumnContext, PivotColumnOverrides,
+    PivotColumnGroupContext, PivotColumnGroupOverrides
+} from './pivot.interfaces';
 import { PivotChangeEvent } from './pivot.interfaces';
 import { PivotErrorEvent } from './pivot.interfaces';
 import { SideBar, SideBarToolPanelModule } from './sidebar.interfaces';
+import { ChangeHighlightSettings, CellChangeHighlightStartEventArgs, CellChangeHighlightCompleteEventArgs, HighlightDataCellsOptions } from './change-highlight.interfaces';
+import { StatusBarSettings, StatusBarModuleType } from './status-bar.interfaces';
+import { AdaptiveSettings, AdaptiveModuleType } from './adaptive.interfaces';
+import { BeforeWebMcpToolExecuteEventArgs, WebMcpModuleType, WebMcpSettings } from './webmcp.interfaces';
 
 /**
  * Defines settings for the loading indicator displayed during grid data operations.
@@ -788,6 +809,101 @@ export interface GridRef<T = unknown> extends Omit<RenderRef<T>, 'refresh'>, IGr
     unpinColumn(field: string): void;
 
     /**
+     * Opens the Advanced Filter dialog without changing the applied rule.
+     * The `AdvancedFilter` toolbar item must be present in `toolbar` and
+     * `enableAdvancedFilter` must be `true`.
+     *
+     * @returns {void}
+     */
+    openAdvancedFilterDialog(): void;
+
+    /**
+     * Closes the Advanced Filter dialog. If the user has unapplied edits,
+     * the draft is discarded.
+     *
+     * @returns {void}
+     */
+    closeAdvancedFilterDialog(): void;
+
+    /**
+     * Validates and commits the supplied rule through the Grid's filtering pipeline.
+     * Works for both Advanced Filter and Inline Filter, and refreshes the inline
+     * expression from the committed rule. Fires only `onAdvancedFilterBeforeApply` and
+     * `onAdvancedFilterAfterApply`.
+     *
+     * @param {RuleGroup} rule - Rule to validate and apply.
+     * @returns {void}
+     * @example
+     * ```tsx
+     * gridRef.current?.applyAdvancedFilter({
+     *   condition: 'and',
+     *   rules: [{ field: 'name', operator: 'equal', value: 'Alpha' }]
+     * });
+     * ```
+     */
+    applyAdvancedFilter(rule: RuleGroup): void;
+
+    /**
+     * Removes the committed rule and resets the inline draft expression.
+     * Ordinary column filters remain unchanged. Fires only `onAdvancedFilterBeforeReset`
+     * and `onAdvancedFilterAfterReset`; apply events do not fire.
+     *
+     * @returns {void}
+     * @example
+     * ```tsx
+     * gridRef.current?.resetAdvancedFilter();
+     * ```
+     */
+    resetAdvancedFilter(): void;
+
+    /**
+     * Clears only the inline draft expression. The committed rule remains unchanged.
+     *
+     * @returns {void}
+     * @example
+     * ```tsx
+     * gridRef.current?.clearInlineFilter();
+     * ```
+     */
+    clearInlineFilter(): void;
+
+    /**
+     * Restores the inline draft expression from the committed advanced rule.
+     *
+     * @returns {void}
+     * @example
+     * ```tsx
+     * gridRef.current?.cancelInlineFilter();
+     * ```
+     */
+    cancelInlineFilter(): void;
+
+    /**
+     * Returns a snapshot of the advanced rule. If the dialog is open, returns
+     * the draft rule; otherwise returns the committed rule.
+     *
+     * @returns {RuleGroup | null} Detached snapshot of the rule.
+     */
+    getAdvancedFilter(): RuleGroup | null;
+
+    /**
+     * Indicates whether inline filtering and Advanced Filter are both enabled.
+     * The toolbar Advanced Filter action is disabled in this state.
+     *
+     * @returns {boolean} True when both feature gates are enabled.
+     */
+    isInlineAdvancedFilterEnabled(): boolean;
+
+    /**
+     * Replaces the builder's current draft rule without filtering Grid data.
+     * The dialog displays the updated rule when opened.
+     *
+     * @param {RuleGroup | null} rule - New draft rule.
+     * @returns {void}
+     */
+    setAdvancedFilter(rule: RuleGroup | null): void;
+
+    /**
      * Current view data available in the grid.
      *
      * @default []
@@ -928,6 +1044,40 @@ export interface GridRef<T = unknown> extends Omit<RenderRef<T>, 'refresh'>, IGr
      * @private
      */
     getGroupCaptionAggregateType?: () => Map<string, string[]>;
+
+    /**
+     * Programmatically highlights rendered data cells with background animation.
+     * Requires at least one non-empty row key or column field selector; omitting both does nothing.
+     *
+     * @param {HighlightDataCellsOptions} options - Configuration for which cells to highlight and timing overrides.
+     * @returns {void}
+     */
+    highlightDataCells(options: HighlightDataCellsOptions): void;
+    /**
+     * Retrieves a mounted status bar panel instance by its configured key.
+     * Returns the current panel instance if found and currently mounted; returns `undefined` if the key is unknown, not keyed, or not mounted.
+     * Custom panel templates expose their panel instance through a forwarded ref using this method.
+     *
+     * @template TPanel - The type of the panel instance, extending StatusBarPanelInstance. Defaults to StatusBarPanelInstance.
+     * @param {string} key - The unique key assigned to the panel in `statusBarSettings.items`.
+     * @returns {TPanel | undefined} The mounted panel instance, or `undefined` if not found or not mounted.
+     *
+     * @example
+     * ```tsx
+     * const gridRef = useRef<GridRef>(null);
+     *
+     * // Retrieve a custom panel instance
+     * const summaryPanel = gridRef.current?.getStatusPanel('summary');
+     * if (summaryPanel) {
+     *   // Access panel-specific methods
+     *   summaryPanel.refresh?.();
+     * }
+     *
+     * // Retrieve a built-in panel
+     * const countPanel = gridRef.current?.getStatusPanel('row-count');
+     * ```
+     */
+    getStatusPanel<TPanel extends { key?: string; type: string } = { key?: string; type: string }>(key: string): TPanel | undefined;
 }
 
 
@@ -1011,6 +1161,25 @@ export interface GridModules<T = unknown> {
      * ```
      */
     DetailGridModule?: DetailGridModuleType;
+    /**
+     * Injects the Advanced Filter dialog UI. Requires `enableAdvancedFilter` to be `true`.
+     *
+     * @example
+     * ```tsx
+     * modules={{ AdvancedFilterModule }}
+     * ```
+     */
+    AdvancedFilterModule?: AdvancedFilterModuleType;
+    /**
+     * Injects the inline filter UI and its Advanced Filter dependency.
+     * Requires `inlineFilterSettings.enabled` to be `true`.
+     *
+     * @example
+     * ```tsx
+     * modules={{ InlineFilterModule }}
+     * ```
+     */
+    InlineFilterModule?: InlineFilterModuleType;
     FilterModule?: (
         gridRef?: RefObject<GridRef<unknown>>,
         filterSetting?: FilterSettings,
@@ -1036,7 +1205,8 @@ export interface GridModules<T = unknown> {
         virtualSettings: VirtualSettings,
         pinningModule: PinningModuleResult<T>,
         batchEditStagedRowsRef?: RefObject<Map<string | number, StagedRowData<T>>>,
-        undoRedoModule?: UseUndoRedoResult
+        undoRedoModule?: UseUndoRedoResult,
+        treeModuleRef?: RefObject<ITreeDataResult | undefined>
     ) => UseEditResult<T>;
     PagerModule?: () => pagerModule;
     GroupModule?: <T = unknown>(
@@ -1097,6 +1267,15 @@ export interface GridModules<T = unknown> {
         virtualSettings?: VirtualSettings,
         scrollMode?: ScrollMode
     ) => SearchAPI;
+    FindModule?: (
+        gridRef?: RefObject<GridRef<T>>,
+        findSettings?: FindSettings,
+        currentViewData?: (GroupedData<T> | T)[],
+        dataSource?: DataManager | DataResult | T[],
+        columns?: ColumnProps<T>[],
+        currentPage?: number,
+        pageSettings?: PageSettings
+    ) => FindAPI;
     CommandColumnModule?: <T>(isCommandColumnEnabled?: boolean) => UseCommandColumnResult<T>;
     AggregateModule?: <T>(
         props: Partial<IGridBase<T>>,
@@ -1148,6 +1327,55 @@ export interface GridModules<T = unknown> {
      * ```
      */
     FormulaModule?: FormulaModuleType<T>;
+
+    /**
+     * Injects the optional status bar feature into the Grid.
+     * Enables display of row counts, selection summaries, and custom summary panels.
+     * The status bar renders between the aggregate footer and pager.
+     *
+     * @example
+     * ```tsx
+     * import { Grid, StatusBarModule } from '@syncfusion/react-grid';
+     *
+     * <Grid
+     *   dataSource={employees}
+     *   columns={columns}
+     *   modules={{ StatusBarModule }}
+     *   statusBarSettings={{ enabled: true }}
+     * />
+     * ```
+     */
+    StatusBarModule?: StatusBarModuleType<T>;
+
+    /**
+     * Injects the headless browser-native WebMCP integration.
+     * Registration is performed only when `enableWebMcp` is true.
+     *
+     * @example
+     * ```tsx
+     * import { Grid, WebMcpModule } from '@syncfusion/react-grid';
+     *
+     * <Grid modules={{ WebMcpModule }} enableWebMcp />
+     * ```
+     */
+    WebMcpModule?: WebMcpModuleType<T>;
+
+    /**
+     * Injects the adaptive (mobile) feature views and hooks into the Grid.
+     * Required for `adaptiveSettings` to take effect.
+     *
+     * @example
+     * ```tsx
+     * import { Grid, AdaptiveModule } from '@syncfusion/react-grid';
+     *
+     * <Grid
+     *   dataSource={employees}
+     *   modules={{ AdaptiveModule }}
+     *   adaptiveSettings={{ enabled: true }}
+     * />
+     * ```
+     */
+    AdaptiveModule?: AdaptiveModuleType;
 }
 
 export interface RowNumberSettings {
@@ -1488,6 +1716,27 @@ export interface GridProps<T = unknown> extends Omit<HTMLAttributes<HTMLDivEleme
     allowKeyboard?: boolean;
 
     /**
+     * Controls whether native browser text selection is allowed inside grid cells.
+     *
+     * By default, text selection inside grid content cells, header cells, summary cells,
+     * and group caption cells is disabled by applying the `sf-disableuserselect` utility class.
+     * When set to true, that class is not applied, allowing users to select and copy
+     * partial text directly from grid cells.
+     *
+     * @default false
+     *
+     * @example
+     * ```tsx
+     * <Grid
+     *   dataSource={employees}
+     *   columns={columns}
+     *   enableCellTextSelection={true}
+     * />
+     * ```
+     */
+    enableCellTextSelection?: boolean;
+
+    /**
      * Defines the cell content's overflow mode. The available modes are:
      * * `Clip` -  Truncates the cell content when it overflows its area.
      * * `Ellipsis` -  Displays ellipsis when the cell content overflows its area.
@@ -1496,6 +1745,18 @@ export interface GridProps<T = unknown> extends Omit<HTMLAttributes<HTMLDivEleme
      * @default ClipMode.Ellipsis | 'Ellipsis'
      */
     clipMode?: ClipMode | string;
+
+    /**
+     * Configures Grid behavior for clipped cell content; Grid-managed target, content and opensOn values take precedence over caller values.
+     * The root `clipMode` property still selects the overflow mode.
+     *
+     * @default undefined
+     * @example
+     * ```tsx
+     * <Grid clipModeSettings={{ tooltipProps: { position: 'BottomCenter', arrow: false } }} />
+     * ```
+     */
+    clipModeSettings?: ClipModeSettings;
 
     /**
      * Enables chart options in the context menu.
@@ -1680,6 +1941,60 @@ export interface GridProps<T = unknown> extends Omit<HTMLAttributes<HTMLDivEleme
     modules?: GridModules<T>;
 
     /**
+     * Configures the optional status bar feature for displaying summary information.
+     * The status bar displays row counts, selection metrics, and custom panels.
+     * When enabled, the status bar is rendered between the aggregate footer and pager.
+     * The feature is disabled by default and requires the `StatusBarModule` to be injected through `modules`.
+     *
+     * @default { enabled: false }
+     *
+     * @example
+     * ```tsx
+     * import { Grid, StatusBarModule } from '@syncfusion/react-grid';
+     *
+     * <Grid
+     *   dataSource={employees}
+     *   columns={columns}
+     *   modules={{ StatusBarModule }}
+     *   statusBarSettings={{
+     *     enabled: true,
+     *     items: [
+     *       { type: 'TotalAndFilteredRowCount', position: 'Right' },
+     *       { type: 'SelectedRowCount', position: 'Center' },
+     *       { type: 'SelectionAggregates', position: 'Right' }
+     *     ]
+     *   }}
+     * />
+     * ```
+     */
+    statusBarSettings?: StatusBarSettings<T>;
+
+    /**
+     * Enables browser-native WebMCP tool registration when `WebMcpModule` is injected.
+     *
+     * @default false
+     */
+    enableWebMcp?: boolean;
+
+    /**
+     * Configures the built-in and consumer-defined tools registered for this Grid.
+     * Omission selects the built-in catalog; an empty `tools` array registers none.
+     * `exposedTo` is browser registration metadata and is not an authorization boundary.
+     */
+    webMcpSettings?: WebMcpSettings<T>;
+
+    /**
+     * Fires before each built-in or consumer-defined WebMCP tool executor runs.
+     * Setting `args.cancel` to true prevents execution and returns an error result.
+     * This public callback provides the Grid integration's tool-cancellation boundary.
+     *
+     * @event onBeforeWebMcpToolExecute
+     * @param {BeforeWebMcpToolExecuteEventArgs} args - Tool name, input, and cancellation state.
+     * @returns {void}
+     */
+    onBeforeWebMcpToolExecute?: (args: BeforeWebMcpToolExecuteEventArgs) => void;
+
+    /**
      * Configures spreadsheet-style formula processing for explicitly enabled columns.
      *
      * @default { enabled: false }
@@ -1846,6 +2161,23 @@ export interface GridProps<T = unknown> extends Omit<HTMLAttributes<HTMLDivEleme
      * ```
      */
     excludeChildrenWithFiltering?: boolean;
+
+    /**
+     * Removes every descendant record together with a deleted parent record.
+     * Used when `isTreeMode` is enabled.
+     *
+     * @default true
+     *
+     * @example
+     * ```tsx
+     * <Grid
+     *   isTreeMode={true}
+     *   treeDataChildrenField="children"
+     *   cascadeDelete={false}
+     * />
+     * ```
+     */
+    cascadeDelete?: boolean;
     /**
      * Specifies the filtering configuration for the grid, controlling the filter UI and behavior.
      * Includes options to enable/disable filtering, set the filter UI type, define custom operators, and configure case or accent sensitivity.
@@ -1892,6 +2224,158 @@ export interface GridProps<T = unknown> extends Omit<HTMLAttributes<HTMLDivEleme
      * ```
      */
     searchSettings?: SearchSettings;
+
+    /**
+     * Enables the Advanced Filter feature, which provides a nested AND/OR rule
+     * builder dialog integrated with the installed `@syncfusion/react-querybuilder`
+     * package. When `true` and `ToolbarModule` is supplied, including `'AdvancedFilter'`
+     * in the `toolbar` prop renders the action.
+     *
+     * @default false
+     *
+     * @example
+     * ```tsx
+     * <Grid
+     *   dataSource={employees}
+     *   columns={columns}
+     *   enableAdvancedFilter={true}
+     *   toolbar={['AdvancedFilter']}
+     * />
+     * ```
+     */
+    enableAdvancedFilter?: boolean;
+
+    /**
+     * Specifies the initial or current advanced-rule tree in Query Builder
+     * `RuleGroup` format. `null` or absent means no advanced filter is applied.
+     * The rule is translated to a nested Grid `Predicate` and combined with
+     * ordinary column filters via AND.
+     *
+     * @default null
+     *
+     * @example
+     * ```tsx
+     * <Grid
+     *   dataSource={orders}
+     *   columns={columns}
+     *   enableAdvancedFilter={true}
+     *   advancedFilterRule={{
+     *     condition: 'and',
+     *     rules: [
+     *       { field: 'Status', operator: 'equal', value: 'Shipped', type: 'string' },
+     *       { field: 'Total', operator: 'greaterthan', value: 1000, type: 'number' }
+     *     ]
+     *   }}
+     * />
+     * ```
+     */
+    advancedFilterRule?: RuleGroup | null;
+
+    /**
+     * When `true`, hidden columns may appear in the Query Builder field catalogue
+     * (only if `allowFilter` is also true).
+     *
+     * @default false
+     *
+     * @example
+     * ```tsx
+     * <Grid
+     *   columns={columns}
+     *   enableAdvancedFilter={true}
+     *   advancedFilterShowHiddenFields={true}
+     * />
+     * ```
+     */
+    advancedFilterShowHiddenFields?: boolean;
+
+    /**
+     * Fires BEFORE the Advanced Filter dialog is displayed and BEFORE the Query
+     * Builder instance is fully initialized. Provides dialog and Query Builder
+     * references for setup or attaching listeners. Set `eventArgs.cancel = true`
+     * to prevent the dialog from opening.
+     *
+     * @event onAdvancedFilterOpen
+     */
+    onAdvancedFilterOpen?: (event: AdvancedFilterOpenEventArgs) => void;
+
+    /**
+     * Fires when the Advanced Filter dialog is closing (close button, Cancel,
+     * Escape, overlay). Set `eventArgs.cancel = true` to prevent close.
+     *
+     * @event onAdvancedFilterClose
+     */
+    onAdvancedFilterClose?: (event: AdvancedFilterCloseEventArgs) => void;
+
+    /**
+     * Fires before a rule from Advanced Filter or Inline Filter is committed.
+     * Advanced Filter dialog Apply and `applyAdvancedFilter` run it after Grid
+     * validation; inline UI Apply runs it before validation. It is pre-commit in
+     * every path. Set `eventArgs.cancel = true` to prevent the operation.
+     *
+     * @event onAdvancedFilterBeforeApply
+     */
+    onAdvancedFilterBeforeApply?: (event: FilterBeforeApplyEventArgs) => void;
+
+    /**
+     * Fires after a rule has been committed successfully. Provides the applied
+     * rule. Set `eventArgs.cancel = true` to keep the Advanced Filter dialog open;
+     * the committed rule is not undone. Not fired when the apply is cancelled or invalid.
+     *
+     * @event onAdvancedFilterAfterApply
+     */
+    onAdvancedFilterAfterApply?: (event: FilterAfterApplyEventArgs) => void;
+
+    /**
+     * Fires before the committed rule is removed by `resetAdvancedFilter`, inline
+     * Reset, or an empty Advanced Filter dialog Apply. Receives `rule: null`.
+     * Set `eventArgs.cancel = true` to reject the reset.
+     *
+     * @event onAdvancedFilterBeforeReset
+     */
+    onAdvancedFilterBeforeReset?: (event: FilterBeforeResetEventArgs) => void;
+
+    /**
+     * Fires after the committed rule has been removed and the inline draft reset.
+     * Receives `rule: null`. Ordinary column filters are not affected. Not fired
+     * when `onAdvancedFilterBeforeReset` cancels the operation.
+     *
+     * @event onAdvancedFilterAfterReset
+     */
+    onAdvancedFilterAfterReset?: (event: FilterAfterResetEventArgs) => void;
+
+    /**
+     * Configures the inline Advanced Filter surface that renders an inline
+     * expression editor with sequential field/operator/value/AND-or-OR stages.
+     * The inline surface is enabled by `inlineFilterSettings.enabled`.
+     * The Builder button renders when inline filtering and Advanced Filter are
+     * both enabled. The separate toolbar Filter action remains disabled in this
+     * state. `buttons` supports Apply, Reset, Clear, and Cancel in the configured
+     * order.
+     *
+     * @default { enabled: false, buttons: ['Apply', 'Reset'], showHiddenFields: false, inlineFilterParent: null }
+     *
+     * @example
+     * ```tsx
+     * <Grid
+     *   enableAdvancedFilter={true}
+     *   inlineFilterSettings={{ enabled: true }}
+     * />
+     * ```
+     */
+    inlineFilterSettings?: InlineFilterSettings;
+
+    /**
+     * Configures Find matching independently of row-filter Search.
+     * Controls Find availability, case sensitivity, page scope, and detail-grid participation.
+     *
+     * @default { enabled: true, caseSensitive: false, currentPageOnly: false, searchDetail: true }
+     *
+     * @example
+     * ```tsx
+     * <Grid findSettings={{ enabled: false, caseSensitive: true, currentPageOnly: true }} />
+     * ```
+     */
+    findSettings?: FindSettings;
 
     /**
      * Configures the column resize feature at grid scope.
@@ -2019,6 +2503,21 @@ export interface GridProps<T = unknown> extends Omit<HTMLAttributes<HTMLDivEleme
     rowHeight?: number;
 
     /**
+     * Configures the adaptive behavior of the grid, such as enabling it and choosing the row rendering mode.
+     *
+     * @default undefined
+     *
+     * @example
+     * ```tsx
+     * <Grid
+     *   dataSource={employees}
+     *   adaptiveSettings={{ enabled: true, rowRenderingMode: RowRenderingMode.Vertical }}
+     * />
+     * ```
+     */
+    adaptiveSettings?: AdaptiveSettings;
+
+    /**
      * Gets the height of a specific row dynamically at runtime.
      * Accepts a callback function that returns the height in pixels based on row information, allowing row-specific height customization.
      * This property enables dynamic row sizing based on content, data values, or other custom logic.
@@ -2044,6 +2543,8 @@ export interface GridProps<T = unknown> extends Omit<HTMLAttributes<HTMLDivEleme
      * The theme property defines static default values and calculations used during grid initialization and rendering,
      * such as the default `rowHeight` value when row DOM virtualization is enabled.
      *
+     * Supported themes are `Theme.Material`, `Theme.Bootstrap`, and `Theme.Tailwind`.
+     *
      * Grid styling and visual appearance are controlled by importing the corresponding theme CSS files,
      * not by the `theme` property alone. The `theme` property must be coordinated with the appropriate CSS import.
      *
@@ -2056,6 +2557,24 @@ export interface GridProps<T = unknown> extends Omit<HTMLAttributes<HTMLDivEleme
      *
      * // Specify theme for internal default calculations
      * <Grid theme={Theme.Material} />
+     * ```
+     *
+     * @example
+     * ```tsx
+     * // Import Bootstrap theme CSS for styling
+     * import '@syncfusion/react-grids/styles/bootstrap.css';
+     *
+     * // Specify theme for internal default calculations
+     * <Grid theme={Theme.Bootstrap} />
+     * ```
+     *
+     * @example
+     * ```tsx
+     * // Import Tailwind theme CSS for styling
+     * import '@syncfusion/react-grids/styles/tailwind.css';
+     *
+     * // Specify theme for internal default calculations
+     * <Grid theme={Theme.Tailwind} />
      * ```
      */
     theme?: Theme;
@@ -2223,6 +2742,28 @@ export interface GridProps<T = unknown> extends Omit<HTMLAttributes<HTMLDivEleme
      * ```
      */
     rowTemplate?: ComponentType<T> | ReactElement | string;
+
+    /**
+     * Defines a callback that renders a content row as a Full Width Row spanning the entire grid width.
+     * Return a ReactNode to render the row full-width; return null to use the default
+     * column-based row rendering for that row. Evaluated only for content (body) rows with data.
+     *
+     * @default null
+     *
+     * @example
+     * ```tsx
+     * <Grid
+     *   dataSource={orders}
+     *   columns={columns}
+     *   fullWidthRow={(args) =>
+     *     (args.data as Order).IsSummary
+     *       ? <OrderSummaryCard data={args.data as Order} />
+     *       : null
+     *   }
+     * />
+     * ```
+     */
+    fullWidthRow?: (args: FullWidthRowArgs<T>) => React.ReactNode;
 
     /**
      * Configures summary rows with aggregate functions.
@@ -4218,6 +4759,55 @@ export interface GridProps<T = unknown> extends Omit<HTMLAttributes<HTMLDivEleme
      * ```
      */
     onPivotError?: (event: PivotErrorEvent) => void;
+
+    /**
+     * Configures shared timing and filtered-result highlighting for cell changes.
+     * Controls background and template animation durations, and whether data updates
+     * that add rows to an unchanged filtered result highlight the active filter fields.
+     *
+     * @default { flashDuration: 500, fadeDuration: 3000, allowFilteredChangeHighlight: false }
+     */
+    changeHighlightSettings?: ChangeHighlightSettings;
+
+    /**
+     * Fires immediately before a cell change highlight presentation begins.
+     * This event is cancelable; set `args.cancel = true` to skip the presentation for that cell.
+     * The underlying data update always occurs; only the visual highlight/animation is affected by cancellation.
+     *
+     * @event onCellChangeHighlightStart
+     * @param {CellChangeHighlightStartEventArgs<T>} args - Event arguments with row key, field, row data, and cancelable flag.
+     * @returns {void}
+     * @example
+     * ```tsx
+     * <Grid
+     *   onCellChangeHighlightStart={(args) => {
+     *     if (args.field === 'sensitive_field') {
+     *       args.cancel = true; // Skip highlighting for this cell
+     *     }
+     *   }}
+     * />
+     * ```
+     */
+    onCellChangeHighlightStart?: (args: CellChangeHighlightStartEventArgs<T>) => void;
+
+    /**
+     * Fires after a cell change highlight presentation completes.
+     * This event is informational only and not cancelable, following the Grid's before/complete event pattern.
+     * It is not fired if the presentation was canceled via `onCellChangeHighlightStart`.
+     *
+     * @event onCellChangeHighlightComplete
+     * @param {CellChangeHighlightCompleteEventArgs<T>} args - Event arguments with row key, field, row data, and previous/current values.
+     * @returns {void}
+     * @example
+     * ```tsx
+     * <Grid
+     *   onCellChangeHighlightComplete={(args) => {
+     *     console.log(`Cell ${args.field} changed from ${args.previousValue} to ${args.currentValue}`);
+     *   }}
+     * />
+     * ```
+     */
+    onCellChangeHighlightComplete?: (args: CellChangeHighlightCompleteEventArgs<T>) => void;
 }
 
 /**
@@ -4632,10 +5222,44 @@ export interface IGrid<T = unknown> extends GridProps<T> {
     copyToClipboard(withHeaders?: boolean): Promise<void>;
 
     /**
+     * Copies an entire TreeGrid row to the clipboard as a single TSV row and
+     * records the copied text for a subsequent tree-row paste. Row-level
+     * counterpart of `copyToClipboard` used by the TreeGrid
+     * context menu only.
+     *
+     * @param {number} rowIndex - Index of the tree row to copy
+     * @returns {Promise<boolean>} True when the row was copied successfully
+     */
+    copyTreeRowToClipboard?(rowIndex: number): Promise<boolean>;
+
+    /**
+     * Cuts an entire TreeGrid row: copies the row to the clipboard first and
+     * removes the record from the hierarchical source only after the copy
+     * succeeded. Row-level counterpart of `cutToClipboard` used
+     * by the TreeGrid context menu only.
+     *
+     * @param {number} rowIndex - Index of the tree row to cut
+     * @returns {Promise<boolean>} True when the row was copied and removed
+     */
+    cutTreeRowToClipboard?(rowIndex: number): Promise<boolean>;
+
+    /**
+     * Returns the text produced by the most recent tree-row copy or cut.
+     * The TreeGrid context menu uses it as the paste source so that a copy
+     * performed by the grid is not lost to a failed OS clipboard read.
+     *
+     * @returns {string} The last copied text, or an empty string
+     */
+    getLastCopyText?(): string;
+
+    /**
      * Pastes clipboard text into the current grid selection.
      * The data is applied starting from the active cell or first selected row.
      *
      * @param {string} clipboardText - Clipboard content to paste into the grid.
+     * @param {number} [anchorRowIndex] - Optional tree anchor for the TreeGrid
+     * context menu's Paste: the right-clicked row's index. When supplied it
+     * takes precedence over the keyboard-focused cell.
      * @returns {void}
      *
      * @example
@@ -4643,7 +5267,7 @@ export interface IGrid<T = unknown> extends GridProps<T> {
      * gridRef.current?.pasteFromClipboard('10248\tVINET');
      * ```
      */
-    pasteFromClipboard(clipboardText: string): void;
+    pasteFromClipboard(clipboardText: string, anchorRowIndex?: number): void;
 
     /**
      * Cuts the current grid selection to the clipboard.
@@ -4869,7 +5493,7 @@ export interface IGrid<T = unknown> extends GridProps<T> {
      * @returns {void}
      */
     filterByColumn(fieldName: string, filterOperator: string,
-        filterValue: ValueType| ValueType[],
+        filterValue: ValueType | ValueType[],
         predicate?: string, caseSensitive?: boolean,
         ignoreAccent?: boolean): void;
 
@@ -4897,7 +5521,7 @@ export interface IGrid<T = unknown> extends GridProps<T> {
      * @returns {Promise<void>} Resolves after the filter is applied.
      */
     filterByColumnAsync(fieldName: string, filterOperator: string,
-        filterValue: ValueType| ValueType[],
+        filterValue: ValueType | ValueType[],
         predicate?: string, caseSensitive?: boolean,
         ignoreAccent?: boolean): Promise<void>;
 
@@ -4940,6 +5564,57 @@ export interface IGrid<T = unknown> extends GridProps<T> {
      * @returns {Promise<void>} Resolves after the search completes.
      */
     searchAsync(searchString?: string): Promise<void>;
+
+    /**
+     * Sets the Find query without changing Search filters.
+     *
+     * @param {string} query - The text to locate in visible grid values.
+     * @returns {void}
+     */
+    find(query: string): void;
+
+    /**
+     * Navigates to the next Find match.
+     *
+     * @returns {void}
+     */
+    findNext(): void;
+
+    /**
+     * Navigates to the previous Find match.
+     *
+     * @returns {void}
+     */
+    findPrevious(): void;
+
+    /**
+     * Navigates to the specified one-based Find match.
+     *
+     * @param {number} matchNumber - The one-based match position.
+     * @returns {void}
+     */
+    findGoTo(matchNumber: number): void;
+
+    /**
+     * Clears the active Find match without clearing the query.
+     *
+     * @returns {void}
+     */
+    findClearActive(): void;
+
+    /**
+     * Gets the total number of Find matches.
+     *
+     * @returns {number} The total match count.
+     */
+    findGetTotalMatches(): number;
+
+    /**
+     * Gets the one-based active Find match position, or zero when no match is active.
+     *
+     * @returns {number} The active match position, or zero.
+     */
+    findGetActiveMatch(): number;
 
     /**
      * Navigates to a specific page in the grid’s paginated data.
@@ -4991,9 +5666,11 @@ export interface IGrid<T = unknown> extends GridProps<T> {
      * Used to programmatically trigger the editing mode for a specific or selected row.
      *
      * @param {HTMLTableRowElement} rowElement - Optional. The row element to edit. If omitted, edits the selected row.
+     * @param {string} initialField - Optional. The field to focus when the edit form opens.
+     * @param {ValueType} initialValue - Optional. The value the focused field starts with.
      * @returns {void}
      */
-    editRecord(rowElement?: HTMLTableRowElement): void;
+    editRecord(rowElement?: HTMLTableRowElement, initialField?: string, initialValue?: ValueType): void;
 
     /**
      * Commits the edited or newly added row to the data source after validating inputs and triggering lifecycle events such as `onDataChangeStart` and `onDataChangeComplete`.
@@ -5038,9 +5715,10 @@ export interface IGrid<T = unknown> extends GridProps<T> {
      *
      * @param {Object} data - Optional. The data object for the new record.
      * @param {number} index - Optional. The index at which to insert the new record.
+     * @param {ITreeAddOptions} options - Optional. The insertion position and anchor for a tree mode grid.
      * @returns {void}
      */
-    addRecord(data?: T, index?: number): void;
+    addRecord(data?: T, index?: number, options?: ITreeAddOptions): void;
 
     /**
      * Deletes a record from the grid’s data source based on specified criteria or the selected row.
@@ -5070,9 +5748,10 @@ export interface IGrid<T = unknown> extends GridProps<T> {
      *
      * @param {Object} data - Optional. The data object for the new record.
      * @param {number} index - Optional. The index at which to insert the new record.
+     * @param {ITreeAddOptions} options - Optional. The insertion position and anchor for a tree mode grid.
      * @returns {Promise<void>} Resolves after the add operation completes.
      */
-    addRecordAsync(data?: T, index?: number): Promise<void>;
+    addRecordAsync(data?: T, index?: number, options?: ITreeAddOptions): Promise<void>;
 
     /**
      * Deletes a record and resolves once the grid's UI has committed the removal.
@@ -5365,6 +6044,30 @@ export interface IGrid<T = unknown> extends GridProps<T> {
      * ```
      */
     treeToggleNodeExpansion?: (treeKey: string, rowData: TreeGridRow) => void;
+    /**
+     * Guarantee the node identified by `treeKey` is expanded.
+     *
+     * Delegates to `treeModule.expandRow` when tree mode is enabled.
+     * No-op when the grid is not in tree mode.
+     *
+     * @example
+     * ```tsx
+     * gridRef.current?.treeExpandRow?.('0_0', rowData);
+     * ```
+     */
+    treeExpandRow?: (treeKey: string, rowData: TreeGridRow) => void;
+    /**
+     * Guarantee the node identified by `treeKey` is collapsed.
+     *
+     * Delegates to `treeModule.collapseRow` when tree mode is enabled.
+     * No-op when the grid is not in tree mode.
+     *
+     * @example
+     * ```tsx
+     * gridRef.current?.treeCollapseRow?.('0_0', rowData);
+     * ```
+     */
+    treeCollapseRow?: (treeKey: string, rowData: TreeGridRow) => void;
 
     /**
      * Provides access to the rendered tree data array (flattened, filtered by expansion state).
@@ -5392,6 +6095,36 @@ export interface IGrid<T = unknown> extends GridProps<T> {
      *
      */
     treeExpandedKeys?: Set<string>;
+
+    /**
+     * Rebuilds the tree hierarchy from the authoritative source collection.
+     *
+     * A row drag-and-drop commits its structural change directly on the source
+     * collection, which keeps the array reference stable. This seam re-normalizes
+     * the collection and republishes the view, so the normalized rows and the
+     * rendered tree follow the committed hierarchy.
+     *
+     * @private
+     *
+     */
+    treeRefreshData?: () => void;
+
+    /**
+     * Reports whether the Indent or Outdent action is valid for a row of the current view.
+     *
+     * @private
+     *
+     */
+    treeCanReparentRow?: (action: 'indent' | 'outdent', viewIndex: number, viewRows: TreeGridRow[]) => boolean;
+
+    /**
+     * Indents or outdent a row of the current view together with its subtree.
+     *
+     * @private
+     *
+     */
+    treeReparentRow?: (action: 'indent' | 'outdent', viewIndex: number, viewRows: TreeGridRow[]) =>
+    { record: TreeGridRow; matches: (row: TreeGridRow) => boolean } | null;
 }
 
 /**
@@ -5600,4 +6333,26 @@ export interface GridActionEvent {
     cancel?: boolean;
     /** @private */
     name?: string;
+}
+
+/**
+ * Configures Grid behavior for clipped cell content.
+ * Supports customization of the existing ellipsis Tooltip.
+ * Keeps overflow mode selection on the root clipMode property.
+ */
+export interface ClipModeSettings {
+    /**
+     * Configures supported options for the Grid's existing ellipsis Tooltip.
+     * Grid-managed target, content, and opensOn values take precedence over caller values.
+     *
+     * @default undefined
+     * @example
+     * ```tsx
+     * <Grid
+     *   clipMode={ClipMode.EllipsisWithTooltip}
+     *   clipModeSettings={{ tooltipProps: { position: 'BottomCenter', arrow: false } }}
+     * />
+     * ```
+     */
+    tooltipProps?: TooltipProps;
 }

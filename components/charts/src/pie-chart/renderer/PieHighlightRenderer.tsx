@@ -1,12 +1,14 @@
 import { extend, isNullOrUndefined } from '@syncfusion/react-base';
 import { useLayoutEffect, useEffect, useContext, RefObject, JSX } from 'react';
 import { PieSelectionMode, PieSelectionPattern } from '../base/enum';
-import { Chart, PieBaseSelection, Points, SeriesProperties } from '../base/internal-interfaces';
+import {
+    Chart, LegendOptions, PieBaseSelection, PieLegendPointTarget, Points, SeriesProperties
+} from '../base/internal-interfaces';
 import { registerChartEventHandler } from '../hooks/events';
 import { useLayout } from '../layout/LayoutContext';
 import { ChartContext } from '../layout/ChartProvider';
 import { PieChartHighlightProps, PieChartDataIndexProps, PieChartSelectionProps } from '../base/interfaces';
-import { blurEffect, isLegendTarget, performSelection } from './PieSelectionsRenderer';
+import { applyStyles, blurEffect, getPieSliceElement, isLegendTarget, performSelection } from './PieSelectionsRenderer';
 import * as React from 'react';
 import { indexFinder } from '../utils/helper';
 
@@ -72,15 +74,16 @@ export const PieHighlightRenderer: React.FC<PieChartHighlightProps> = (props: Pi
             const isSliceTarget: boolean = finalId.indexOf('_Series_') > -1 && finalId.indexOf('_Point_') > -1;
             const isLegendTargetElement: boolean = finalId.indexOf('_legend_') > -1;
 
-            const firstVisibleSeries: SeriesProperties | undefined = chartInstance?.visibleSeries?.[0];
-            const hasAnyExplodedSlices: boolean = firstVisibleSeries?.points?.some((point: Points) => point.isExplode) || false;
+            const hasAnyExplodedSlices: boolean = chartInstance?.visibleSeries?.some(
+                (series: SeriesProperties) => series.points?.some((point: Points) => point.isExplode)
+            ) || false;
 
             // Determine if the target itself is an exploded slice
             let isTargetExploded: boolean = false;
-            if (isSliceTarget && firstVisibleSeries) {
+            if (isSliceTarget) {
                 const foundIndex: { series: number; point: number; } = indexFinder(finalId, true) as { series: number; point: number };
-                const point: Points = firstVisibleSeries.points?.[foundIndex.point];
-                if (point && point.isExplode) {
+                const point: Points | undefined = chartInstance.visibleSeries?.[foundIndex.series]?.points?.[foundIndex.point];
+                if (point?.isExplode) {
                     isTargetExploded = true;
                 }
             }
@@ -112,7 +115,16 @@ export const PieHighlightRenderer: React.FC<PieChartHighlightProps> = (props: Pi
             highlightState = layoutRef.current?.chartHighlight as PieBaseSelection;
             chartInstance = layoutRef.current as Chart;
 
-            const targetElement: HTMLElement = event.target as HTMLElement;
+            const clickTarget: HTMLElement = event.target as HTMLElement;
+            const templateLegendItem: HTMLElement | null =
+                clickTarget.closest('[data-legend-index]');
+            const templateLegendIndex: number =
+                Number(templateLegendItem?.getAttribute('data-legend-index'));
+            const templateLegendTarget: HTMLElement | null =
+                templateLegendItem && !Number.isNaN(templateLegendIndex)
+                    ? document.getElementById(`${chartInstance.element.id}_chart_legend_g_${templateLegendIndex}`)
+                    : null;
+            const targetElement: HTMLElement = templateLegendTarget || clickTarget;
             highlightState.isLegendSelection =
                 targetElement.id.indexOf('_legend_shape') > -1 ||
                 targetElement.id.indexOf('_legend_text') > -1 ||
@@ -134,6 +146,30 @@ export const PieHighlightRenderer: React.FC<PieChartHighlightProps> = (props: Pi
                     const hasSelection: boolean =
                         !!layoutRef.current?.chartSelection &&
                         ((layoutRef.current?.chartSelection as PieBaseSelection).chartSelectedDataIndexes?.length as number) > 0;
+                    const legendIndex: number = Number.parseInt(targetElement.id.split('_').pop() as string, 10);
+                    const legendOption: LegendOptions | undefined =
+                        currentChart.chartLegend?.legendCollections?.[legendIndex as number];
+                    const legendTargets: PieLegendPointTarget[] = legendOption?.targets?.length
+                        ? legendOption.targets
+                        : legendOption?.pointIndex !== undefined
+                            ? [{ seriesIndex: legendOption.seriesIndex ?? 0, pointIndex: legendOption.pointIndex }]
+                            : [];
+                    const clickedLegendIsVisible: boolean = legendOption?.visible !== false && legendTargets.some(
+                        (target: PieLegendPointTarget) =>
+                            currentChart.visibleSeries?.[target.seriesIndex]?.points?.[target.pointIndex]?.visible !== false
+                    );
+
+                    if (legendOption && !clickedLegendIsVisible) {
+                        currentHighlight.previousSelectedElements?.forEach((element: Element) => {
+                            element.removeAttribute('data-highlighted');
+                        });
+                        currentHighlight.previousSelectedElements = [];
+                        currentHighlight.chartSelectedDataIndexes = [];
+                        currentHighlight.isSelected = false;
+                        currentHighlight.isAdd = true;
+                        blurEffect(currentChart, currentChart.visibleSeries, currentHighlight, legendRef, seriesRef);
+                        return;
+                    }
 
                     highlightChart(currentChart, currentHighlight, targetElement, legendRef, seriesRef, hasSelection);
                 }, 5);
@@ -147,13 +183,20 @@ export const PieHighlightRenderer: React.FC<PieChartHighlightProps> = (props: Pi
         };
 
         const legendGroupElement: SVGGElement = legendRef?.current as SVGGElement;
-        const handleLegendLeave: () => void = () => {
+        const handleLegendLeave: (event: MouseEvent) => void = (event: MouseEvent) => {
+            const relatedTarget: Element | null = event.relatedTarget as Element | null;
+            if (relatedTarget && (
+                legendGroupElement.contains(relatedTarget) ||
+                relatedTarget.closest?.('[data-legend-index]')
+            )) {
+                return;
+            }
             handlePieLegendLeave(layoutRef, legendRef, seriesRef);
         };
 
         const unregisterMouseMove: () => void = registerChartEventHandler('mouseMove', handleHighlight, chartId);
         const unregisterMouseClick: () => void = registerChartEventHandler('click', handleSelection, chartId);
-        legendGroupElement?.addEventListener('mouseleave', handleLegendLeave);
+        legendGroupElement?.addEventListener('mouseout', handleLegendLeave);
         const unregisterMouseLeave: () => void = registerChartEventHandler('mouseLeave', handleChartLeave, chartId);
 
         const seriesGroupElement: SVGGElement = seriesRef?.current as SVGGElement;
@@ -163,7 +206,7 @@ export const PieHighlightRenderer: React.FC<PieChartHighlightProps> = (props: Pi
             unregisterMouseClick();
             unregisterMouseMove();
             unregisterMouseLeave();
-            legendGroupElement?.removeEventListener('mouseleave', handleLegendLeave);
+            legendGroupElement?.removeEventListener('mouseout', handleLegendLeave);
             seriesGroupElement?.removeEventListener('mouseleave', handleChartLeave);
         };
     }, [props.mode, props]);
@@ -645,19 +688,11 @@ export function mapDataLabelTargetToSlice(
     if (!Number.isFinite(seriesIndex) || !Number.isFinite(pointIndex)) {
         return null;
     }
-    const seriesGroup: SVGGElement = seriesRef?.current as SVGGElement;
-    if (!seriesGroup) {  return null; }
+    const root: Element | null = (layoutRef.current?.element as Element) || (seriesRef?.current as Element | null);
+    if (!root) { return null; }
 
     const sliceId: string = `${chartId}_Series_${seriesIndex}_Point_${pointIndex}`;
-
-    const direct: SVGElement | undefined = Array
-        .from(seriesGroup.children)
-        .find((n: Element) => (n as HTMLElement).id === sliceId) as SVGElement | undefined;
-
-    if (direct) { return direct; }
-
-    const descendant: SVGElement | null = seriesGroup.querySelector<SVGElement>(`#${sliceId}`);
-    return descendant;
+    return root.querySelector<SVGElement>(`[id="${sliceId}"]`);
 }
 
 /**
@@ -701,8 +736,8 @@ export const calculateSelectedElements: (chart: Chart, chartSelection: PieBaseSe
 
     if (isSliceTarget) {
         const foundIndex: { series: number; point: number; } = indexFinder(target.id, true) as { series: number; point: number };
-        const firstVisibleSeries: SeriesProperties | undefined = chart.visibleSeries?.[0];
-        const point: Points = firstVisibleSeries?.points?.[foundIndex.point];
+        const owningSeries: SeriesProperties | undefined = chart.visibleSeries?.[foundIndex.series];
+        const point: Points | undefined = owningSeries?.points?.[foundIndex.point];
 
         if (point && point.isExplode) {
             const attributes: 'data-selected' | 'data-highlighted' =
@@ -722,12 +757,28 @@ export const calculateSelectedElements: (chart: Chart, chartSelection: PieBaseSe
 
         const index: { series: number; point: number; } = foundIndex;
         performSelection(chart, chartSelection, legendRef, seriesRef,
-                         { pointIndex: index.point }, target, pointClick);
+                         { seriesIndex: index.series, pointIndex: index.point }, target, pointClick);
 
     } else if (isLegendClickAllowed) {
-        const pointIndex: number = parseInt((target.id.split('_').pop() as string), 10);
-        if (!isNaN(pointIndex)) {
-            performSelection(chart, chartSelection, legendRef, seriesRef, { pointIndex: pointIndex }, target, pointClick);
+        const legendIndex: number = parseInt((target.id.split('_').pop() as string), 10);
+        const legendOption: LegendOptions = (chart.chartLegend.legendCollections?.[legendIndex as number]) as LegendOptions;
+        if (legendOption) {
+            // Only the shared-legend (mappingKey) path needs the multi-target helper;
+            // single-series charts still go through the regular performSelection.
+            const isMultiSeries: boolean = (chart.visibleSeries?.length as number) > 1;
+            const legendTargets: PieLegendPointTarget[] | undefined = isMultiSeries && legendOption.targets?.length
+                ? legendOption.targets
+                : legendOption.pointIndex !== undefined
+                    ? [{ seriesIndex: legendOption.seriesIndex ?? 0, pointIndex: legendOption.pointIndex }]
+                    : undefined;
+            if (legendTargets && legendTargets.length > 1) {
+                applyLegendGroupSelection(chart, chartSelection, legendRef, seriesRef, legendTargets, target);
+            } else {
+                performSelection(chart, chartSelection, legendRef, seriesRef, {
+                    seriesIndex: legendOption.seriesIndex ?? 0,
+                    pointIndex: legendOption.pointIndex
+                }, target, pointClick);
+            }
         }
     } else {
         // Outside slice/legend: clear highlight; but DO NOT restore opacities if a selection is active.
@@ -770,10 +821,12 @@ export function removeMultiSelectElements(
 ): void {
     for (let i: number = 0; i < indices?.length; i++) {
         const targetIndex: PieChartDataIndexProps = indices[i as number];
-        const shouldRemove: boolean = targetIndex.pointIndex !== currentDataIndex.pointIndex;
+        const shouldRemove: boolean = (targetIndex.seriesIndex ?? 0) !== (currentDataIndex.seriesIndex ?? 0) ||
+            targetIndex.pointIndex !== currentDataIndex.pointIndex;
         if (shouldRemove) {
-            const baseSliceId: string = `${chart.element.id}_Series_0_Point_${targetIndex.pointIndex}`;
-            const suffix: string = `_Series_0_Point_${targetIndex.pointIndex}`;
+            const seriesIndex: number = targetIndex.seriesIndex ?? 0;
+            const baseSliceId: string = `${chart.element.id}_Series_${seriesIndex}_Point_${targetIndex.pointIndex}`;
+            const suffix: string = `_Series_${seriesIndex}_Point_${targetIndex.pointIndex}`;
 
             if (chartSelection.previousSelectedElements) {
                 const toClear: Element[] = [];
@@ -892,7 +945,7 @@ export function updateSelectionProps(
     if (selectionRuntime.previousSelectedElements && selectionRuntime.previousSelectedElements.length > 0) {
         const elements: Element[] = selectionRuntime.previousSelectedElements;
 
-        if (onlyMultiSelectionChanged && elements.length > 0) {
+        if (onlyMultiSelectionChanged && elements.length > 0 && !props.selectedDataIndexes?.length) {
             // Keep the first selected element, clear others
             const firstEl: HTMLElement = elements[0] as HTMLElement;
             const firstId: string = firstEl.id;
@@ -973,3 +1026,77 @@ export function updateSelectionProps(
         selectionRuntime.isSelected = false;
     }
 }
+
+/**
+ * Applies a single legend interaction to every point a shared/grouped legend item
+ * represents. Pre-collects targets and calls `applyStyles` in one batch so the
+ * clear-previous step inside `performSelection` does not wipe out highlights
+ * applied to earlier targets.
+ *
+ * @param {Chart} chart - Chart instance.
+ * @param {PieBaseSelection} chartSelection - Runtime highlight/selection object.
+ * @param {RefObject<SVGGElement | null>} legendRef - Ref to the legend container.
+ * @param {RefObject<SVGGElement | null>} seriesRef - Ref to the series container.
+ * @param {PieLegendPointTarget[]} targets - All points the legend item represents.
+ * @param {HTMLElement} element - The DOM element that triggered the interaction.
+ * @returns {void}
+ * @private
+ */
+export const applyLegendGroupSelection: (
+    chart: Chart,
+    chartSelection: PieBaseSelection,
+    legendRef: RefObject<SVGGElement | null>,
+    seriesRef: RefObject<SVGGElement | null>,
+    targets: PieLegendPointTarget[],
+    element: HTMLElement
+) => void = (
+    chart: Chart,
+    chartSelection: PieBaseSelection,
+    legendRef: RefObject<SVGGElement | null>,
+    seriesRef: RefObject<SVGGElement | null>,
+    targets: PieLegendPointTarget[],
+    element: HTMLElement
+): void => {
+    if (!targets || targets.length === 0 || chartSelection.mode === 'None') { return; }
+
+    const chartId: string = chart.element.id;
+    const selectedElements: Element[] = [];
+    const unique: Set<string> = new Set<string>();
+    const pushIfUnique: (element?: Element | null) => void = (candidate?: Element | null) => {
+        if (candidate && candidate.id && !unique.has(candidate.id)) {
+            selectedElements.push(candidate);
+            unique.add(candidate.id);
+        }
+    };
+
+    const seriesGroup: SVGGElement | null = seriesRef?.current as SVGGElement | null;
+    for (const legendTarget of targets) {
+        const seriesIndex: number = legendTarget.seriesIndex ?? 0;
+        const pointIndex: number = legendTarget.pointIndex as number;
+        if (isNullOrUndefined(pointIndex)) { continue; }
+
+        const sliceElement: Element = getPieSliceElement(seriesRef, chartId, seriesIndex, pointIndex) as Element;
+        pushIfUnique(sliceElement);
+
+        if (seriesGroup) {
+            const suffix: string = `_Series_${seriesIndex}_Point_${pointIndex}`;
+            const allMatches: Element[] = Array.from(
+                seriesGroup.querySelectorAll<Element>(`#${chartId}${suffix}, [id$="${suffix}"]`)
+            );
+            allMatches.forEach(pushIfUnique);
+        }
+    }
+
+    pushIfUnique(element);
+    if (selectedElements.length === 0) { return; }
+
+    applyStyles(selectedElements, chartSelection, chart);
+
+    chartSelection.chartSelectedDataIndexes = targets.map((target: PieLegendPointTarget) => ({
+        seriesIndex: target.seriesIndex ?? 0,
+        pointIndex: target.pointIndex as number
+    }));
+    chartSelection.isSelected = (chartSelection.chartSelectedDataIndexes as PieChartDataIndexProps[]).length > 0;
+
+    blurEffect(chart, chart.visibleSeries, chartSelection, legendRef, seriesRef);
+};

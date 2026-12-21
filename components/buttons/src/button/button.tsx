@@ -3,7 +3,6 @@ import { useEffect, useRef, useState, useImperativeHandle, useMemo, useCallback,
     RefObject, MouseEventHandler, ReactNode, MouseEvent, memo
 } from 'react';
 import { preRender, useProviderContext, useRippleEffect, Color, Size, Variant, Position } from '@syncfusion/react-base';
-import { ChevronDownFillIcon } from '@syncfusion/react-icons';
 export {  Color, Size, Variant, Position };
 
 /**
@@ -68,12 +67,12 @@ export interface ButtonProps {
     isLink?: boolean;
 
     /**
-     * Specifies the dropdown button icon.
+     * Specifies the dropdown icon. Provide a ReactNode to render a custom icon.
      *
-     * @default false
+     * @default -
      * @private
      */
-    dropIcon?:  boolean;
+    dropdownIcon?: ReactNode;
 }
 
 /**
@@ -112,7 +111,7 @@ export const Button: ForwardRefExoticComponent<IButtonProps & RefAttributes<IBut
             iconPosition = Position.Left,
             icon,
             className = '',
-            dropIcon = false,
+            dropdownIcon,
             toggleable = false,
             selected,
             color = Color.Primary,
@@ -136,8 +135,9 @@ export const Button: ForwardRefExoticComponent<IButtonProps & RefAttributes<IBut
             color,
             variant,
             size,
-            isLink
-        }), [iconPosition, icon, toggleable, selected, color, variant, size, isLink]);
+            isLink,
+            dropdownIcon
+        }), [iconPosition, icon, toggleable, selected, color, variant, size, isLink, dropdownIcon]);
 
         const handleButtonClick: MouseEventHandler<HTMLButtonElement> =
         useCallback<MouseEventHandler<HTMLButtonElement>>((event: MouseEvent<HTMLButtonElement>) => {
@@ -222,8 +222,8 @@ export const Button: ForwardRefExoticComponent<IButtonProps & RefAttributes<IBut
                         {typeof icon !== 'string' && icon}
                     </span>
                 )}
-                {dropIcon && (
-                    <span className={'sf-btn-icon sf-icons sf-icon-right sf-caret sf-content-center'} ><ChevronDownFillIcon/></span>
+                {dropdownIcon && (
+                    <span className={'sf-btn-icon sf-icons sf-icon-right sf-caret sf-content-center'}>{dropdownIcon}</span>
                 )}
                 {ripple && <Ripple />}
             </button>

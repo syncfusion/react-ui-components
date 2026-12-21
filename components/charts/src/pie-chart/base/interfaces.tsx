@@ -1,7 +1,7 @@
 import { DataManager, Query } from '@syncfusion/react-data';
 import { PieEmptyPointMode, GroupModes, PieLegendShape, PieLabelPosition, LegendAlignment, PieSelectionMode, PieSelectionPattern } from './enum';
 import { HorizontalAlignment, VerticalAlignment } from '@syncfusion/react-base';
-import { TextOverflow, Theme, TitlePosition, FadeOutMode, LegendPosition } from '../../common/enum';
+import { TextOverflow, Theme, TitlePosition, FadeOutMode, LegendPosition, LegendLayout } from '../../common/enum';
 import { ConnectorProps, FocusOutlineProps } from '../../common/interfaces';
 import { Animation } from '../../common/interfaces';
 import * as React from 'react';
@@ -119,6 +119,16 @@ export interface PieChartComponentProps {
     /**
      * Optional function that allows customization of each point in the series.
      *
+     * For backward compatibility, returning a CSS color string from this
+     * callback continues to set the point's solid fill.
+     *
+     * To apply a gradient to an individual point, set `linearGradient` or
+     * `radialGradient` directly on the `event` argument instead of (or in
+     * addition to) returning a color string; the returned string is still
+     * used as the fallback solid color if the gradient is invalid or absent.
+     * A valid point-level gradient takes precedence over both the series
+     * gradient and the resolved solid color for that point only.
+     *
      * @default null
      */
     pointRender?: (event: PieChartPointRenderProps) => string;
@@ -187,6 +197,15 @@ export interface PieChartComponentProps {
      * @default null
      */
     noDataTemplate?: string | Function;
+
+    /**
+     * When `true`, numbers rendered by the pie chart use the culture's group separator.
+     * Applies to data labels, tooltip, and trackball labels.
+     * The separator character and grouping pattern come from the chart's active locale.
+     *
+     * @default false
+     */
+    useGroupingSeparator?: boolean;
 
 }
 
@@ -1195,6 +1214,29 @@ export interface PieChartLegendProps {
     fixedWidth?: boolean;
 
     /**
+     * Specifies how legend items are arranged within the legend area.
+     *
+     * Available options:
+     * - `Horizontal`: Places items in a single row.
+     * - `Vertical`: Places items in a single column.
+     * - `Auto`: Chooses the optimal layout based on available space.
+     *
+     * @default 'Auto'
+     */
+    layout?: LegendLayout;
+
+    /**
+     * Specifies the maximum number of columns that can be used when the legend
+     * layout is set to `Auto`.
+     *
+     * This property is ignored when `layout` is explicitly set to `Horizontal`
+     * or `Vertical`.
+     *
+     * @default null
+     */
+    maximumColumns?: number | null;
+
+    /**
      * Provides options to enhance accessibility for screen readers and keyboard navigation.
      *
      * @default { ariaLabel: null, focusable: true, role: null, tabIndex: 0 }
@@ -1230,6 +1272,32 @@ export interface PieChartLegendProps {
      * @default 'SeriesType'
      */
     shape?: PieLegendShape;
+
+    /**
+     * Specifies the data source field used to synchronize legend items across multiple pie or donut series.
+     *
+     * @default ''
+     */
+    keyField?: string;
+
+    /**
+     * Custom formatter for legend labels.
+     *
+     * The callback receives the legend value and the current label text.
+     * It can return a string, `true` to preserve the default label,
+     * `false` to hide the label, or an `HTMLElement` for custom HTML rendering.
+     */
+    formatter?: (value: number, text: string) => string | boolean | HTMLElement;
+
+    /**
+     * Custom template for legend labels.
+     *
+     * The template may be a string with `{value}` and `{text}` placeholders,
+     * or a function that receives the legend value and current label text.
+     * It can return a string, `true` to preserve the default label,
+     * `false` to hide the label, or an `HTMLElement` for custom HTML rendering.
+     */
+    template?: string | ((value: number, text: string) => string | boolean | HTMLElement);
 }
 
 /**
@@ -1450,6 +1518,36 @@ export interface PieChartPointRenderProps {
      * Indicates the customizable pattern for each slice.
      */
     pattern: PieSelectionPattern;
+
+    /**
+     * Optional linear gradient to apply to this point's slice.
+     *
+     * Set this from within `pointRender` to paint the point with a linear
+     * gradient instead of a solid color. A gradient is considered valid only
+     * when `gradientColorStop` resolves to two or more usable color stops;
+     * an invalid or partially specified gradient is ignored and rendering
+     * falls back to the series gradient (if any) or the resolved solid
+     * color. When both `linearGradient` and `radialGradient` are set on the
+     * same point, `linearGradient` takes precedence.
+     *
+     * @default undefined
+     */
+    linearGradient?: PieChartPointLinearGradientProps;
+
+    /**
+     * Optional radial gradient to apply to this point's slice.
+     *
+     * Set this from within `pointRender` to paint the point with a radial
+     * gradient instead of a solid color. A gradient is considered valid only
+     * when `gradientColorStop` resolves to two or more usable color stops;
+     * an invalid or partially specified gradient is ignored and rendering
+     * falls back to the series gradient (if any) or the resolved solid
+     * color. Ignored when a valid `linearGradient` is also set on the same
+     * point.
+     *
+     * @default undefined
+     */
+    radialGradient?: PieChartPointRadialGradientProps;
 }
 
 /**
@@ -1789,6 +1887,13 @@ export interface PieChartSelectionProps {
 export interface PieChartDataIndexProps {
 
     /**
+     * Index of the series containing the data point.
+     *
+     * @default 0
+     */
+    seriesIndex?: number;
+
+    /**
      * Index of the data point within the series.
      *
      * @default 0
@@ -1861,4 +1966,309 @@ export interface PieChartAnnotationProps {
      * @default { ariaLabel: '', role: 'img', focusable: false, tabIndex: 0 }
      */
     accessibility?: PieChartAccessibilityProps;
+}
+
+/**
+ * Defines a linear gradient applied to the slices of a pie series.
+ * Coordinates are fractions of the scope box (numbers, `1` = full
+ * extent) or percentage strings; other units are invalid.
+ *
+ * @public
+ */
+export interface PieChartLinearGradientProps {
+
+    /**
+     * Specifies the x-coordinate of the gradient's start point.
+     *
+     * @default 0
+     */
+    x1?: number | string;
+
+    /**
+     * Specifies the y-coordinate of the gradient's start point.
+     *
+     * @default 0
+     */
+    y1?: number | string;
+
+    /**
+     * Specifies the x-coordinate of the gradient's end point.
+     *
+     * @default 1
+     */
+    x2?: number | string;
+
+    /**
+     * Specifies the y-coordinate of the gradient's end point.
+     * The default set (`x1` = `0`, `y1` = `0`, `x2` = `1`, `y2` = `0`) produces a horizontal,
+     * left-to-right gradient.
+     *
+     * @default 0
+     */
+    y2?: number | string;
+
+    /**
+     * Specifies the nested `PieChartGradientColorStop` elements.
+     *
+     * @default undefined
+     * @private
+     */
+    children?: React.ReactNode;
+}
+
+/**
+ * Defines a radial gradient applied to the slices of a pie series.
+ * Coordinates are fractions of the scope box (numbers, `1` = full
+ * extent) or percentage strings; other units are invalid.
+ *
+ * @public
+ */
+export interface PieChartRadialGradientProps {
+
+    /**
+     * Specifies the x-coordinate of the gradient's center. `0.5` and `'50%'` are equivalent.
+     *
+     * @default 0.5
+     */
+    cx?: number | string;
+
+    /**
+     * Specifies the y-coordinate of the gradient's center.
+     *
+     * @default 0.5
+     */
+    cy?: number | string;
+
+    /**
+     * Specifies the radius of the gradient circle; must be greater than `0`.
+     * In Pie scope, `0.5` equals the series outer radius.
+     *
+     * @default 0.5
+     */
+    r?: number | string;
+
+    /**
+     * Specifies the x-coordinate of the focal point. Defaults to the resolved `cx`.
+     *
+     * @default undefined
+     */
+    fx?: number | string;
+
+    /**
+     * Specifies the y-coordinate of the focal point. Defaults to the resolved `cy`.
+     *
+     * @default undefined
+     */
+    fy?: number | string;
+
+    /**
+     * Specifies the nested `PieChartGradientColorStop` elements.
+     *
+     * @default undefined
+     * @private
+     */
+    children?: React.ReactNode;
+}
+
+/**
+ * Defines a per-point linear gradient supplied through the `pointRender`
+ * callback's `linearGradient` output.
+ *
+ * Unlike `PieChartLinearGradientProps` (authored as a JSX child of
+ * `PieChartSeries`), this model carries its color stops directly as a
+ * `gradientColorStop` array rather than as authored children, since
+ * `pointRender` returns plain data instead of JSX.
+ *
+ * Coordinates are fractions of the scope box (numbers, `1` = full extent) or
+ * percentage strings; other units are invalid.
+ *
+ * @public
+ */
+export interface PieChartPointLinearGradientProps {
+
+    /**
+     * Specifies the x-coordinate of the gradient's start point.
+     *
+     * @default 0
+     */
+    x1?: number | string;
+
+    /**
+     * Specifies the y-coordinate of the gradient's start point.
+     *
+     * @default 0
+     */
+    y1?: number | string;
+
+    /**
+     * Specifies the x-coordinate of the gradient's end point.
+     *
+     * @default 1
+     */
+    x2?: number | string;
+
+    /**
+     * Specifies the y-coordinate of the gradient's end point.
+     *
+     * The default coordinate set (`x1` = `0`, `y1` = `0`, `x2` = `1`,
+     * `y2` = `0`) produces a horizontal, left-to-right gradient.
+     *
+     * @default 0
+     */
+    y2?: number | string;
+
+    /**
+     * Direct collection of color stops for this point's gradient.
+     *
+     * At least two valid stops (after normalization) are required for the
+     * gradient to be applied; otherwise it is treated as invalid and the
+     * point falls back to the series gradient or its resolved solid color.
+     *
+     * @default []
+     */
+    gradientColorStop?: PieChartGradientColorStopProps[];
+}
+
+/**
+ * Defines a per-point radial gradient supplied through the `pointRender`
+ * callback's `radialGradient` output.
+ *
+ * Unlike `PieChartRadialGradientProps` (authored as a JSX child of
+ * `PieChartSeries`), this model carries its color stops directly as a
+ * `gradientColorStop` array rather than as authored children, since
+ * `pointRender` returns plain data instead of JSX. Coordinates are fractions
+ * of the scope box (numbers, `1` = full extent) or percentage strings; other
+ * units are invalid. `fx` and `fy` default to the resolved `cx` and `cy`
+ * when omitted.
+ *
+ * @public
+ */
+export interface PieChartPointRadialGradientProps {
+
+    /**
+     * Specifies the x-coordinate of the gradient's center. `0.5` and `'50%'` are equivalent.
+     *
+     * @default 0.5
+     */
+    cx?: number | string;
+
+    /**
+     * Specifies the y-coordinate of the gradient's center.
+     *
+     * @default 0.5
+     */
+    cy?: number | string;
+
+    /**
+     * Specifies the radius of the gradient circle; must be greater than `0`.
+     * In Pie scope, `0.5` equals the series outer radius.
+     *
+     * @default 0.5
+     */
+    r?: number | string;
+
+    /**
+     * Specifies the x-coordinate of the focal point. Defaults to the resolved `cx`.
+     *
+     * @default undefined
+     */
+    fx?: number | string;
+
+    /**
+     * Specifies the y-coordinate of the focal point. Defaults to the resolved `cy`.
+     *
+     * @default undefined
+     */
+    fy?: number | string;
+
+    /**
+     * Direct collection of color stops for this point's gradient.
+     *
+     * At least two valid stops (after normalization) are required for the
+     * gradient to be applied; otherwise it is treated as invalid and the
+     * point falls back to the series gradient or its resolved solid color.
+     *
+     * @default []
+     */
+    gradientColorStop?: PieChartGradientColorStopProps[];
+}
+
+/**
+ * Defines a single color stop within a pie linear or radial gradient.
+ *
+ * @public
+ */
+export interface PieChartGradientColorStopProps {
+
+    /**
+     * Specifies the position of the stop along the gradient vector, as a number from
+     * `0` to `100` or a percentage string such as `'50%'`. Clamped to `0`-`100`.
+     * A string without `'%'` is invalid and removes the stop. When every
+     * stop omits `offset`, stops are distributed evenly; when only some
+     * omit it, those stops are removed.
+     *
+     * @default undefined
+     */
+    offset?: number | string;
+
+    /**
+     * Specifies the color of the stop. When omitted or `undefined`, the stop uses the
+     * slice's resolved color (`colorField`, palette, then theme). Any
+     * other value that is not a valid, safe CSS color (including `''`,
+     * whitespace-only strings and `null`) removes the stop.
+     *
+     * @default undefined
+     */
+    color?: string;
+
+    /**
+     * Specifies the opacity of the stop, clamped between `0` and `1`. Multiplied by the
+     * color's own alpha and emitted as `stop-opacity`.
+     *
+     * @default 1
+     */
+    opacity?: number;
+
+    /**
+     * Adjusts the explicit or derived stop color toward white, clamped between `0` and `1`.
+     * Per sRGB channel: `lighten` > `0` gives `c + (255 - c) * lighten`. Rounded half up.
+     *
+     * @default 0
+     */
+    lighten?: number;
+
+    /**
+     * Adjusts the explicit or derived stop color, clamped between `-1` and `1`.
+     * Per sRGB channel: `brighten` > `0` gives `c + (255 - c) * brighten`;
+     * `brighten` < `0` gives `c * (1 + brighten)`. Rounded half up.
+     *
+     * @default 0
+     */
+    brighten?: number;
+}
+
+/**
+ * Options accepted by `resolvePointDisplayFill`.
+ *
+ * @private
+ */
+export interface ResolvePointDisplayFillOptions {
+    /**
+     * Optional already-computed pattern id (e.g. `chartId_pattern_Initial_<hash>_<index>`).
+     * When provided AND `applyPattern` is `true`, the helper returns
+     * `url(#<patternId>)` as the final fallback after the gradient branches.
+     */
+    patternId?: string;
+    /**
+     * Whether the series is using the `applyPattern` pattern overlay. When
+     * `true` and a pattern id is supplied, pattern fills take precedence
+     * over a missing gradient.
+     */
+    applyPattern?: boolean;
+    /**
+     * Color returned when every other source is unavailable. Defaults to
+     * an empty string so callers that always supply a fallback can ignore
+     * the result.
+     */
+    fallback?: string;
 }

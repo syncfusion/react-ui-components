@@ -2,6 +2,8 @@ import { View, WeekRule } from '../types/enums';
 import { ActiveViewProps, TimelineProcessedEvent, TimelineSlot, TimeSlot } from '../types/internal-interface';
 import { TimeScaleProps, WorkHoursProps, EventModel } from '../types/scheduler-types';
 import { cldrData, formatDate, getDefaultDateObject, getValue } from '@syncfusion/react-base';
+import { TimelineYearService } from './TimelineYearService';
+import { YearService } from './YearService';
 import { useSchedulerLocalization } from '../../scheduler/common/locale';
 import { Timezone } from './Timezone';
 
@@ -58,7 +60,9 @@ export class DateService {
             displayDate,
             useDisplayDate,
             numberOfWeeks,
-            agendaDaysCount
+            agendaDaysCount,
+            monthsCount,
+            firstMonthOfYear
         } = activeViewProps;
 
         let dates: Date[] = [];
@@ -103,6 +107,12 @@ export class DateService {
         else if (viewType === 'TimelineMonth') {
             dates = this.getTimelineMonthRenderDates(selectedDate, interval, workDays, showWeekend);
         }
+        else if (viewType === 'TimelineYear') {
+            dates = TimelineYearService.getRenderDates(selectedDate, firstMonthOfYear, monthsCount, interval);
+        }
+        else if (viewType === 'Year') {
+            dates = YearService.getRenderDates(selectedDate, firstMonthOfYear, monthsCount, interval);
+        }
         else if (viewType === 'Agenda') {
             for (let i: number = 0; i < totalDays; i++) {
                 if (showWeekend || this.isWorkDay(currentDate, workDays)) {
@@ -116,6 +126,39 @@ export class DateService {
                                              displayDate, numberOfWeeks, startCellDate, endCellDate, useDisplayDate);
         }
         return dates;
+    }
+
+    /**
+     * First and last date of the period {@link getRenderDates} would return. Year and Timeline Year compute both ends
+     * directly, because their period can span thousands of dates; every other view builds the period and reads its ends.
+     * The standard Month view (no `displayDate`, no `numberOfWeeks`) returns the calendar-month span instead of the
+     * rendered week grid, so leading and trailing days of the neighbouring months do not count as part of the period.
+     *
+     * @param {View} viewType - Type of view
+     * @param {Date} selectedDate - The selected date
+     * @param {ActiveViewProps} activeViewProps - The current active view props
+     * @returns {{ first: Date, last: Date } | null} The first and last date, or null when the period has no dates
+     * @private
+     */
+    static getRenderBounds(
+        viewType: View,
+        selectedDate: Date,
+        activeViewProps: ActiveViewProps
+    ): { first: Date; last: Date } | null {
+        const { firstMonthOfYear, monthsCount, interval, displayDate, numberOfWeeks }: ActiveViewProps = activeViewProps;
+        if (viewType === 'Month' && !displayDate && !(numberOfWeeks > 0)) {
+            const first: Date = this.firstDateOfMonth(this.normalizeDate(this.setValidDate(selectedDate)));
+            const last: Date = this.normalizeDate(this.lastDateOfMonth(this.addMonths(first, interval - 1)));
+            return { first, last };
+        }
+        if (viewType === 'TimelineYear') {
+            return TimelineYearService.getRenderBounds(this.setValidDate(selectedDate), firstMonthOfYear, monthsCount, interval);
+        }
+        if (viewType === 'Year') {
+            return YearService.getRenderBounds(this.setValidDate(selectedDate), firstMonthOfYear, monthsCount, interval);
+        }
+        const dates: Date[] = this.getRenderDates(viewType, selectedDate, activeViewProps);
+        return dates.length ? { first: dates[0], last: dates[dates.length - 1] } : null;
     }
 
     static getTimelineMonthRenderDates(
@@ -410,6 +453,126 @@ export class DateService {
             date1.getMonth() === date2.getMonth() &&
             date1.getDate() === date2.getDate()
         );
+    }
+
+    /**
+     * Normalizes a min/max date pair to whole-day boundaries.
+     * `minDate` becomes the start of its day and `maxDate` becomes the last millisecond of its day.
+     * An invalid or reversed pair falls back to the default range.
+     *
+     * @param {Date} minDate - The configured minimum date
+     * @param {Date} maxDate - The configured maximum date
+     * @returns {{ min: Date, max: Date }} The normalized inclusive range
+     */
+    static getDateRange(minDate?: Date, maxDate?: Date): { min: Date, max: Date } {
+        let min: Date = this.normalizeDate(minDate) ?? new Date(1900, 0, 1);
+        let max: Date = this.normalizeDate(maxDate) ?? new Date(2099, 11, 31);
+        if (min.getTime() > max.getTime()) {
+            min = new Date(1900, 0, 1);
+            max = new Date(2099, 11, 31);
+        }
+        return { min, max: new Date(max.getFullYear(), max.getMonth(), max.getDate(), 23, 59, 59, 999) };
+    }
+
+    /**
+     * Checks whether the day of the given date lies within a pre-computed range (inclusive).
+     * Allocation-free, intended for per-cell checks where the range is computed once per render via `getDateRange`.
+     *
+     * @param {Date} date - The date to check
+     * @param {{ min: Date, max: Date }} range - The range returned by `getDateRange`; defaults to the full default range when omitted
+     * @param {Date} range.min - Inclusive start of the range
+     * @param {Date} range.max - Inclusive end of the range
+     * @returns {boolean} True if the date is within the range
+     */
+    static isDateWithinRange(date: Date, range: { min: Date, max: Date } = this.getDateRange()): boolean {
+        if (!date || !(date instanceof Date)) { return false; }
+        const time: number = date.getTime();
+        // `range.min` is a start of day and `range.max` an end of day, so the raw timestamp can be compared directly.
+        return !isNaN(time) && time >= range.min.getTime() && time <= range.max.getTime();
+    }
+
+    /**
+     * Clamps a date into the min/max range.
+     *
+     * @param {Date} date - The date to clamp
+     * @param {{ min: Date, max: Date }} range - The range returned by `getDateRange`; defaults to the full default range when omitted
+     * @param {Date} range.min - Inclusive start of the range
+     * @param {Date} range.max - Inclusive end of the range
+     * @returns {Date} The date itself when in range, otherwise the nearest boundary day
+     */
+    static clampDate(date: Date, range: { min: Date, max: Date } = this.getDateRange()): Date {
+        const day: Date = this.normalizeDate(date);
+        if (!day) { return date; }
+        if (day.getTime() < range.min.getTime()) { return new Date(range.min); }
+        if (day.getTime() > range.max.getTime()) { return this.normalizeDate(range.max); }
+        return date;
+    }
+
+    /**
+     * Checks whether an event lies entirely within a pre-computed range.
+     * An event ending exactly at midnight of the following day is treated as ending on the previous day.
+     *
+     * @param {Date} startTime - The event start
+     * @param {Date} endTime - The event end
+     * @param {{ min: Date, max: Date }} range - The range returned by `getDateRange`; defaults to the full default range when omitted
+     * @param {Date} range.min - Inclusive start of the range
+     * @param {Date} range.max - Inclusive end of the range
+     * @returns {boolean} True if the whole event is within the range
+     */
+    static isEventWithinDateRange(startTime: Date | string | number, endTime: Date | string | number,
+                                  range: { min: Date, max: Date } = this.getDateRange()): boolean {
+        if (!startTime || !endTime) { return false; }
+        const start: Date = new Date(startTime);
+        const end: Date = new Date(endTime);
+        if (isNaN(start.getTime()) || isNaN(end.getTime())) {
+            return false;
+        }
+        const spanEnd: Date = end.getTime() > start.getTime() && this.isMidnight(end)
+            ? new Date(end.getTime() - 1) : end;
+        return start.getTime() >= range.min.getTime() && spanEnd.getTime() <= range.max.getTime();
+    }
+
+    /**
+     * Checks whether an event overlaps a pre-computed range.
+     *
+     * @param {Date} startTime - The event start
+     * @param {Date} endTime - The event end
+     * @param {{ min: Date, max: Date }} range - The range returned by `getDateRange`; defaults to the full default range when omitted
+     * @param {Date} range.min - Inclusive start of the range
+     * @param {Date} range.max - Inclusive end of the range
+     * @returns {boolean} True if any part of the event is within the range
+     */
+    static isEventOverlappingDateRange(startTime: Date | string | number, endTime: Date | string | number,
+                                       range: { min: Date, max: Date } = this.getDateRange()): boolean {
+        if (!startTime || !endTime) { return false; }
+        const start: Date = new Date(startTime);
+        const end: Date = new Date(endTime);
+        if (isNaN(start.getTime()) || isNaN(end.getTime())) {
+            return false;
+        }
+        const spanEnd: Date = end.getTime() > start.getTime() && this.isMidnight(end)
+            ? new Date(end.getTime() - 1) : end;
+        return start.getTime() <= range.max.getTime() && spanEnd.getTime() >= range.min.getTime();
+    }
+
+
+
+    /**
+     * Checks whether the interval [start, end] overlaps a pre-computed range.
+     *
+     * @param {Date} start - First day of the period
+     * @param {Date} end - Last day of the period
+     * @param {{ min: Date, max: Date }} range - The range returned by `getDateRange`; defaults to the full default range when omitted
+     * @param {Date} range.min - Inclusive start of the range
+     * @param {Date} range.max - Inclusive end of the range
+     * @returns {boolean} True if any day of the period is within the range
+     */
+    static isPeriodWithinRange(start: Date, end: Date, range: { min: Date, max: Date } = this.getDateRange()): boolean {
+        if (!start || !end || !(start instanceof Date) || !(end instanceof Date)) { return false; }
+        const periodStart: number = start.getTime();
+        const periodEnd: number = end.getTime();
+        if (isNaN(periodStart) || isNaN(periodEnd)) { return false; }
+        return periodEnd >= range.min.getTime() && periodStart <= range.max.getTime();
     }
 
     /**
@@ -851,6 +1014,30 @@ export class DateService {
         return isValidDay ? firstDayOfWeek : 0;
     }
 
+    /**
+     * Range text of a whole-month window (Year and Timeline year views): `2026` for January to December of one year,
+     * `October 2026` for a single month, otherwise `Apr 2026 – Mar 2027`.
+     *
+     * @param {Date} start - First rendered date
+     * @param {Date} end - Last rendered date (inclusive)
+     * @param {string} locale - The locale to use for formatting
+     * @returns {string} The text shown in the toolbar date button
+     */
+    static getYearRangeText(start: Date, end: Date, locale: string): string {
+        const options: { calendar: string, locale: string } = { calendar: 'gregorian', locale };
+        const isSameMonth: boolean = start.getFullYear() === end.getFullYear() && start.getMonth() === end.getMonth();
+        if (isSameMonth) {
+            return this.capitalizeFirstWord(formatDate(start, { format: 'MMMM y', ...options }), 'single');
+        }
+        const isOneYear: boolean = start.getMonth() === 0 && start.getDate() === 1 && end.getMonth() === 11 &&
+            end.getDate() === 31 && start.getFullYear() === end.getFullYear();
+        if (isOneYear) {
+            return formatDate(start, { format: 'y', ...options });
+        }
+        return this.capitalizeFirstWord(formatDate(start, { format: 'MMM y', ...options }), 'single') + ' \u2013 ' +
+            this.capitalizeFirstWord(formatDate(end, { format: 'MMM y', ...options }), 'single');
+    }
+
     static getMonthRangeText(
         selectedDate: Date,
         interval: number,
@@ -1107,7 +1294,7 @@ export class DateService {
         timeFormat?: string,
         locale?: string
     ): { timeSlots: TimelineSlot[]; slotCount: number } {
-        if (view === 'TimelineMonth') {
+        if (view === 'TimelineMonth' || view === 'TimelineYear') {
             return {
                 timeSlots: [{
                     hour: 0,

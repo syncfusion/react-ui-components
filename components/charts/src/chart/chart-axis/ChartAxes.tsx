@@ -135,9 +135,14 @@ export const ChartAxes: React.FC<AxesProps> = (props: AxesProps): JSX.Element =>
                     };
                 }
                 else if (child.type === ChartScrollbar) {
+                    const scrollbarProps: ChartScrollbarProps = child.props as ChartScrollbarProps;
                     scrollbarSettings = {
                         ...defaultChartConfigs.ChartScrollBar,
-                        ...child.props as ChartScrollbarProps
+                        ...scrollbarProps,
+                        range: {
+                            ...defaultChartConfigs.ChartScrollBar.range,
+                            ...scrollbarProps.range
+                        }
                     };
                 }
                 else if (child.type === ChartMultiLevelLabels) {

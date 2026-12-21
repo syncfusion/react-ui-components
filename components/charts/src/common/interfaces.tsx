@@ -332,3 +332,74 @@ export interface ResolvedExportData {
      */
     seriesCount: number;
 }
+
+/**
+ * Inputs for the gradient-decision pipeline consumed by the renderer.
+ *
+ * @private
+ */
+export interface GradientRenderInfo {
+    /** Namespaced SVG `<defs>` id, e.g. `container_series_0_linear_gradient`. */
+    id: string;
+    /** Resolved `fill="url(#…)"` (or `null` when fallback applies). */
+    fillUrl: string | null;
+    /** Resolved `stroke="url(#…)"` (or `null` when gradient does not target stroke). */
+    strokeUrl: string | null;
+    /** Owner label used in dev-mode diagnostics. */
+    owner: 'series' | 'marker' | 'tooltip' | 'trendline' | 'indicator' | 'point';
+    /** Per-owner index used for stable id namespacing. */
+    index: number;
+}
+
+/**
+ * Targets that prefer fill (per-shape) — they stay on `objectBoundingBox`.
+ *
+ * @private
+ */
+export type GradientFillTarget =
+    | 'Column'
+    | 'Bar'
+    | 'Area'
+    | 'SplineArea'
+    | 'StepArea'
+    | 'StackingColumn'
+    | 'StackingBar'
+    | 'StackingArea'
+    | 'StackingStepArea'
+    | 'MultiColoredArea'
+    | 'RangeArea'
+    | 'RangeColumn'
+    | 'RangeStepArea'
+    | 'SplineRangeArea'
+    | 'Bubble'
+    | 'Scatter'
+    | 'PolarLine'
+    | 'PolarColumn'
+    | 'PolarArea'
+    | 'PolarStackingArea'
+    | 'PolarStackingColumn'
+    | 'PolarRangeColumn'
+    | 'PolarScatter'
+    | 'PolarSpline'
+    | 'PolarSplineArea'
+    | 'RadarLine'
+    | 'RadarColumn'
+    | 'RadarArea'
+    | 'RadarStackingArea'
+    | 'RadarStackingColumn'
+    | 'RadarRangeColumn'
+    | 'RadarScatter'
+    | 'RadarSpline'
+    | 'RadarSplineArea'
+    | 'Histogram'
+    | 'Waterfall'
+    | 'BoxAndWhisker'
+    | 'Pareto'
+    | 'Candle'
+    | 'Hilo'
+    | 'HiloOpenClose'
+    | 'BollingerBands'
+    | 'MACDHistogram'
+    | 'TooltipMarker'
+    | 'Marker'
+    | 'Pie';

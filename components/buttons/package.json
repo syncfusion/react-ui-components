@@ -1,6 +1,6 @@
 {
   "name": "@syncfusion/react-buttons",
-  "version": "34.1.29",
+  "version": "35.1.37",
   "description": "Syncfusion React Buttons package is a feature-rich collection of UI components including Button, CheckBox, RadioButton, Switch, Chip, and more for building modern, interactive React applications.",
   "author": "Syncfusion Inc.",
   "license": "SEE LICENSE IN license",
@@ -40,8 +40,8 @@
   "module": "./index.js",
   "readme": "README.md",
   "dependencies": {
-    "@syncfusion/react-base": "~34.1.29",
-    "@syncfusion/react-icons": "~34.1.29"
+    "@syncfusion/react-base": "~35.1.37",
+    "@syncfusion/react-icons": "~35.1.37"
   },
   "devDependencies": {
     "gulp": "4.0.2",

@@ -1,4 +1,4 @@
-﻿import { useCallback, useMemo, KeyboardEvent as ReactKeyboardEvent, useRef, SyntheticEvent, RefObject } from 'react';
+import { useCallback, useMemo, KeyboardEvent as ReactKeyboardEvent, useRef, SyntheticEvent, RefObject } from 'react';
 import { TabValue, TabsOptions, TabsChangeEvent } from '../types';
 import { TabsState } from '../internal-types';
 import { TAB_KEYS } from '../constants';
@@ -63,7 +63,7 @@ export const useTabsKeyboard: (
         selectValue: (value: TabValue, event: TabsChangeEvent['event']) => void,
         setFocused: (value: TabValue | null, event?: ReactKeyboardEvent) => void,
         getElement: (value: TabValue) => HTMLElement | null,
-        isDisabledFn: (value: TabValue) => boolean = (_value: TabValue): boolean => false,
+        isDisabledFn: (value: TabValue) => boolean = (): boolean => false,
         hasTabClose?: (value: TabValue) => boolean,
         onTabClose?: (value: TabValue, event: Event | SyntheticEvent) => void
     ): UseTabsKeyboardResult => {

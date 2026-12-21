@@ -1,7 +1,7 @@
 import { getNumberFormat, isNullOrUndefined, SanitizeHtmlHelper } from '@syncfusion/react-base';
 import { degreeToLocation, measureText, stringToNumber, subtractThickness } from '../../utils/helper';
 import { PieChartDataLabelProps, PieChartMarginProps, PieChartSizeProps, PieChartBorderProps, PieChartFontProps, PieChartLocationProps, PieDataLabelContentFunction, PieChartDataLabelFormatterProps } from '../../base/interfaces';
-import { Chart, PieBase, Points, Rect, SeriesProperties, TextRenderOptions } from '../../base/internal-interfaces';
+import { Chart, PieBase, Points, Rect, ResolvedPieSeriesGeometry, SeriesProperties, TextRenderOptions } from '../../base/internal-interfaces';
 import { PieLabelPosition } from '../../base/enum';
 import { useTextTrim } from './series-helper';
 import { ConnectorProps } from '../../../common/interfaces';
@@ -108,6 +108,50 @@ function applyPieDataLabelContentCallback(
 }
 
 /**
+ * Renders labels using the resolved geometry of a nested Pie series.
+ *
+ * @param {Chart} accumulation - The chart instance.
+ * @param {SeriesProperties} series - The owning nested Pie series.
+ * @returns {void}
+ * @private
+ */
+export function renderResolvedDataLabels(accumulation: Chart, series: SeriesProperties): void {
+    const geometry: ResolvedPieSeriesGeometry | undefined = series.resolvedGeometry;
+    if (!geometry) {
+        renderDataLabels(accumulation, series);
+        return;
+    }
+    const originalPieSeries: PieBase = accumulation.pieSeries;
+    const originalFirstSeries: SeriesProperties = accumulation.visibleSeries[0];
+    accumulation.pieSeries = createResolvedPieBase(geometry);
+    accumulation.visibleSeries[0] = series;
+    renderDataLabels(accumulation, series);
+    accumulation.visibleSeries[0] = originalFirstSeries;
+    accumulation.pieSeries = originalPieSeries;
+}
+
+function createResolvedPieBase(geometry: ResolvedPieSeriesGeometry): PieBase {
+    return {
+        startAngle: geometry.startAngle,
+        originalStartAngle: geometry.startAngle,
+        totalAngle: geometry.totalAngle - 0.001,
+        innerRadius: geometry.innerRadius,
+        pieBaseCenter: geometry.center,
+        pieBaseRadius: geometry.outerRadius,
+        pieBaseLabelRadius: geometry.labelRadius,
+        isRadiusMapped: false,
+        seriesRadius: geometry.outerRadius,
+        size: geometry.outerRadius * 2,
+        pieCenter: geometry.center,
+        pieRadius: geometry.outerRadius,
+        pieLabelRadius: geometry.labelRadius,
+        radius: geometry.outerRadius,
+        labelRadius: geometry.labelRadius,
+        center: geometry.center
+    };
+}
+
+/**
  * Renders data labels for all visible points in the visible circular series.
  *
  * @param {Chart} accumulation - The chart instance containing series and pie configuration.
@@ -127,7 +171,7 @@ export function renderDataLabels(accumulation: Chart, series: SeriesProperties):
             if (series.dataLabel?.showZero || (!series.dataLabel?.showZero && ((point.y !== 0) || (point.y === 0 &&
                 series.emptyPointSettings?.mode === 'Zero')))) {
                 renderDataLabel(
-                    point, series.dataLabel as PieChartDataLabelProps, accumulation
+                    point, series.dataLabel as PieChartDataLabelProps, accumulation, series
                 );
             }
         }
@@ -180,15 +224,20 @@ function findAreaRect(series: SeriesProperties, accumulation: Chart): void {
  * @param {Points} point - The data point for which the label is created.
  * @param {PieChartDataLabelProps} dataLabel - Data label settings.
  * @param {Chart} accumulation - The chart instance used for measuring and theme font.
+ * @param {SeriesProperties} series - The series that owns the data point and label.
  * @returns {void}
  *
  * @private
  */
 function renderDataLabel(
-    point: Points, dataLabel: PieChartDataLabelProps, accumulation: Chart
+    point: Points, dataLabel: PieChartDataLabelProps, accumulation: Chart,
+    series: SeriesProperties
 ): void {
     const border: PieChartBorderProps = { width: dataLabel.border?.width, color: dataLabel.border?.color };
-    point.label = getDatalabelText(dataLabel.format as string, point.originalText || point.y.toString());
+    const labelText: string = point.isClubbed
+        ? `${point.x}: ${getDatalabelText(dataLabel.format as string, String(point.y), accumulation)}`
+        : getDatalabelText(dataLabel.format as string, point.originalText || point.y.toString(), accumulation);
+    point.label = labelText;
     point.label = SanitizeHtmlHelper.sanitize(point.label);
     const isInside: boolean = (dataLabel.position as PieLabelPosition) === 'Inside';
     const theme: string = (accumulation as Chart).theme || '';
@@ -207,7 +256,7 @@ function renderDataLabel(
     }
 
     const argsData: TextRenderOptions = {
-        series: accumulation.visibleSeries[0], point: point,
+        series: series, point: point,
         text: point.label, border: border, color: dataLabel.fill as string,
         font: computedFont as PieChartFontProps
     };
@@ -231,13 +280,16 @@ function renderDataLabel(
  *
  * @param {string} labelFormat - Label format string. Supports "{value}" token for numeric values.
  * @param {string} labelText - Raw label text or numeric value as string.
+ * @param {Chart} [chart] - Optional chart instance for accessing formatting options like useGroupingSeparator.
  * @returns {string} - The formatted label text.
  */
-function getDatalabelText(labelFormat: string, labelText: string): string {
+function getDatalabelText(labelFormat: string, labelText: string, chart?: Chart): string {
     if (Number(labelText)) {
         const customLabelFormat: boolean = labelFormat.match('{value}') !== null;
         const format: Function = getNumberFormat({
-            format: customLabelFormat ? '' : labelFormat
+            locale: chart?.locale,
+            format: customLabelFormat ? '' : labelFormat,
+            useGrouping: chart?.useGroupingSeparator || false
         });
         labelText = customLabelFormat ? labelFormat.replace('{value}', format(parseFloat(labelText))) : format(parseFloat(labelText));
     }

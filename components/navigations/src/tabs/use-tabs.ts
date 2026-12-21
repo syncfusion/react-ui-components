@@ -1,11 +1,12 @@
-﻿import { useCallback, useEffect, useMemo, useRef, MouseEvent as ReactMouseEvent, RefObject, useState, HTMLAttributes, RefAttributes, SyntheticEvent } from 'react';
-import { TabValue, TabsProps, HeaderPlacement, TabsOptions, TabOverflowMode, TabVariant, TabCloseEvent, UseTabContainerProps, UseTabIndicatorProps, UseTabsGetters, UseTabsHelpers, UseTabsRootProps } from './types';
+import { useCallback, useEffect, useMemo, useRef, MouseEvent as ReactMouseEvent, RefObject, useState, HTMLAttributes, RefAttributes, SyntheticEvent } from 'react';
+import { TabValue, TabsProps, HeaderPlacement, TabsOptions, TabOverflowMode, TabVariant, TabCloseEvent, UseTabContainerProps, UseTabIndicatorProps, UseTabsGetters, UseTabsHelpers, UseTabsRootProps, TabsDirection } from './types';
 import { TabProps } from './rendering/tab';
 import { TabsState, TabMeta } from './internal-types';
 import { orientationFromPlacement } from './constants';
 import { useTabsReducer } from './state/use-tabs-reducer';
 import { useTabsKeyboard } from './state/use-tabs-keyboard';
 import { useTabsIndicator } from './state/use-tabs-indicator';
+import { useTabsDragDrop, UseTabsDragDropResult } from './state/use-tabs-drag-drop';
 import { buildTabAriaAttrs, buildTabPanelAriaAttrs } from './a11y/aria-attrs';
 import { TabsContextValue } from './tabs-context';
 import { useStableId } from '@syncfusion/react-base';
@@ -78,11 +79,11 @@ export const useTabs: (options?: UseTabOptions) => UseTabsResult =
             loopFocus: options.loopFocus
         };
         const reducer: ReturnType<typeof useTabsReducer> = useTabsReducer(reducerOptions);
-        const { state, dispatch, registry, selectValue, setFocused, registerTab } = reducer;
+        const { state, dispatch, registry, selectValue, setFocused, registerTab, reorderTab  } = reducer;
 
         const orientation: 'horizontal' | 'vertical' = orientationFromPlacement(options.headerPlacement || 'Top');
 
-        const registryRef: RefObject<ReturnType<typeof useTabsReducer>['registry']> =  useRef(registry);
+        const registryRef: RefObject<ReturnType<typeof useTabsReducer>['registry']> = useRef(registry);
 
         useEffect(() => {
             registryRef.current = registry;
@@ -123,19 +124,13 @@ export const useTabs: (options?: UseTabOptions) => UseTabsResult =
             if (meta.disabled) {
                 return false;
             }
-            return meta.closeable === true;
+            return Boolean(meta.closeable);
         }, []);
 
         const onTabCloseStable: (value: TabValue, event: Event | SyntheticEvent) => void =
          useCallback((value: TabValue, event: Event | SyntheticEvent): void => {
-             const meta: TabMeta | undefined = registryRef.current.get(value);
              const closeEvent: TabCloseEvent = { value, event: (event as SyntheticEvent).nativeEvent || event };
-             if (meta && typeof meta.onClose === 'function') {
-                 meta.onClose(closeEvent);
-             }
-             else if (options.onClose) {
-                 options.onClose(closeEvent);
-             }
+             options.onClose?.(closeEvent);
          }, [options.onClose]);
 
         const keyboard: ReturnType<typeof useTabsKeyboard> = useTabsKeyboard(
@@ -169,10 +164,7 @@ export const useTabs: (options?: UseTabOptions) => UseTabsResult =
             useCallback((value: TabValue, props?: TabProps): HTMLAttributes<HTMLDivElement> & RefAttributes<HTMLDivElement> => {
                 const meta: TabMeta | undefined = registry.get(value);
                 const disabled: boolean = !!(meta?.disabled || props?.disabled);
-                const closeable: boolean = !disabled && (
-                    typeof props?.onClose === 'function' ||
-                    typeof options.onClose === 'function'
-                );
+                const closeable: boolean = !disabled && Boolean(options.closable);
 
                 return {
                     ...buildTabAriaAttrs(state, value, { idBase, disabled }),
@@ -180,27 +172,16 @@ export const useTabs: (options?: UseTabOptions) => UseTabsResult =
                     onKeyDown: keyboard.handleTabKeyDown(value),
                     onFocus: handleTabFocus(value),
                     ref: (el: HTMLElement | null): void => {
-                        if (el) {
-                            registerTab({
-                                value,
-                                element: el,
-                                disabled,
-                                rect: null,
-                                closeable,
-                                onClose: props?.onClose
-                            });
-                        } else {
-                            registerTab({
-                                value,
-                                element: null,
-                                disabled,
-                                rect: null,
-                                closeable: false
-                            });
-                        }
+                        registerTab({
+                            value,
+                            element: el,
+                            disabled,
+                            rect: null,
+                            closeable: el ? closeable : false
+                        });
                     }
                 };
-            }, [state, idBase, handleTabClick, keyboard.handleTabKeyDown, handleTabFocus, registry, registerTab, options.onClose]);
+            }, [state, idBase, handleTabClick, keyboard.handleTabKeyDown, handleTabFocus, registry, registerTab, options.closable]);
         const getPanelProps: (value: TabValue) => HTMLAttributes<HTMLDivElement> =
             useCallback((value: TabValue): HTMLAttributes<HTMLDivElement> & RefAttributes<HTMLDivElement> => {
                 const base: HTMLAttributes<HTMLDivElement> = buildTabPanelAriaAttrs(state, value, { idBase, mountState: 'mounted' });
@@ -290,6 +271,16 @@ export const useTabs: (options?: UseTabOptions) => UseTabsResult =
             (value: TabValue): boolean => state.value === value,
             [state.value]
         );
+        const getDirection: () => TabsDirection | null = useCallback(
+            (): TabsDirection | null => {
+                if (state.value === null || state.previousValue === null) { return null; }
+                const fromIndex: number = state.tabOrder.indexOf(state.previousValue);
+                const toIndex: number = state.tabOrder.indexOf(state.value);
+                if (fromIndex === -1 || toIndex === -1 || fromIndex === toIndex) { return null; }
+                return toIndex > fromIndex ? 'Forward' : 'Backward';
+            },
+            [state.value, state.previousValue, state.tabOrder]
+        );
         const isItemFocused: (value: TabValue) => boolean = useCallback(
             (value: TabValue): boolean => state.focusedValue === value,
             [state.focusedValue]
@@ -304,6 +295,8 @@ export const useTabs: (options?: UseTabOptions) => UseTabsResult =
             overflowMode: TabOverflowMode;
             scrollStep: number | null;
             variant: TabVariant;
+            draggable: boolean;
+            closable: boolean;
         } = useMemo(() => ({
             unstyled: options.unstyled === true,
             selectOnFocus: options.selectOnFocus === true,
@@ -312,21 +305,30 @@ export const useTabs: (options?: UseTabOptions) => UseTabsResult =
             renderMode: options.renderMode || 'Active',
             overflowMode: (options.overflowMode || 'Scrollable') as TabOverflowMode,
             scrollStep: options.scrollStep === undefined ? null : options.scrollStep,
-            variant: (options.variant || 'default') as TabVariant
+            variant: (options.variant || 'Default') as TabVariant,
+            draggable: Boolean(options.draggable),
+            closable: Boolean(options.closable)
         }), [
             options.unstyled, options.selectOnFocus, options.loopFocus,
             options.headerPlacement, options.renderMode,
-            options.overflowMode, options.scrollStep, options.variant
+            options.overflowMode, options.scrollStep, options.variant,
+            options.draggable, options.closable
         ]);
 
+        const dragDrop: UseTabsDragDropResult = useTabsDragDrop({
+            enabled: rootConfig.draggable,
+            state,
+            onDragStop: options.onDragStop,
+            reorderTab,
+            orientation: orientationFromPlacement(rootConfig.headerPlacement || 'Top'),
+            listRef: indicator.hostRef
+        });
 
         const getTabCloseButtonProps: (
-            value: TabValue,
-            onClose?: (event: TabCloseEvent) => void
+            value: TabValue
         ) => Omit<HTMLAttributes<HTMLButtonElement>, 'color'> & { type: 'button' } = useCallback(
             (
-                value: TabValue,
-                onClose?: (event: TabCloseEvent) => void
+                value: TabValue
             ): Omit<HTMLAttributes<HTMLButtonElement>, 'color'> & { type: 'button' } => {
                 return {
                     type: 'button',
@@ -334,11 +336,7 @@ export const useTabs: (options?: UseTabOptions) => UseTabsResult =
                     onClick: (event: ReactMouseEvent<HTMLButtonElement>): void => {
                         event.stopPropagation();
                         event.preventDefault();
-                        if (options.onClose) {
-                            options.onClose({ value, event: event.nativeEvent });
-                        } else if (onClose) {
-                            onClose({ value, event: event.nativeEvent });
-                        }
+                        options.onClose?.({ value, event: event.nativeEvent });
                     },
                     onMouseDown: (event: ReactMouseEvent<HTMLButtonElement>): void => {
                         event.stopPropagation();
@@ -401,6 +399,7 @@ export const useTabs: (options?: UseTabOptions) => UseTabsResult =
             overflowMode: rootConfig.overflowMode,
             scrollStep: rootConfig.scrollStep,
             variant: rootConfig.variant,
+            closable: rootConfig.closable,
             onValueChange: options.onValueChange,
             onFocusChange: options.onFocusChange,
             onTabClose: onTabCloseStable,
@@ -410,9 +409,11 @@ export const useTabs: (options?: UseTabOptions) => UseTabsResult =
             handleTabKeyDown: keyboard.handleTabKeyDown,
             handleTabFocus,
             registerTab,
+            reorderTab,
             isItemActive,
             isItemFocused,
             isItemDisabled: isTabDisabled,
+            getDirection,
             getTabProps,
             getPanelProps,
             getTabListProps,
@@ -429,16 +430,20 @@ export const useTabs: (options?: UseTabOptions) => UseTabsResult =
             hasIndicator,
             setHasIndicator,
             dispatch,
-            listRef: indicator.hostRef
+            listRef: indicator.hostRef,
+            draggable: rootConfig.draggable,
+            handleTabDragStop: dragDrop.handleDragStop,
+            getTabDragVisualState: dragDrop.getTabDragVisualState
         }), [
             state.value, state.focusedValue, state.tabOrder, state.tabCount,
             rootConfig, options.onValueChange, options.onFocusChange, onTabCloseStable,
             selectValue, setFocused, handleTabClick, keyboard.handleTabKeyDown, handleTabFocus,
-            registerTab, getTabMetaCached, isItemActive, isItemFocused, isTabDisabled,
+            registerTab, getTabMetaCached, isItemActive, reorderTab, isItemFocused, isTabDisabled, getDirection,
             getTabProps, getPanelProps,
             getTabListProps, getTabPanelsProps, getTabIndicatorProps, getTabsRootProps, getTabMenuItemProps, getTabCloseButtonProps,
             getOverflowTriggerProps, getOverflowPopupProps, getOverflowItemProps,
-            indicator.hostRef, popupOpen, setPopupOpen, hasIndicator, setHasIndicator, dispatch
+            indicator.hostRef, popupOpen, setPopupOpen, hasIndicator, setHasIndicator, dispatch,
+            rootConfig.draggable, dragDrop.handleDragStop, dragDrop.getTabDragVisualState
         ]);
 
         return {

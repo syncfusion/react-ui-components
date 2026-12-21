@@ -1,4 +1,4 @@
-﻿import { FC, useMemo, memo, ReactNode, CSSProperties, MouseEvent } from 'react';
+import { FC, useMemo, memo, ReactNode, CSSProperties, MouseEvent } from 'react';
 import { useNavigate } from '../../hooks/useDateHeader';
 import { CSS_CLASSES } from '../../common/constants';
 import { HeaderRowConfig, TimelineViewProps, TimeScaleProps, SchedulerDateHeaderProps, HeaderRowRenderProps, HeaderRowOption, TimeSlotProps } from '../../types/scheduler-types';
@@ -12,6 +12,8 @@ import { useSchedulerRenderDatesContext } from '../../context/scheduler-render-d
 import { useProviderContext, formatDate } from '@syncfusion/react-base';
 import { useTimeIndicator } from '../../hooks/useTimeIndicator';
 import { useResourceGroupingContext } from '../../context/resource-grouping-context';
+import { useVirtualizerContext } from '../../context/virtualizer-context';
+import { useSchedulerEventsContext } from '../../context/scheduler-events-context';
 
 type DateRowItem = { date: Date; isWeekend: boolean; isToday: boolean; label: string };
 type DateClickHandler = (e: MouseEvent<HTMLElement>, date: Date) => void;
@@ -33,20 +35,30 @@ const OPTION_CLASS: Record<HeaderRowOption, string> = {
  * @returns {ReactElement | null} Date row, time row, or both
  */
 export const TimelineHeader: FC<TimelineViewProps> = memo(() => {
+    const virtualizer: ReturnType<typeof useVirtualizerContext> = useVirtualizerContext();
+    const { isDataLoading } = useSchedulerEventsContext();
     const { timeScale, dateHeader, viewType, selectedDate, workDays, startHour, endHour, timeFormat, getAvailableViews,
-        showTimeIndicator, timezone } = useSchedulerPropsContext();
+        showTimeIndicator, timezone, dateRange } = useSchedulerPropsContext();
     const { handleDateClick } = useNavigate();
     const { renderDates } = useSchedulerRenderDatesContext();
-    const { dir, locale: providerLocale } = useProviderContext();
-    const locale: string = dir || 'en-US';
+    const { locale } = useProviderContext();
+    const providerLocale: string = locale || 'en-US';
     const { isGroupingEnabled, isCompact } = useResourceGroupingContext();
     const resourceColumnWidth: string | number = isGroupingEnabled && !isCompact ? 'var(--sf-timeline-resource-column-width)' : 0;
+    // The scroll viewport includes the frozen resource pane, which is not part of the date header, so it is excluded here.
+    const viewportWidth: string = isGroupingEnabled && !isCompact
+        ? `calc(${virtualizer.horizontalViewportWidth}px - ${resourceColumnWidth})`
+        : `${virtualizer.horizontalViewportWidth}px`;
+    const loadingStripeStyle: CSSProperties = {
+        '--sf-loading-stripe-offset': `${virtualizer.horizontalScrollOffset}px`,
+        '--sf-loading-stripe-width': virtualizer.horizontalViewportWidth > 0 ? viewportWidth : '100%'
+    } as CSSProperties;
     const { timeSlots, slotCount } = useMemo(
         () => DateService.getTimelineSlots(viewType, startHour, endHour, timeScale, timeFormat, providerLocale),
         [viewType, startHour, endHour, timeScale, timeFormat, providerLocale]
     );
     const dateRows: { date: Date; isWeekend: boolean; isToday: boolean; label: string; }[] =
-        HeaderService.buildDateRows(renderDates, selectedDate, viewType, locale, workDays, timezone);
+        HeaderService.buildDateRows(renderDates, selectedDate, viewType, providerLocale, workDays, timezone);
     const headerRowsInfo: SchedulerHeaderRowsType = useSchedulerHeaderRowsContext();
 
     const { position, currentTime, isVisible, isWithinBounds, multiDayViewInfo } = useTimeIndicator({
@@ -69,11 +81,14 @@ export const TimelineHeader: FC<TimelineViewProps> = memo(() => {
         dateRows: DateRowItem[], cellClass: string, onDateClick: DateClickHandler, keyPrefix: string, dateHeader?: DateHeaderTemplate
     ): ReactNode => dateRows.map((row: DateRowItem, dateIdx: number): ReactNode => {
         const content: ReactNode = dateHeader ? dateHeader({ date: row.date }) : row.label;
-        const fullCellClass: string = row.isToday ? `${cellClass} ${CSS_CLASSES.CURRENT_DATE}` : cellClass;
+        const isDisabled: boolean = !DateService.isDateWithinRange(row.date, dateRange);
+        const fullCellClass: string = [cellClass, row.isToday ? CSS_CLASSES.CURRENT_DATE : '',
+            isDisabled ? CSS_CLASSES.DISABLED : ''].filter(Boolean).join(' ');
         return (
             <div
                 key={`${keyPrefix}-${dateIdx}`}
                 className={fullCellClass}
+                aria-disabled={isDisabled ? true : undefined}
             >
                 <span
                     className={isAgendaViewAvailable ? CSS_CLASSES.LINK : ''}
@@ -99,10 +114,14 @@ export const TimelineHeader: FC<TimelineViewProps> = memo(() => {
             const content: ReactNode = isMajorStart
                 ? ((timeScaleProps && timeScale?.majorSlot?.(timeScaleProps)) ?? (slot.label ? <span>{slot.label}</span> : null))
                 : ((timeScaleProps && timeScale?.minorSlot?.(timeScaleProps)) ?? null);
+            const isDisabled: boolean = !DateService.isDateWithinRange(dateIdx.date, dateRange);
+            const slotClass: string = [cellClass, slot.isMajorBoundary ? CSS_CLASSES.TIME_CELLS : '',
+                isDisabled ? CSS_CLASSES.DISABLED : ''].filter(Boolean).join(' ');
             return (
                 <div
                     key={`${keyPrefix}-${dateIdx}-${slotIdx}`}
-                    className={`${cellClass}${slot.isMajorBoundary ? ` ${CSS_CLASSES.TIME_CELLS}` : ''}`}
+                    className={slotClass}
+                    aria-disabled={isDisabled ? true : undefined}
                 >
                     {content}
                 </div>
@@ -119,10 +138,12 @@ export const TimelineHeader: FC<TimelineViewProps> = memo(() => {
     ): ReactNode => groups.map((group: HeaderRowGroup, groupIdx: number): ReactNode => {
         const colSpan: number = group.endIndex - group.startIndex + 1;
         const renderProps: HeaderRowRenderProps = { date: group.startDate, text: group.label, option, weekNumber: group.weekNumber };
+        const isDisabled: boolean = !DateService.isPeriodWithinRange(group.startDate, group.endDate ?? group.startDate, dateRange);
         return (
             <div
                 key={`${option}-${configIdx}-${groupIdx}`}
-                className={headerClass}
+                className={isDisabled ? `${headerClass} ${CSS_CLASSES.DISABLED}` : headerClass}
+                aria-disabled={isDisabled ? true : undefined}
                 style={{ '--sf-scheduler-col-span': colSpan } as CSSProperties}
             >
                 <span style={{ insetInlineStart: resourceColumnWidth }}>{template ? template(renderProps) : group.label}</span>
@@ -169,6 +190,9 @@ export const TimelineHeader: FC<TimelineViewProps> = memo(() => {
 
     return (
         <div className={CSS_CLASSES.DATE_HEADER_CONTAINER}>
+            {isDataLoading && (
+                <div className={CSS_CLASSES.EVENT_LOADING_STRIPE} style={loadingStripeStyle} />
+            )}
             {headerRowsInfo.actualHeaderRows?.map(
                 (config: HeaderRowConfig, configIdx: number) => renderCustomHeaderRow(config, configIdx)
             )}

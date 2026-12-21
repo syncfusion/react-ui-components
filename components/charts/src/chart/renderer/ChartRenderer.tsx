@@ -1,7 +1,7 @@
 // ChartRenderer.tsx
 import { useLayout } from '../layout/LayoutContext';
 import { ChartBorderProps, ChartAreaProps, ChartComponentProps, ChartTooltipProps, ChartZoomSettingsProps, Column, ChartMarginProps, Row, ChartRangeColorProps, ChartLegendProps } from '../base/interfaces';
-import { JSX, useContext, useEffect, useLayoutEffect } from 'react';
+import { JSX, useContext, useEffect, useLayoutEffect, useRef } from 'react';
 import { calculateVisibleAxis } from './AxesRenderer/AxisRender';
 import { extend, useProviderContext } from '@syncfusion/react-base';
 import { getSeriesColor, getThemeColor } from '../utils/theme';
@@ -79,6 +79,19 @@ export const ChartRenderer: React.FC<ChartComponentProps> = (props: ChartCompone
     const exportSourceRef: React.MutableRefObject<ExportSource | undefined> | null =
         useContext(ExportSourceContext);
     const { locale, dir } = useProviderContext();
+    const axisValueTypeSignature: string = axisCollection
+        .map((axis: AxisModel) => `${axis.name}:${axis.valueType}`)
+        .join('|');
+    const previousAxisValueTypeSignature: React.MutableRefObject<string | null> = useRef<string | null>(null);
+
+    useEffect(() => {
+        const previousSignature: string | null = previousAxisValueTypeSignature.current;
+        previousAxisValueTypeSignature.current = axisValueTypeSignature;
+        if (previousSignature !== null && previousSignature !== axisValueTypeSignature) {
+            triggerRemeasure();
+        }
+    }, [axisValueTypeSignature, triggerRemeasure]);
+
     useLayoutEffect(() => {
         if (phase === 'measuring') {
             const border: ChartBorderProps = { ...defaultChartConfigs.chart.border, ...props.border };
@@ -364,6 +377,7 @@ function createChartLayoutConfig(
         background: props.background || 'transparent',
         backgroundImage: props.backgroundImage,
         locale: locale,
+        useGroupingSeparator: props.useGroupingSeparator || false,
         palettes: props.palettes || [],
         theme: theme,
         themeStyle: getThemeColor(theme),

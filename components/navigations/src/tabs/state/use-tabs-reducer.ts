@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useReducer, useRef, SyntheticEvent, RefObject, Dispatch } from 'react';
+import { useCallback, useEffect, useReducer, useRef, SyntheticEvent, RefObject, Dispatch } from 'react';
 import { TabValue, TabsOptions, TabsFocusEvent } from '../types';
 import { TabsState, TabsAction, TabMeta } from '../internal-types';
 import { createTabRegistry } from '../state/tab-registry';
@@ -6,6 +6,7 @@ import { createTabRegistry } from '../state/tab-registry';
 const initialState: TabsState = {
     value: null,
     focusedValue: null,
+    previousValue: null,
     tabOrder: [],
     tabCount: 0
 };
@@ -23,7 +24,7 @@ export const tabsReducer: (state: TabsState, action: TabsAction) => TabsState =
         switch (action.type) {
         case 'SET_VALUE': {
             if (state.value === action.value) { return state; }
-            return { ...state, value: action.value, focusedValue: action.value };
+            return { ...state, previousValue: state.value, value: action.value, focusedValue: action.value };
         }
         case 'SET_FOCUSED': {
             if (state.focusedValue === action.value) { return state; }
@@ -63,6 +64,23 @@ export const tabsReducer: (state: TabsState, action: TabsAction) => TabsState =
             }
             return next;
         }
+        case 'REORDER_TAB': {
+            const fromIdx: number = action.fromIndex;
+            const toIdx: number = action.toIndex;
+            if (fromIdx === toIdx) { return state; }
+            if (fromIdx < 0 || fromIdx >= state.tabOrder.length) { return state; }
+            if (toIdx < 0 || toIdx >= state.tabOrder.length) { return state; }
+            const nextOrder: TabValue[] = state.tabOrder.slice();
+            // eslint-disable-next-line security/detect-object-injection
+            const moved: TabValue | undefined = nextOrder[fromIdx];
+            if (moved === undefined) { return state; }
+            nextOrder.splice(fromIdx, 1);
+            nextOrder.splice(toIdx, 0, moved);
+            return {
+                ...state,
+                tabOrder: nextOrder
+            };
+        }
         default:
             return state;
         }
@@ -75,6 +93,7 @@ export interface UseTabsReducerResult {
     selectValue: (value: TabValue, event: Event | SyntheticEvent) => void;
     setFocused: (value: TabValue | null, event?: SyntheticEvent) => void;
     registerTab: (meta: TabMeta) => () => void;
+    reorderTab: (fromIndex: number, toIndex: number) => void;
 }
 
 export const useTabsReducer: (options: TabsOptions) => UseTabsReducerResult =
@@ -159,12 +178,17 @@ export const useTabsReducer: (options: TabsOptions) => UseTabsReducerResult =
             };
         }, [registry]);
 
+        const reorderTab: (fromIndex: number, toIndex: number) => void = useCallback((fromIndex: number, toIndex: number): void => {
+            baseDispatch({ type: 'REORDER_TAB', fromIndex, toIndex });
+        }, []);
+
         return {
             state,
             dispatch: baseDispatch,
             registry,
             selectValue,
             setFocused,
-            registerTab
+            registerTab,
+            reorderTab
         };
     };

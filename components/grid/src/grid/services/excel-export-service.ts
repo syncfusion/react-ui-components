@@ -13,6 +13,7 @@ import {
 import { Workbook, Worksheet, Row, Column as ExcelColumn, Cells, Cell, CellStyle, HyperLink, Border } from '@syncfusion/excel-export';
 import { type DateFormatOptions, type NumberFormatOptions } from '@syncfusion/react-base/src/internationalization';
 import { isNullOrUndefined } from '@syncfusion/react-base/src/util';
+import type { CsvExportSettings } from '../types/csv-export.interfaces';
 import type {
     ExcelExportSettings,
     ExcelBeforeExportEvent,
@@ -387,21 +388,28 @@ export function mapExcelImagesToLibraryImages(images: ExcelImage[]): LibraryImag
     } as unknown as LibraryImage));
 }
 
-// Exports grid data to an Excel workbook.
+// Exports grid data to an Excel workbook or CSV file.
 export async function excelExportService<T = Record<string, unknown>>(
-    settings: ExcelExportSettings<T>,
-    options?: UseGridExcelExportOptions<T>
+    settings: ExcelExportSettings<T> | CsvExportSettings<T>,
+    options?: UseGridExcelExportOptions<T>,
+    format: 'xlsx' | 'csv' = 'xlsx'
 ): Promise<Blob> {
-    // Handle multiple grid export when isMultipleExport is true
-    if (settings.isMultipleExport && settings.exportGrids && settings.exportGrids.length > 0) {
+    const isCsv: boolean = format === 'csv';
+
+    // Handle multiple grid export when isMultipleExport is true (Excel only)
+    if (!isCsv && settings.isMultipleExport && settings.exportGrids && settings.exportGrids.length > 0) {
         return multipleGridExcelExportService<T>(settings, options);
     }
     const enableDevMode: boolean = options?.gridRef?.current?.enableDevMode ?? true;
     try {
         // Build worksheet data using the common method
         const worksheetData: { columns: ExcelColumn[]; rows: Row[]; images: ExcelImage[] } =
-            await buildGridWorksheetData<T>(settings, options, enableDevMode, 1);
-        const workbookData: { worksheets: { columns: ExcelColumn[]; rows: Row[] }[]; styles: CellStyle[] } = {
+            await buildGridWorksheetData<T>(settings, options, enableDevMode, 1, isCsv);
+        const workbookData: {
+            worksheets: { columns: ExcelColumn[]; rows: Row[] }[];
+            styles: CellStyle[];
+            csvLineSeparator?: string;
+        } = {
             worksheets: [{
                 columns: worksheetData.columns,
                 rows: worksheetData.rows
@@ -409,9 +417,17 @@ export async function excelExportService<T = Record<string, unknown>>(
             styles: []
         };
 
-        const workbook: Workbook = new Workbook(workbookData, 'xlsx');
+        if (isCsv) {
+            const csvSettings: CsvExportSettings<T> = settings as CsvExportSettings<T>;
+            if (csvSettings.newline) {
+                workbookData.csvLineSeparator = csvSettings.newline;
+            }
+        }
 
-        if (worksheetData.images.length > 0) {
+        const separator: string | undefined = isCsv ? (settings as CsvExportSettings<T>).separator : undefined;
+        const workbook: Workbook = new Workbook(workbookData, isCsv ? 'csv' : 'xlsx', undefined, undefined, separator);
+
+        if (!isCsv && worksheetData.images.length > 0) {
             const workbookWithImages: WorkbookWithWorksheetImages = workbook as unknown as WorkbookWithWorksheetImages;
             const worksheets: Worksheet[] = workbookWithImages.worksheets as unknown as Worksheet[] | undefined;
             if (worksheets && worksheets[0]) {
@@ -428,19 +444,25 @@ export async function excelExportService<T = Record<string, unknown>>(
 
         let blob: Blob;
         let blobPromise: Promise<{ blobData: Blob }> | undefined;
+        const mimeType: string = isCsv
+            ? 'text/csv'
+            : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
         // Determine export mode: Blob or Normal Download
         if (settings.isBlob === true) {
             // Blob mode: return blob for custom handling (upload, processing, etc.)
-            blobPromise = workbook.saveAsBlob('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+            const encoding: string | undefined = isCsv ? (settings as CsvExportSettings<T>).encoding : undefined;
+            blobPromise = workbook.saveAsBlob(mimeType as 'text/csv', encoding);
             const result: { blobData: Blob } = await blobPromise;
             blob = result.blobData;
         } else {
             // Normal mode: download file directly (default behavior)
-            const fileName: string = settings.fileName || 'export';
-            workbook.save(`${fileName}.xlsx`);
+            const defaultFileName: string = isCsv ? 'Export' : 'export';
+            const fileName: string = settings.fileName || defaultFileName;
+            const extension: string = isCsv ? '.csv' : '.xlsx';
+            workbook.save(`${fileName}${extension}`);
             // Create an empty blob as return value (not used in normal mode, but maintains consistent return type)
-            blob = new Blob([], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+            blob = new Blob([], { type: mimeType });
         }
 
         if (settings.onAfterExcelExport) {
@@ -448,6 +470,7 @@ export async function excelExportService<T = Record<string, unknown>>(
                 config: settings,
                 success: true,
                 error: null,
+                isCsv,
                 ...(blobPromise && { promise: blobPromise })
             };
             settings.onAfterExcelExport(afterEvent);
@@ -459,26 +482,28 @@ export async function excelExportService<T = Record<string, unknown>>(
             const afterEvent: ExcelAfterExportEvent<T> = {
                 config: settings,
                 success: false,
-                error: error instanceof Error ? error : new Error(String(error))
+                error: error instanceof Error ? error : new Error(String(error)),
+                isCsv
             };
             settings.onAfterExcelExport(afterEvent);
         }
 
         if (enableDevMode) {
             const errorObj: Error = error instanceof Error ? error : new Error(String(error));
-            console.warn(EXCEL_EXPORT_FAILED_MESSAGE, errorObj);
+            console.warn(isCsv ? 'CSV export failed:' : EXCEL_EXPORT_FAILED_MESSAGE, errorObj);
         }
 
-        throw new Error(`Excel export failed: ${error instanceof Error ? error.message : String(error)}`);
+        throw new Error(`${isCsv ? 'CSV' : 'Excel'} export failed: ${error instanceof Error ? error.message : String(error)}`);
     }
 }
 
 // Builds worksheet data (columns and rows) for a single grid export.
 async function buildGridWorksheetData<T = Record<string, unknown>>(
-    settings: ExcelExportSettings<T>,
+    settings: ExcelExportSettings<T> | CsvExportSettings<T>,
     options: UseGridExcelExportOptions<T> | undefined,
     enableDevMode: boolean,
-    startRowIndex: number = 1
+    startRowIndex: number = 1,
+    isCsv: boolean = false
 ): Promise<{
         columns: ExcelColumn[];
         rows: Row[];
@@ -559,7 +584,8 @@ async function buildGridWorksheetData<T = Record<string, unknown>>(
                 ({ field: col } as ColumnProps<T>)),
             dataSource: data,
             config: settings,
-            cancel: false
+            cancel: false,
+            isCsv
         };
 
         settings.onBeforeExcelExport(beforeEvent);
@@ -570,7 +596,7 @@ async function buildGridWorksheetData<T = Record<string, unknown>>(
                 console.warn(cancelledError.message);
             }
             if (settings.onAfterExcelExport) {
-                settings.onAfterExcelExport({ config: settings, success: false, error: cancelledError });
+                settings.onAfterExcelExport({ config: settings, success: false, error: cancelledError, isCsv });
             }
             return Promise.reject(cancelledError);
         }
@@ -601,12 +627,12 @@ async function buildGridWorksheetData<T = Record<string, unknown>>(
     }
 
     if (data.length === 0) {
-        if (settings.onAfterExcelExport) {settings.onAfterExcelExport({ config: settings, success: false, error: new Error('No data to export. Ensure data is non-empty or range resolves to rows.') }); }
+        if (settings.onAfterExcelExport) {settings.onAfterExcelExport({ config: settings, success: false, error: new Error('No data to export. Ensure data is non-empty or range resolves to rows.'), isCsv }); }
         return Promise.reject('No data to export. Ensure data is non-empty or range resolves to rows.');
     }
 
     if (columns.length === 0) {
-        if (settings.onAfterExcelExport) {settings.onAfterExcelExport({ config: settings, success: false, error: new Error('No columns available for export. Provide columns or non-empty data.') }); }
+        if (settings.onAfterExcelExport) {settings.onAfterExcelExport({ config: settings, success: false, error: new Error('No columns available for export. Provide columns or non-empty data.'), isCsv }); }
         return Promise.reject('No columns available for export. Provide columns or non-empty data.');
     }
 
@@ -782,7 +808,8 @@ async function buildGridWorksheetData<T = Record<string, unknown>>(
                 colIndex: isGroupRow ? 0 : colIndex,
                 isGroupHeader: isGroupRow,
                 groupLevel: isGroupRow ? (((item as GroupedData<T>).flattedLevel ?? 1) - 1) : 0,
-                colSpan: groupCaptionColSpan
+                colSpan: groupCaptionColSpan,
+                isCsv
             };
 
             if (onExcelCellCustomize) {
@@ -804,8 +831,16 @@ async function buildGridWorksheetData<T = Record<string, unknown>>(
             }
             normalizeCellStyle(cellStyle);
 
+            let finalValue: string | number | Date | null | undefined = cellArgs.value;
+            if (isCsv && (settings as CsvExportSettings<T>).sanitizeFormulas !== false && typeof finalValue === 'string') {
+                const trimmed: string = finalValue.trimStart();
+                if (/^[=+\-@\t\r]/.test(trimmed)) {
+                    finalValue = `'${finalValue}`;
+                }
+            }
+
             const cell: ExportCell = {
-                value: cellArgs.value,
+                value: finalValue,
                 index: cellIdx,
                 colSpan: isGroupRow ? groupCaptionColSpan : 1,
                 rowSpan: 1,

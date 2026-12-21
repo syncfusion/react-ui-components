@@ -20,7 +20,7 @@ import { IRow } from '../types';
  * @param {ColumnProps<T>[]} columns - Array of columns configured on the grid (currently unused; retained for compatibility with `useGrid` wiring).
  * @param {(event: ColumnResizeStartEvent) => void} onColumnResizeStart - Grid `onColumnResizeStart` callback invoked (cancelable) before each column is auto-fit.
  * @param {(event: ColumnResizeEndEvent) => void} onColumnResizeEnd - Grid `onColumnResizeEnd` callback invoked after each column is auto-fit.
- * @param {ColumnProps<T>[]} uiColumns - Array of internal uiColumns used to resolve the visible column matching each requested `field`.
+ * @param {RefObject<ColumnProps<T>[]>} uiColumns - Ref to the internal uiColumns array used to resolve the visible column matching each requested `field`. Passed as a ref so the closure always reads the live column list and does not capture a stale snapshot from the first render.
  * @param {RefObject<ColumnWidthInfo>} columnWidthInfo - Ref to the shared width-state flags consumed by `useRender` to re-derive `<col>` widths and total table width.
  * @param {Dispatch<SetStateAction<Object>>} setColumnWidthState - Column-width state setter incremented to commit the updated widths and trigger a re-render.
  * @returns {ColumnAutoFitModule} The module exposing the active auto-fit scope, the programmatic `autoFitColumns` invoker, and the resize-handle double-click handler.
@@ -32,7 +32,7 @@ const useColumnAutoFit: <T>(
     columns: ColumnProps<T>[],
     onColumnResizeStart: (event: ColumnResizeStartEvent) => void,
     onColumnResizeEnd: (event: ColumnResizeEndEvent) => void,
-    uiColumns: ColumnProps<T>[],
+    uiColumns: RefObject<ColumnProps<T>[]>,
     columnWidthInfo: RefObject<ColumnWidthInfo>,
     setColumnWidthState: Dispatch<SetStateAction<Object>>
 ) => ColumnAutoFitModule =
@@ -42,7 +42,7 @@ const useColumnAutoFit: <T>(
         columns: ColumnProps<T>[],
         onColumnResizeStart: (event: ColumnResizeStartEvent) => void,
         onColumnResizeEnd: (event: ColumnResizeEndEvent) => void,
-        uiColumns: ColumnProps<T>[],
+        uiColumns: RefObject<ColumnProps<T>[]>,
         columnWidthInfo: RefObject<ColumnWidthInfo>,
         setColumnWidthState: Dispatch<SetStateAction<Object>>
     ): ColumnAutoFitModule => {
@@ -149,6 +149,12 @@ const useColumnAutoFit: <T>(
 
         /**
          * Triggers auto-fit for the supplied columns or, when omitted, for every visible column.
+         *
+         * Resolves the auto-fit scope per column in the order: caller-provided `column.autoFit`,
+         * then the column's own `autoFit` prop, then the grid-level `autoFit` prop, and finally
+         * falls back to `AutoFitMode.All`. The fallback ensures the context menu (which can
+         * never pass an explicit mode) honours a developer's intent without requiring the
+         * `autoFit` prop to be set on every Grid.
          */
         const autoFitColumns: (columns?: AutoFitColumn[]) => void =
             useCallback((columns?: AutoFitColumn[]): void => {
@@ -158,7 +164,15 @@ const useColumnAutoFit: <T>(
                 const leaves: (items: ColumnProps<T>[]) => ColumnProps<T>[] =
                     (items: ColumnProps<T>[]): ColumnProps<T>[] => items.flatMap((item: ColumnProps<T>) =>
                         item.columns?.length ? leaves(item.columns) : [item]);
-                const leafColumns: ColumnProps<T>[] = leaves(uiColumns);
+                // Always read the live column list through the ref. The first render of the
+                // hook runs before `useColumns` has populated `uiColumns.current`, so the guard
+                // prevents the `flatMap` call on an empty array from short-circuiting and
+                // allows the caller to retry once the columns are available.
+                const currentUIColumns: ColumnProps<T>[] = uiColumns?.current ?? [];
+                if (!currentUIColumns.length) {
+                    return;
+                }
+                const leafColumns: ColumnProps<T>[] = leaves(currentUIColumns);
                 if (!processColumns?.length) {
                     processColumns = [];
                     for (let i: number = 0; i < leafColumns.length; i++) {
@@ -174,8 +188,9 @@ const useColumnAutoFit: <T>(
                     const uiColumn: ColumnProps<T> = leafColumns.find((col: ColumnProps<T>) => col.field === column.field);
                     if (!uiColumn) { throw new Error(`Column '${column.field}' is not available for auto-fit.`); }
                     if (uiColumn.visible === false) { continue; }
-                    const autoFit: AutoFitMode = column.autoFit ?? uiColumn.autoFit ?? gridRef.current.autoFit;
-                    if (autoFit) {
+                    const resolvedAutoFit: AutoFitMode =
+                        column.autoFit ?? uiColumn.autoFit ?? gridRef.current.autoFit ?? AutoFitMode.All;
+                    if (resolvedAutoFit) {
                         const div: Element = headerTable.querySelector('[data-mappinguid="' + uiColumn.uid + '"]');
                         if (div) {
                             const cell: HTMLTableCellElement = div.closest('.sf-cell');
@@ -191,7 +206,7 @@ const useColumnAutoFit: <T>(
                                 continue;
                             }
 
-                            const width: number = autoFitColumn(uiColumn, autoFit);
+                            const width: number = autoFitColumn(uiColumn, resolvedAutoFit);
                             uiColumn.width = applyColumnWidthConstraints(uiColumn, width) + 'px';
 
                             onColumnResizeEnd?.({

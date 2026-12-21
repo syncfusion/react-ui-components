@@ -40,6 +40,9 @@ export class ViewService {
                 case 'MonthView':
                     viewType = 'Month';
                     break;
+                case 'YearView':
+                    viewType = 'Year';
+                    break;
                 case 'TimelineDayView':
                     viewType = 'TimelineDay';
                     break;
@@ -51,6 +54,9 @@ export class ViewService {
                     break;
                 case 'TimelineMonthView':
                     viewType = 'TimelineMonth';
+                    break;
+                case 'TimelineYearView':
+                    viewType = 'TimelineYear';
                     break;
                 case 'AgendaView':
                     viewType = 'Agenda';
@@ -131,6 +137,20 @@ export class ViewService {
     }
 
     /**
+     * Name of the view a Timeline year day number leads to: the first offered of TimelineDay, Day.
+     *
+     * @param {ViewsInfo[]} getAvailableViews - Function returning available views
+     * @returns {string | null} The view name, or null when neither view is offered
+     */
+    static getDateActivationTarget(getAvailableViews: () => ViewsInfo[] | undefined): string | null {
+        const views: ViewsInfo[] = getAvailableViews?.() ?? [];
+        const target: ViewsInfo | undefined = (['TimelineDay', 'Day'] as View[])
+            .map((type: View): ViewsInfo | undefined => views.find((v: ViewsInfo): boolean => v.viewType === type))
+            .find((v: ViewsInfo | undefined): boolean => !!v);
+        return target ? target.name : null;
+    }
+
+    /**
      * Convenience helper to check if Agenda view is available
      *
      * @param {ViewsInfo[]} getAvailableViews - Function returning available views
@@ -162,6 +182,9 @@ export class ViewService {
             break;
         case 'TimelineMonth':
             viewSpecificClass = CSS_CLASSES.TIMELINE_MONTH_VIEW;
+            break;
+        case 'TimelineYear':
+            viewSpecificClass = CSS_CLASSES.TIMELINE_YEAR_VIEW;
             break;
         default:
             viewSpecificClass = CSS_CLASSES.TIMELINE_DAY_VIEW;

@@ -103,7 +103,7 @@ export function PivotView<T>({ gridProps: props, gridRef }: PivotViewProps<T>): 
     const pivotTooltipContentRef: RefObject<ReactNode> = useRef<ReactNode>(null);
     const pivotTooltipTargetRef: RefObject<HTMLElement | null> = useRef<HTMLElement | null>(null);
     const [sourceVisited, setSourceVisited] = useState(!pivot.settings.enabled);
-    const [memberPopup, setMemberPopup] = useState<{field: string; anchor?: HTMLElement}>();
+    const [memberPopup, setMemberPopup] = useState<{field: string; anchor?: HTMLElement; target?: HTMLElement}>();
     const localization: IL10n = useMemo(() => createPivotLocalization(props.locale), [props.locale]);
     const showValueTooltip: boolean = pivot.settings.showTooltip === true;
     const getMemberData: (field: string, report: PivotSettings<T>) =>
@@ -415,7 +415,12 @@ export function PivotView<T>({ gridProps: props, gridRef }: PivotViewProps<T>): 
             ...(props.filterSettings?.enabled === true && props.columnMenuSettings?.showFilter === true && memberFields.length ? [{id: 'members', text: localization.getConstant('pivotFilterMembers'), icon: <FilterIcon/>,
                 items: memberFields.map((field: string) => ({id: `member:${field}`,
                     text: pivot.columns.find((item: ColumnProps<T>) => item.field === field)?.headerText || field,
-                    icon: <FilterIcon/>, run: () => setMemberPopup({field, anchor: menu.targetRef?.current})}))}] : []),
+                    icon: <FilterIcon/>, run: () => {
+                        const anchor: HTMLElement | undefined = menu.targetRef?.current;
+                        const target: HTMLElement | undefined = anchor?.closest<HTMLElement>('.sf-pivot-view') ||
+                            resultRef.current?.element?.closest<HTMLElement>('.sf-pivot-view') || undefined;
+                        setMemberPopup({field, anchor, target});
+                    }}))}] : []),
             {id: 'sep1', separator: true},
             {id: 'pin', text: 'Pin Column', icon: <PinIcon/>, disabled: !leaves.length || props.pinningSettings?.enabled !== true, items: [
                 {id: 'pinLeft', text: 'Pin Left', icon: <PinIcon/>, run: () => pin('Left')},
@@ -645,8 +650,8 @@ export function PivotView<T>({ gridProps: props, gridRef }: PivotViewProps<T>): 
                             item.field === memberPopup.field)])}
                     caption={pivot.columns.find((item: ColumnProps<T>) => item.field === memberPopup.field)?.headerText ||
                         memberPopup.field}
-                    {...memberData} anchor={memberPopup.anchor} locale={props.locale} enableRtl={props.enableRtl}
-                    selectedKeys={pivot.settings.memberFilters?.find((item: PivotMemberFilterType<T>) =>
+                    {...memberData} anchor={memberPopup.anchor} target={memberPopup.target} locale={props.locale}
+                    enableRtl={props.enableRtl} selectedKeys={pivot.settings.memberFilters?.find((item: PivotMemberFilterType<T>) =>
                         item.field === memberPopup.field)?.memberKeys}
                     onClose={() => setMemberPopup(undefined)} onApply={(keys: string[]) => {
                         pivot.setFilter({...pivot.filter,

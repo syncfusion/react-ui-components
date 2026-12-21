@@ -17,7 +17,7 @@ const sdkMap: { [key: string]: string[] } = {
 };
 
 // sdk version is set to the variable SDK_VERSION. This variable is used to set the sdkVersion in TelemetryOptions.
-export const SDK_VERSION: string = '35.1.37';
+export const SDK_VERSION: string = '36.1.28';
 
 /**
  * Gets the SDK name for a given component by looking it up in the sdkMap

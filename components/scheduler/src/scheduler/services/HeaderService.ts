@@ -1,9 +1,10 @@
-import { formatDate } from '@syncfusion/react-base';
+import { formatDate, formatNumber } from '@syncfusion/react-base';
 import { CellData, HeaderRowGroup, TimeSlot } from '../types/internal-interface';
 import { HeaderRowConfig, HeaderRowOption, TimeScaleProps } from '../types/scheduler-types';
 import { DateService } from './DateService';
 import { useSchedulerLocalization } from '../common/locale';
 import { WeekRule } from '../types/enums';
+import { TimelineYearService } from './TimelineYearService';
 
 /** @private */
 export class HeaderService {
@@ -21,7 +22,7 @@ export class HeaderService {
     static isTimeHeaderVisible(
         headerRows: HeaderRowConfig[] | undefined, view?: string, isTimeScaleEnabled?: boolean
     ): boolean {
-        if (view === 'TimelineMonth' || !isTimeScaleEnabled) { return false; }
+        if (view === 'TimelineMonth' || view === 'TimelineYear' || !isTimeScaleEnabled) { return false; }
         if (!headerRows || headerRows?.length === 0) { return true; }
         return headerRows[headerRows.length - 1].option === 'Hour';
     }
@@ -37,11 +38,12 @@ export class HeaderService {
     static computeHeaderCellLabel(date: Date, view: string, locale: string): string {
         if (view === 'TimelineMonth') {
             const dayNumber: number = date.getDate();
+            const localizedDayNumber: string = formatNumber(dayNumber, { locale });
             if (dayNumber === 1) {
                 const monthShort: string = formatDate(date, { format: 'MMM', locale });
-                return `${monthShort} ${dayNumber}`;
+                return `${monthShort} ${localizedDayNumber}`;
             }
-            return `${dayNumber}`;
+            return localizedDayNumber;
         }
         return formatDate(date, { format: 'MMMM dd, EEEE', locale });
     }
@@ -119,6 +121,9 @@ export class HeaderService {
      * @param {string} endHour - Day end.
      * @param {TimeScaleProps | undefined} timeScale - Time scale props.
      * @param {Object} allHeaderGroups - Holds the custom group values.
+     * @param {HeaderRowGroup[]} [allHeaderGroups.Year] - Year header row groups.
+     * @param {HeaderRowGroup[]} [allHeaderGroups.Month] - Month header row groups.
+     * @param {HeaderRowGroup[]} [allHeaderGroups.Week] - Week header row groups.
      * @param {number[]} workDays - Holds workDays numbers.
      * @returns {CellData[]} Last-level track cells.
      */
@@ -129,6 +134,11 @@ export class HeaderService {
         workDays: number[] = []
     ): CellData[] {
         if (!renderDates.length || !view?.startsWith('Timeline')) { return []; }
+        // Timeline year columns are whole months (T-030): the last level is one cell per month, whatever header rows
+        // the application supplied (the context pins them to Month for this view).
+        if (view === 'TimelineYear') {
+            return HeaderService.buildMonthLevelCells(renderDates, locale);
+        }
         let lastOption: HeaderRowOption | undefined = headerRows && headerRows.length > 0
             ? headerRows[headerRows.length - 1]?.option : undefined;
         if (view === 'TimelineMonth' && lastOption === 'Hour') {
@@ -146,6 +156,27 @@ export class HeaderService {
             return HeaderService.buildDateLevelCells(renderDates, view, locale, workDays);
         }
         return HeaderService.buildGroupLevelCells(allHeaderGroups[resolvedOption as string], workDays);
+    }
+
+    /**
+     * One colSpan-1 cell per month of the Timeline year window (T-030). A month is one column, so the day-based
+     * group indices and colSpans of `buildGroupLevelCells` must not be used here.
+     *
+     * @param {Date[]} renderDates - Every date of the window.
+     * @param {string} locale - Locale for labels.
+     * @returns {CellData[]} One `customRowsHeader` cell per month.
+     */
+    private static buildMonthLevelCells(renderDates: Date[], locale: string): CellData[] {
+        return TimelineYearService.getMonths(renderDates).map((month: Date): CellData => {
+            const nextMonth: Date = DateService.addMonths(new Date(month.getTime()), 1);
+            return {
+                type: 'customRowsHeader',
+                date: month,
+                endDate: nextMonth,
+                colSpan: 1,
+                displayName: formatDate(month, { format: 'MMMM', locale })
+            };
+        });
     }
 
     /**

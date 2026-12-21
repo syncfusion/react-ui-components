@@ -1,5 +1,5 @@
-import { ReactNode, useCallback, useEffect, memo, useId } from 'react';
-import { Color, useProviderContext, Variant, initializeTelemetryFeature } from '@syncfusion/react-base';
+import { ReactNode, useCallback, useEffect, memo } from 'react';
+import { Color, useProviderContext, useStableId, Variant, initializeTelemetryFeature } from '@syncfusion/react-base';
 import { NumericTextBox } from '@syncfusion/react-inputs';
 import { DropDownList } from '@syncfusion/react-dropdowns';
 import { Button, RadioButton } from '@syncfusion/react-buttons';
@@ -13,7 +13,7 @@ import { useRecurrenceEditor } from './useRecurrenceEditor';
 export const RecurrenceEditor: React.FC<RecurrenceEditorProps> = (props: RecurrenceEditorProps) => {
     const { locale, dir } = useProviderContext();
     const { getString } = useRecurrenceEditorLocalization(locale || 'en-US');
-    const recurrenceRadioButtonId: string = useId();
+    const recurrenceRadioButtonId: string = useStableId('recurrence-editor');
     const {
         value,
         onChange,

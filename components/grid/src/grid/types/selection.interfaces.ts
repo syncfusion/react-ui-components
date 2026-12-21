@@ -3,6 +3,7 @@ import { ColumnProps } from './column.interfaces';
 import { AutoSelectMode, CellSelectionType, GroupSelectType, SelectionMode, SelectionType } from './enum';
 import { CellFocusEvent } from './focus.interfaces';
 import { IRow } from './interfaces';
+import { GroupedData } from './grouping.interfaces';
 
 /**
  * Configures selection behavior in the Data Grid component.
@@ -92,12 +93,18 @@ export interface SelectionSettings {
     autoSelectMode?: AutoSelectMode | string;
 
     /**
-     * Specifies how selection is applied to grouped or hierarchical records.
-     * Determines whether selection affects only the selected group item or includes all descendant records.
+     * Specifies how selection is applied to grouped records.
+     * Determines whether a group caption checkbox affects only the group itself or also selects its descendant records.
+     * Applies only when grouping is enabled and the grid is in `Multiple` selection mode.
+     *
+     * Options:
+     * - `Self`: The caption checkbox does not change descendant selection.
+     * - `Descendants`: Selecting a caption selects all descendant data records at every nesting level.
+     * - `FilteredDescendants`: Selecting a caption selects only the descendant records that pass the active filter or search.
      *
      * @default GroupSelectType.Self
      */
-    groupSelectType?: GroupSelectType;
+    groupSelects?: GroupSelectType | string;
 }
 
 /**
@@ -284,6 +291,20 @@ export interface SelectionModel<T = unknown> {
      * @param {boolean} isSelected - When true, adds the row; when false, removes it.
      */
     updatePersistCollection: (rowData: T, isSelected: boolean) => void;
+
+    /**
+     * Selects or clears all selectable descendants of a group caption row (internal).
+     *
+     * @private
+     */
+    toggleCaptionSelection?: (rowIndex: number, isSelected: boolean) => void;
+
+    /**
+     * Computes the tri-state of a group caption checkbox (internal).
+     *
+     * @private
+     */
+    getCaptionCheckboxState?: (groupData: GroupedData<T>) => { checked: boolean; indeterminate: boolean; disabled: boolean };
 
     /**
      * Persistent selection state as a set of unique row keys.

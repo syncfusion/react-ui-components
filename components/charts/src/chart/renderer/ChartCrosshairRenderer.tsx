@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import * as React from 'react';
-import { useLayout } from '../layout/LayoutContext';
+import { useLayout, useChartIdGetter } from '../layout/LayoutContext';
 import { registerChartEventHandler, useSeriesRenderVersion } from '../hooks/useClipRect';
-import { withInBounds, getCommonXValues, valueToCoefficient, getClosestX, measureText, getValueXByPoint, getValueYByPoint } from '../utils/helper';
+import { withInBounds, getCommonXValues, valueToCoefficient, getClosestX, measureText, getValueXByPoint, getValueYByPoint, isCategorySlotAxis } from '../utils/helper';
 import { Chart, Rect, SeriesProperties, ColorValue, Points, AxisModel, TextStyleModel, ChartSizeProps } from '../chart-area/chart-interfaces';
 import { ChartCrosshairProps } from '../base/interfaces';
 import { colorNameToHex, convertHexToColor } from './SeriesRenderer/DataLabelRender';
@@ -199,7 +199,8 @@ export const ChartCrosshairRenderer: React.FC<ChartCrosshairProps> = (props: Cha
         };
     }, [phase, layoutRef.current?.chart, props.enable, props.highlightCategory, props.lineStyle, props.lineType, props.snap]);
 
-    const legendClickedInfo: { version: number; id: string } = useSeriesRenderVersion();
+    const getChartId: () => string | undefined = useChartIdGetter();
+    const legendClickedInfo: { version: number; id: string } = useSeriesRenderVersion(getChartId);
 
     useEffect(() => {
         if (legendClickedInfo && legendClickedInfo.id === (layoutRef.current.chart as Chart)?.element.id) {
@@ -298,7 +299,7 @@ export const ChartCrosshairRenderer: React.FC<ChartCrosshairProps> = (props: Cha
             let leftOverflow: number = 0;
             let rightOverflow: number = 0;
 
-            if (nearestDataPoint.series.xAxis?.valueType === 'Category' &&
+            if (nearestDataPoint.series.xAxis && isCategorySlotAxis(nearestDataPoint.series.xAxis) &&
                 nearestDataPoint.series.xAxis.visibleRange) {
 
                 const clipRectSize: number = chart.iSTransPosed || chart.requireInvertedAxis ?
@@ -551,6 +552,11 @@ export const ChartCrosshairRenderer: React.FC<ChartCrosshairProps> = (props: Cha
 
         if (axis.valueType === 'DateTime') {
             formattedBaseText = axis.format(new Date(numericValue));
+        } else if (axis.valueType === 'DateTimeCategory' && axis.format) {
+            const categoryIndex: number = Math.floor(numericValue);
+            if (axis.labels.length > categoryIndex) {
+                formattedBaseText = axis.format(new Date(parseInt(axis.labels[categoryIndex as number], 10)));
+            }
         } else if (axis.valueType === 'Category') {
             const categoryIndex: number = Math.floor(numericValue);
             formattedBaseText =
@@ -638,7 +644,7 @@ export const ChartCrosshairRenderer: React.FC<ChartCrosshairProps> = (props: Cha
                     const isHorizontal: boolean = axis.orientation === 'Horizontal';
                     const isOpposed: boolean = axis.isAxisOpposedPosition;
                     const labelValueOffset: number =
-                        axis.valueType === 'Category' && axis.labelStyle.placement === 'BetweenTicks' ? 0.5 : 0;
+                        isCategorySlotAxis(axis) && axis.labelStyle.placement === 'BetweenTicks' ? 0.5 : 0;
 
                     let numericValue: number;
                     if (isHorizontal) {

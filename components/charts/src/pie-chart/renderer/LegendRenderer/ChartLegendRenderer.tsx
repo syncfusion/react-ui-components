@@ -61,6 +61,8 @@ export const ChartLegendRenderer: React.FC<PieChartLegendProps> = (props: PieCha
         isInversed: boolean;
         reverse: boolean;
         fixedWidth: boolean;
+        layout: string;
+        maximumColumns: number | null | undefined;
         maxLabelWidth: number;
         enablePages: boolean;
         itemPadding: number;
@@ -80,6 +82,8 @@ export const ChartLegendRenderer: React.FC<PieChartLegendProps> = (props: PieCha
         isInversed: props.inversed as boolean,
         reverse: props.reverse as boolean,
         fixedWidth: props.fixedWidth as boolean,
+        layout: props.layout as string,
+        maximumColumns: props.maximumColumns,
         maxLabelWidth: props.maxLabelWidth as number,
         enablePages: props.enablePages as boolean,
         itemPadding: props.itemPadding as number,
@@ -99,6 +103,8 @@ export const ChartLegendRenderer: React.FC<PieChartLegendProps> = (props: PieCha
         props.inversed,
         props.reverse,
         props.fixedWidth,
+        props.layout,
+        props.maximumColumns,
         props.maxLabelWidth,
         props.enablePages,
         props.itemPadding,
@@ -217,7 +223,8 @@ forwardRef<SVGGElement, PieChartLegendProps>((props: PieChartLegendProps, ref: R
     });
 
     // Listen for external legend update events
-    const legendUpdateInfo: { version: number; id: string } = useLegendUpdateVersion();
+    const legendUpdateInfo: { version: number; id: string } =
+        useLegendUpdateVersion(() => layoutRef.current?.element?.id);
 
     // Update the transform value when it changes
     const updateLegendTransform: (transform: string) => void = (transform: string): void => {
@@ -286,25 +293,72 @@ forwardRef<SVGGElement, PieChartLegendProps>((props: PieChartLegendProps, ref: R
             if (!props.visible || !layoutRef.current.chartLegend) {
                 return;
             }
+            const target: HTMLElement = e.target as HTMLElement;
+            const chart: Chart = layoutRef.current as Chart;
+            const currentLegend: BaseLegend = layoutRef.current.chartLegend as BaseLegend;
+            const templateElement: HTMLElement | null =
+                target.closest('[data-legend-index]');
+
+            if (templateElement) {
+                const pointIndex: number = Number(
+                    templateElement.getAttribute('data-legend-index')
+                );
+
+                if (!Number.isNaN(pointIndex)) {
+                    LegendClick(
+                        pointIndex,
+                        chart,
+                        currentLegend
+                    );
+
+                    const chartLegend: LegendOptions | undefined =
+                        currentLegend.legendCollections?.find(
+                            (item: LegendOptions) => item.pointIndex === pointIndex
+                        );
+
+                    if (chartLegend) {
+                        const templateElement: HTMLElement | null =
+                            document.getElementById(`${currentLegend.legendID}_template_${pointIndex}`);
+
+                        if (templateElement) {
+                            const baseOpacity: string = chartLegend.visible ? '1' : '0.4';
+                            templateElement.dataset.baseOpacity = baseOpacity;
+                            templateElement.style.opacity = baseOpacity;
+                        }
+                    }
+                    dispatch({type: 'TRIGGER_UPDATE' });
+
+                    return;
+                }
+            }
+
 
             const targetId: string = (e.target as HTMLElement).id;
             if (!targetId || !targetId.includes('_chart_legend')) {
                 return;
             }
 
-            const chart: Chart = layoutRef.current as Chart;
-            const currentLegend: BaseLegend = layoutRef.current.chartLegend as BaseLegend;
-
             const legendItemsId: string[] = [
                 `${currentLegend.legendID}_text_`,
                 `${currentLegend.legendID}_shape_marker_`,
-                `${currentLegend.legendID}_shape_`
+                `${currentLegend.legendID}_shape_`,
+                `${currentLegend.legendID}_g_`
             ];
 
             for (const id of legendItemsId) {
                 if (targetId.indexOf(id) > -1 && props.toggleVisibility) {
-                    const pointIndex: number = parseInt(targetId.split(id)[1], 10);
-                    LegendClick(pointIndex, chart, currentLegend);
+                    const renderedLegendIndex: number = parseInt(targetId.split(id)[1], 10);
+                    const legendCollectionIndex: number = currentLegend.legendCollections?.findIndex(
+                        (legendOption: LegendOptions): boolean =>
+                            legendOption.textOption?.id === targetId ||
+                            legendOption.symbolOption?.id === targetId ||
+                            legendOption.markerOption?.id === targetId
+                    ) as number;
+                    LegendClick(
+                        legendCollectionIndex > -1 ? legendCollectionIndex : renderedLegendIndex,
+                        chart,
+                        currentLegend
+                    );
                     dispatch({ type: 'TRIGGER_UPDATE' });
                     break;
                 }
@@ -634,7 +688,9 @@ const LegendItem: React.FC<LegendItemProps> = ({
             role={(legend.accessibility as Required<PieChartAccessibilityProps>).role || 'button'}
             aria-pressed={legendItem.visible ? 'true' : 'false'}
             aria-label={(legend.accessibility as Required<PieChartAccessibilityProps>).ariaLabel ||
-            `${legendItem.text} series is ${legendItem.visible ? 'showing, press enter to hide the ' : 'hidden, press enter to show the '} ${legendItem.text} series`}
+                (legendItem.mappingKeyValue !== undefined ?
+                    `${legendItem.originalText}, all rings, is ${legendItem.visible ? 'showing. Press Enter to hide ' : 'hidden. Press Enter to show '}${legendItem.originalText} across all rings.` :
+                    `${legendItem.originalText} series is ${legendItem.visible ? 'showing, press enter to hide the ' : 'hidden, press enter to show the '} ${legendItem.originalText} series`)}
             style={{
                 outline: 'none',
                 cursor: !legend.toggleVisibility ? 'auto' : 'pointer'
@@ -645,7 +701,7 @@ const LegendItem: React.FC<LegendItemProps> = ({
             {legendItem.shape === 'Circle' ? (
                 <ellipse
                     id={legendShape.id}
-                    opacity={props.opacity}
+                    opacity={legendItem.showText === false ? 0 : props.opacity}
                     fill={legendShape.fill}
                     stroke={legendShape.stroke}
                     strokeWidth={legendShape.strokeWidth}
@@ -657,7 +713,7 @@ const LegendItem: React.FC<LegendItemProps> = ({
             ) : (
                 <path
                     id={legendShape.id}
-                    opacity={props.opacity}
+                    opacity={legendItem.showText === false ? 0 : props.opacity}
                     fill={legendShape.fill}
                     stroke={legendShape.stroke}
                     strokeWidth={legendShape.strokeWidth}
@@ -667,7 +723,7 @@ const LegendItem: React.FC<LegendItemProps> = ({
             {legendItem.type === 'Doughnut' && legendItem.markerOption && (
                 <ellipse
                     id={legendItem.markerOption.id}
-                    opacity={props.opacity}
+                    opacity={legendItem.showText === false ? 0 : props.opacity}
                     fill='#FFFFFF'
                     stroke='#FFFFFF'
                     strokeWidth={legendItem.markerOption.strokeWidth}
@@ -687,7 +743,7 @@ const LegendItem: React.FC<LegendItemProps> = ({
                 fill={textOption.fill}
                 fontStyle={props.textStyle?.fontStyle || chartTheme.legendLabelFont.fontStyle}
                 fontWeight={props.textStyle?.fontWeight || chartTheme.legendLabelFont.fontWeight}
-                opacity={props.textStyle?.opacity as Required<number>}
+                opacity={legendItem.showText === false ? 0 : (props.textStyle?.opacity as Required<number>)}
                 textAnchor={textOption.anchor as TextAnchor}
             >
                 {(Array.isArray(textOption.text) ? textOption.text : [textOption.text]).map((line: string, index: number) =>

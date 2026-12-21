@@ -1,4 +1,4 @@
-﻿import { useMemo, HTMLAttributes, ForwardRefExoticComponent, forwardRef, RefAttributes, Ref, useImperativeHandle, RefObject, useRef } from 'react';
+import { useMemo, HTMLAttributes, ForwardRefExoticComponent, forwardRef, RefAttributes, Ref, useImperativeHandle, RefObject, useRef } from 'react';
 import { useProviderContext } from '@syncfusion/react-base';
 import { HeaderPlacement, TabsProps } from './types';
 import { COMMON_CLASSES, TABS_CLASSES } from '../common/constants';
@@ -23,8 +23,9 @@ export interface ITabs extends TabsProps {
 type TabsComponentProps = TabsProps & HTMLAttributes<HTMLDivElement>;
 
 /**
- * A tabs component that renders a tab list, a panel container, and an optional
- * active-tab indicator.
+ * A tabs component for organizing related content into selectable views. Renders a list of tabs with associated content panels and supports
+ * tab selection, keyboard navigation, configurable header placement,
+ * overflow handling, optional closeable tabs, and an optional active-tab indicator.
  *
  * ```tsx
  * import { Tabs, Tab, TabList, TabPanel, TabPanels } from "@syncfusion/react-navigations";
@@ -44,6 +45,7 @@ type TabsComponentProps = TabsProps & HTMLAttributes<HTMLDivElement>;
  *     );
  * }
  * ```
+ *
  */
 export const Tabs: ForwardRefExoticComponent<TabsComponentProps & RefAttributes<ITabs>> =
     forwardRef<ITabs, TabsComponentProps>((props: TabsComponentProps, ref: Ref<ITabs>) => {
@@ -61,6 +63,10 @@ export const Tabs: ForwardRefExoticComponent<TabsComponentProps & RefAttributes<
             scrollStep,
             variant,
             onClose,
+            draggable,
+            closable,
+            onDragStop,
+            animation,
             className,
             style,
             children,
@@ -82,7 +88,10 @@ export const Tabs: ForwardRefExoticComponent<TabsComponentProps & RefAttributes<
             overflowMode,
             scrollStep,
             variant,
-            onClose
+            onClose,
+            draggable,
+            closable,
+            onDragStop
         });
 
         useImperativeHandle(ref, (): ITabs => ({
@@ -97,20 +106,22 @@ export const Tabs: ForwardRefExoticComponent<TabsComponentProps & RefAttributes<
             scrollStep,
             variant,
             onClose,
+            closable,
             element: rootRef.current
         }), [unstyled, defaultValue, value, selectOnFocus, loopFocus, headerPlacement,
             renderMode, overflowMode, scrollStep, variant,
-            onClose]);
+            onClose, closable]);
 
         const config: typeof headless.contextValue = useMemo((): typeof headless.contextValue => ({
             ...headless.contextValue,
             unstyled: unstyled === true,
-            renderMode: renderMode || 'Active'
-        }), [headless.contextValue, unstyled, renderMode]);
+            renderMode: renderMode || 'Active',
+            animation
+        }), [headless.contextValue, unstyled, renderMode, animation]);
 
         const resolveVariantClass: string = ((): string => {
-            if (variant === 'fill') { return TABS_CLASSES.FILL; }
-            if (variant === 'accent') { return TABS_CLASSES.ACCENT; }
+            if (variant === 'Fill') { return TABS_CLASSES.FILL; }
+            if (variant === 'Accent') { return TABS_CLASSES.ACCENT; }
             return TABS_CLASSES.DEFAULT_VARIANT;
         })();
 

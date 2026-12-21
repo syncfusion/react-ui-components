@@ -1,26 +1,12 @@
 # Changelog
 
-## 35.1.37 (2026-09-29)
+## 35.1.37 (2026-12-14)
 
 ### Common
 
-#### Features
-
-- Standalone UI SDKs (v35.1 and Later)
-
-   The Essential Studio UI Edition includes access to Standalone UI SDKs, providing all UI components across supported platforms. Organizations can choose from individual standalone component offerings or a comprehensive UI suite based on application requirements and licensing preferences.
-
-- Consolidated Theme Styles via `index.css`
-
-   The theme package now provides an `index.css` file in each component folder that loads all dependency styles, so importing it alone is sufficient instead of referring individual dependent styles for each component.
-
-- LLM-Ready Documentation and AI Agent Support
-    
-   The [sample browser](https://react.syncfusion.com/react-ui/ai-and-smart-tooling/llms/) now includes LLM-ready documentation, making it easier for AI agents to discover and consume component APIs and samples. Published [skills](https://react.syncfusion.com/react-ui/ai-and-smart-tooling/skills/) for the SDK components are now available, and migration guidance is provided for moving from EJ2 React to the Pure React components.
-
 #### Bug Fixes
 
-- Updated component name casing in telemetry to ensure consistent event tracking and reporting
+- Updated Telemetry Platform Property Naming Convention.
 
 - Resolved the blocking License Purchase Banner Popup issue.
 

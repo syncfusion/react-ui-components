@@ -6,19 +6,21 @@ import {
     useRef,
     useMemo,
     useCallback,
+    useEffect,
     memo,
     RefObject,
     JSX,
     ReactElement
 } from 'react';
 import { FooterRowsRef, IFooterRowsBase, RowRef } from '../types/interfaces';
-import { IRow, ICell, IValueFormatter, Group, SummaryData, ColumnsChildren } from '../types/interfaces';
+import { IRow, ICell, IValueFormatter, Group, SummaryData, ColumnsChildren, UseAggregateSelectionResult } from '../types/interfaces';
 import { AggregateType, RenderType } from '../types/enum';
 import { ColumnProps } from '../types/column.interfaces';
-import { AggregateRowProps, AggregateColumnProps, CustomSummaryType } from '../types/aggregate.interfaces';
+import { AggregateRowProps, AggregateColumnProps } from '../types/aggregate.interfaces';
+import type { CustomSummaryType } from '../types/aggregate.interfaces';
 import { useGridMutableProvider, useGridComputedProvider } from '../contexts/GridProviders';
 import { RowBase } from '../components/Row';
-import { getUid } from '../utils/utils';
+import { getObject, getUid } from '../utils/utils';
 import { DateFormatOptions, NumberFormatOptions } from '@syncfusion/react-base/src/internationalization';
 import { extend, isNullOrUndefined } from '@syncfusion/react-base/src/util';
 import { DataUtil } from '@syncfusion/react-data';
@@ -43,12 +45,20 @@ const FooterRowsBase: (props: Partial<IFooterRowsBase> & RefAttributes<FooterRow
         <T extends object = {}>(props: Partial<IFooterRowsBase>, ref: RefObject<FooterRowsRef>) => {
             const { tableScrollerPadding, ...rest } = props;
 
-            const { columnsDirective, responseData, aggregateSelection } = useGridMutableProvider<T>();
-            const { aggregates, rowHeight, serviceLocator, getColumns } = useGridComputedProvider<T>();
+            const { columnsDirective, responseData, aggregateSelection, changeHighlightModule, isInitialLoad } =
+            useGridMutableProvider<T>();
+            const { aggregates, rowHeight, serviceLocator, getColumns, getVisibleColumns } = useGridComputedProvider<T>();
+            const getSelectedAggregate: UseAggregateSelectionResult['getAggregate'] | undefined = aggregateSelection?.getAggregate;
 
             // Refs for DOM elements and child components
             const footerSectionRef: RefObject<HTMLTableSectionElement> = useRef<HTMLTableSectionElement>(null);
             const rowsObjectRef: RefObject<IRow<ColumnProps<T>>[]> = useRef<IRow<ColumnProps<T>>[]>([]);
+            const previousSummaryData: RefObject<T[] | null> = useRef<T[] | null>(null);
+            const visibleColumnFields: (string | undefined)[] = getVisibleColumns().map((column: ColumnProps<T>) => column.field);
+            const visibleColumnSignature: string = JSON.stringify(visibleColumnFields);
+            const visibleColumnFieldsRef: RefObject<Set<string | undefined>> =
+                useRef<Set<string | undefined>>(new Set<string | undefined>(visibleColumnFields));
+            visibleColumnFieldsRef.current = new Set<string | undefined>(visibleColumnFields);
 
             /**
              * Returns the collection of footer row elements
@@ -89,17 +99,14 @@ const FooterRowsBase: (props: Partial<IFooterRowsBase> & RefAttributes<FooterRow
 
             const isColumnsVisible: (columns: AggregateColumnProps[]) => boolean = useCallback(
                 (columns: AggregateColumnProps[]): boolean => {
-                    const cols: ColumnProps[] = getColumns();
-                    const colsMap: Map<string, ColumnProps> = new Map(cols.map((col: ColumnProps) => [col.field, col]));
                     for (let i: number = 0; i < columns.length; i++) {
-                        const col: ColumnProps | undefined = colsMap.get(columns[parseInt(i.toString(), 10)].columnName);
-                        if (col?.visible) {
+                        if (visibleColumnFieldsRef.current.has(columns[parseInt(i.toString(), 10)].columnName)) {
                             return true;
                         }
                     }
                     return false;
                 },
-                [getColumns]
+                [visibleColumnSignature]
             );
 
             const getData: () => AggregateRowProps[] = useCallback(
@@ -151,7 +158,7 @@ const FooterRowsBase: (props: Partial<IFooterRowsBase> & RefAttributes<FooterRow
                         let types: AggregateType[] = column.type as AggregateType[];
                         const formatFn: Function = getFormatter(column);
                         const group: Group = data;
-                        const userSelectedAggregate: AggregateType = aggregateSelection?.getAggregate(rowIndex, column.field);
+                        const userSelectedAggregate: AggregateType = getSelectedAggregate?.(rowIndex, column.field);
                         if (userSelectedAggregate) {
                             types = [userSelectedAggregate];
                         } else if (!(types instanceof Array)) {
@@ -169,7 +176,7 @@ const FooterRowsBase: (props: Partial<IFooterRowsBase> & RefAttributes<FooterRow
                         }
                         return single;
                     },
-                    [getFormatter, aggregateSelection, calculateAggregate]
+                    [getFormatter, getSelectedAggregate, calculateAggregate]
                 );
 
             const buildSummaryData: (args: SummaryData) => T[] = useCallback(
@@ -188,6 +195,119 @@ const FooterRowsBase: (props: Partial<IFooterRowsBase> & RefAttributes<FooterRow
                 },
                 [getData, setTemplate]
             );
+            const summaries: AggregateRowProps[] = useMemo(() => getData(), [getData]);
+            const summaryData: T[] = useMemo(() => buildSummaryData(responseData), [buildSummaryData, responseData]);
+
+            useEffect(() => {
+                const columnsByField: Map<string, ColumnProps<T>> = new Map();
+                getColumns().forEach((column: ColumnProps<T>) => {
+                    if (column.field) {
+                        columnsByField.set(column.field, column);
+                    }
+                });
+                summaries.forEach((summary: AggregateRowProps, rowIndex: number) => {
+                    // eslint-disable-next-line security/detect-object-injection
+                    const rowElement: HTMLTableRowElement | undefined = footerSectionRef.current?.rows[rowIndex];
+                    if (!rowElement) {
+                        return;
+                    }
+                    summary.columns?.forEach((aggregateColumn: AggregateColumnProps<T>) => {
+                        const sourceField: string | undefined = aggregateColumn.field;
+                        const displayField: string | undefined = aggregateColumn.columnName ?? sourceField;
+                        const sourceColumn: ColumnProps<T> | undefined = sourceField ? columnsByField.get(sourceField) : undefined;
+                        const displayColumn: ColumnProps<T> | undefined = displayField ? columnsByField.get(displayField) : undefined;
+                        if (!sourceField || !sourceColumn?.enableCellChangeHighlight || !displayColumn?.uid) {
+                            return;
+                        }
+                        const targetCell: HTMLElement | undefined = Array.from(
+                            rowElement.querySelectorAll<HTMLElement>('.sf-cell[data-mappinguid]')
+                        ).find((cell: HTMLElement) => cell.getAttribute('data-mappinguid') === displayColumn.uid);
+                        if (targetCell) {
+                            changeHighlightModule?.applyPendingHighlightToCell(rowIndex, sourceField, targetCell);
+                        }
+                    });
+                });
+            });
+
+            useEffect((): (() => void) | void => {
+                const previousData: T[] | null = previousSummaryData.current;
+                previousSummaryData.current = summaryData;
+                const changedAggregateCells: {
+                    rowIndex: number;
+                    field: string;
+                    previousValue: unknown;
+                    currentValue: unknown;
+                    rowData: T;
+                    columnUid: string;
+                }[] = [];
+                const columnsByField: Map<string, ColumnProps<T>> = new Map();
+                getColumns().forEach((column: ColumnProps<T>) => {
+                    if (column.field) {
+                        columnsByField.set(column.field, column);
+                    }
+                });
+                summaries.forEach((summary: AggregateRowProps, rowIndex: number) => {
+                    summary.columns?.forEach((aggregateColumn: AggregateColumnProps<T>) => {
+                        const sourceField: string | undefined = aggregateColumn.field;
+                        const displayField: string | undefined = aggregateColumn.columnName ?? sourceField;
+                        const sourceColumn: ColumnProps<T> | undefined = sourceField ? columnsByField.get(sourceField) : undefined;
+                        const displayColumn: ColumnProps<T> | undefined = displayField ? columnsByField.get(displayField) : undefined;
+                        if (!sourceField || !displayField || !sourceColumn?.enableCellChangeHighlight || !displayColumn?.uid) {
+                            return;
+                        }
+                        if (!previousData || isInitialLoad) {
+                            return;
+                        }
+                        // eslint-disable-next-line security/detect-object-injection
+                        const previousCellData: Object | undefined = getObject(displayField, previousData[rowIndex]) as Object;
+                        // eslint-disable-next-line security/detect-object-injection
+                        const currentCellData: Object | undefined = getObject(displayField, summaryData[rowIndex]) as Object;
+                        if (!previousCellData || !currentCellData) {
+                            return;
+                        }
+                        const types: string[] = Array.isArray(aggregateColumn.type)
+                            ? aggregateColumn.type
+                            : [aggregateColumn.type as string];
+                        const changedType: string | undefined = types.find((type: string) =>
+                            getObject(type, previousCellData) !== getObject(type, currentCellData));
+                        if (changedType) {
+                            changedAggregateCells.push({
+                                rowIndex,
+                                field: sourceField,
+                                previousValue: getObject(changedType, previousCellData),
+                                currentValue: getObject(changedType, currentCellData),
+                                // eslint-disable-next-line security/detect-object-injection
+                                rowData: summaryData[rowIndex],
+                                columnUid: displayColumn.uid
+                            });
+                        }
+                    });
+                });
+
+                if (!changedAggregateCells.length) {
+                    return;
+                }
+                const footerRows: HTMLCollectionOf<HTMLTableRowElement> | undefined = footerSectionRef.current?.rows;
+                changedAggregateCells.forEach((changedCell: typeof changedAggregateCells[number]) => {
+                    const rowElement: HTMLTableRowElement | undefined = footerRows?.[changedCell.rowIndex];
+                    if (!rowElement) {
+                        return;
+                    }
+                    const targetCell: HTMLElement | undefined = Array.from(
+                        rowElement.querySelectorAll<HTMLElement>('.sf-cell[data-mappinguid]')
+                    ).find((cell: HTMLElement) => cell.getAttribute('data-mappinguid') === changedCell.columnUid);
+                    if (targetCell) {
+                        changeHighlightModule?.highlightAggregateCell(
+                            changedCell.rowIndex,
+                            changedCell.field,
+                            changedCell.previousValue,
+                            changedCell.currentValue,
+                            changedCell.rowData,
+                            targetCell
+                        );
+                    }
+                });
+            }, [summaryData, summaries, getColumns, changeHighlightModule, isInitialLoad]);
 
             /**
              * Creates a memoized ref callback for storing row references
@@ -207,13 +327,13 @@ const FooterRowsBase: (props: Partial<IFooterRowsBase> & RefAttributes<FooterRow
             const footerRowContent: JSX.Element[] | null = useMemo(() => {
                 const rows: JSX.Element[] = [];
                 const rowOptions: IRow<ColumnProps<T>>[] = [];
-                const summaries: AggregateRowProps[] = getData();
-                const data: T[] = buildSummaryData(responseData);
                 // Generate footer rows based on aggregates
                 for (let rowIndex: number = 0; rowIndex < summaries.length; rowIndex++) {
                     const options: IRow<ColumnProps<T>> = {};
                     options.uid = getUid(GRID_ROW_UID);
-                    options.data = data[parseInt(rowIndex.toString(), 10)] as T;
+                    options.data = summaryData[parseInt(rowIndex.toString(), 10)] as T;
+                    // eslint-disable-next-line security/detect-object-injection
+                    options.previousSummaryData = isInitialLoad ? undefined : previousSummaryData.current?.[rowIndex];
                     options.rowIndex = rowIndex;
                     options.isAggregateRow = true;
 
@@ -241,7 +361,8 @@ const FooterRowsBase: (props: Partial<IFooterRowsBase> & RefAttributes<FooterRow
                 // Store the row options in the ref for access via getRowsObject
                 rowsObjectRef.current = rowOptions;
                 return rows;
-            }, [columnsDirective, rowHeight, responseData, tableScrollerPadding, createRowRefCallback]);
+            }, [columnsDirective, rowHeight, summaries, summaryData, previousSummaryData, isInitialLoad,
+                tableScrollerPadding, createRowRefCallback]);
 
             return (
                 <tfoot

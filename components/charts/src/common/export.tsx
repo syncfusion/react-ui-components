@@ -666,10 +666,9 @@ export function excelExport(
     }
 
     const source: ExportSource | undefined = chart.getExportSource?.();
+    const data: ResolvedExportData | undefined = resolveChartExportData(source, type);
 
-    const data: ResolvedExportData | undefined = resolveChartExportData(source);
-
-    if (!data || data.headers.length === 0) {
+    if (!data) {
         return;
     }
 
@@ -678,15 +677,19 @@ export function excelExport(
     }
 
     const resolvedName: string = resolveFilename(fileName, type);
-
     const isDownload: boolean = !isHeadlessChrome();
 
     if (type === 'CSV') {
-        const blob: Blob = buildCsvBlob(data);
+        /*
+         * An empty normalized payload represents a chart with no visible
+         * spreadsheet data. Download a zero-byte CSV with no title,
+         * headers, delimiters, categories, values, or line breaks.
+         */
+        const blob: Blob = data.headers.length === 0 && data.rows.length === 0
+            ? new Blob([], { type: 'text/csv;charset=utf-8' })
+            : buildCsvBlob(data);
 
-        triggerBrowserDownload( blob, resolvedName, isDownload
-        );
-
+        triggerBrowserDownload(blob, resolvedName, isDownload);
         return;
     }
 
@@ -765,55 +768,94 @@ export function resolveFilename(
  * @param {ExportSource | null | undefined} source - Export snapshot
  * published by the renderer. `undefined` if the chart has no
  * `getExportSource()` method or has not yet been measured.
+ *
+ * @param {ExportType} type - Requested export format.
  * @returns {ResolvedExportData | undefined} Normalized export data.
  *
  * @private
  */
 export function resolveChartExportData(
-    source: ExportSource | null | undefined
+    source: ExportSource | null | undefined,
+    type: ExportType = 'XLSX'
 ): ResolvedExportData | undefined {
     if (!source) {
         return undefined;
     }
 
     const isPie: boolean = source.kind === 'piechart';
+    const title: string | undefined = resolveChartTitle(source.title);
+    const exportableSeries: LiveSeriesLike[] = source.visibleSeries.filter(
+        (series: LiveSeriesLike): boolean => series.category !== 'TrendLine'
+    );
+    const visibleSeries: LiveSeriesLike[] = exportableSeries.filter(
+        (series: LiveSeriesLike): boolean => series.visible !== false
+    );
 
-    const visibleSeries: LiveSeriesLike[] =
-        source.visibleSeries.filter(
-            (
-                series: LiveSeriesLike
-            ): boolean => {
-                if (series.visible === false) {
-                    return false;
-                }
-
-                if (series.category === 'TrendLine') {
-                    return false;
-                }
-
-                return true;
-            }
-        );
-
+    /*
+     * When no series is visible, XLSX exports a valid title-only workbook,
+     * while CSV exports a completely empty file.
+     */
     if (visibleSeries.length === 0) {
-        return undefined;
+        return createHiddenDataExport(title, type);
     }
 
-    const requiredColumns: string[][] = visibleSeries.map(( series: LiveSeriesLike ): string[] => resolveRequiredColumns( series, isPie ));
+    const requiredColumns: string[][] = visibleSeries.map(
+        (series: LiveSeriesLike): string[] => resolveRequiredColumns(series, isPie)
+    );
+    const xValues: ChartDataValue[] = collectXValues(visibleSeries, isPie);
 
-    const xValues: ChartDataValue[] = collectXValues( visibleSeries, isPie );
-
+    /*
+     * PieChart legend interaction hides points instead of the series.
+     * If every point is hidden, collectXValues() produces no categories.
+     * Apply the same XLSX title-only and empty-CSV behavior.
+     */
     if (xValues.length === 0) {
-        return undefined;
+        return createHiddenDataExport(title, type);
     }
 
-    const headers: string[] = buildHeaderRow( visibleSeries, requiredColumns );
-
-    const headerGroups: ExportHeaderGroup[] | undefined = buildHeaderGroups( visibleSeries, requiredColumns );
-    const rows: ExportCellValue[][] = buildDataRows( visibleSeries, requiredColumns, xValues, isPie );
+    const headers: string[] = buildHeaderRow(visibleSeries, requiredColumns);
+    const headerGroups: ExportHeaderGroup[] | undefined = buildHeaderGroups(
+        visibleSeries,
+        requiredColumns
+    );
+    const rows: ExportCellValue[][] = buildDataRows(
+        visibleSeries,
+        requiredColumns,
+        xValues,
+        isPie
+    );
 
     return {
-        title: resolveChartTitle( source.title ), headers, headerGroups, rows, seriesCount: visibleSeries.length };
+        title,
+        headers,
+        headerGroups,
+        rows,
+        seriesCount: visibleSeries.length
+    };
+}
+
+/**
+ * Creates normalized spreadsheet data when no chart data is visible.
+ *
+ * XLSX retains only the chart title. CSV intentionally contains no title,
+ * headers, categories, values, delimiters, or line breaks.
+ *
+ * @param {string | undefined} title - Normalized chart title.
+ * @param {ExportType} type - Requested export format.
+ * @returns {ResolvedExportData} Hidden-data export payload.
+ *
+ * @private
+ */
+function createHiddenDataExport(
+    title: string | undefined,
+    type: ExportType
+): ResolvedExportData {
+    return {
+        title: type === 'XLSX' ? title : undefined,
+        headers: [],
+        rows: [],
+        seriesCount: 0
+    };
 }
 
 /**
@@ -1789,10 +1831,13 @@ function buildPayload(
             cells:
                 valueHeaderCells
         });
-    } else {
+    } else if (data.headers.length > 0) {
         /*
          * Standard single-row header used by ordinary series,
          * PieChart, and other non-grouped exports.
+         *
+         * Empty headers intentionally represent a title-only XLSX export,
+         * so no blank header row is created in that case.
          */
         const headerCells: IWorkbookCell[] =
             data.headers.map(

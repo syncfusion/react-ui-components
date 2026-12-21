@@ -238,16 +238,18 @@ export class Query {
      * @param {boolean} ignoreCase - Determines whether the filter should ignore case sensitivity.
      * @param {boolean} ignoreAccent - Determines whether the filter should ignore accented characters.
      * @param {boolean} matchCase - Specifies whether the filter should enforce exact casing.
+     * @param {boolean} isDistinct - Specifies whether the filter should be treated as a distinct query.
+     * @param {Function} filterComparer - Defines a custom comparer function used to evaluate and compare filter values when matching records.
      *
      * @return {Query} - Returns the current `Query` instance for chaining.
      */
     public where(
         fieldName: string | Predicate | Predicate[], operator?: string,
-        value?: ValueType | null, ignoreCase?: boolean, ignoreAccent?: boolean, matchCase?: boolean, isDistinct?: boolean): Query {
+        value?: ValueType | null, ignoreCase?: boolean, ignoreAccent?: boolean, matchCase?: boolean, isDistinct?: boolean, filterComparer?: Function): Query {
 
         let predicate: Predicate | QueryOptions = null;
         if (typeof fieldName === 'string') {
-            predicate = new Predicate(fieldName, operator, value, ignoreCase, ignoreAccent, matchCase);
+            predicate = new Predicate(fieldName, operator, value, ignoreCase, ignoreAccent, matchCase, isDistinct, filterComparer);
         } else if (fieldName instanceof Predicate) {
             predicate = fieldName;
         }
@@ -268,12 +270,13 @@ export class Query {
      * @param {string} operator - Defines the comparison operator used for searching (e.g., `contains`, `equal`).
      * @param {boolean} ignoreCase - Determines whether the search should ignore case sensitivity.
      * @param {boolean} ignoreAccent - Determines whether the search should ignore accented characters.
+     * @param {Function} filterComparer - Defines a custom comparer function used to evaluate and compare filter values when matching records.
      *
      * @return {Query} - Returns the current `Query` instance for chaining.
      */
     public search(
         searchKey: string | number | boolean, fieldNames?: string | string[], operator?: string, ignoreCase?: boolean,
-        ignoreAccent?: boolean): Query {
+        ignoreAccent?: boolean, filterComparer?: Function): Query {
         if (typeof fieldNames === 'string') {
             fieldNames = [(fieldNames as string)];
         }
@@ -289,7 +292,8 @@ export class Query {
                 searchKey: searchKey,
                 ignoreCase: ignoreCase,
                 ignoreAccent: ignoreAccent,
-                comparer: comparer
+                comparer: comparer,
+                filterComparer: filterComparer
             }
         });
         return this;
@@ -608,6 +612,10 @@ export class Predicate {
     /** @hidden */
     public predicates: Predicate[];
     /** @hidden */
+    public filterComparer: Function;
+    /** @hidden */
+    public isDistinct: boolean;
+    /** @hidden */
     public comparer: Function;
     /** @private */
     [x: string]: ValueType | Predicate | Predicate[] | Function | (ValueType)[] | null;
@@ -621,11 +629,13 @@ export class Predicate {
      * @param {boolean=false} ignoreCase
      * @param ignoreAccent
      * @param {boolean} matchCase
+     * @param {boolean} isDistinct
+     * @param {Function} filterComparer
      * @hidden
      */
     constructor(
         field: string | Predicate, operator: string, value: ValueType | Predicate | Predicate[] | (ValueType)[] | null,
-        ignoreCase: boolean = false, ignoreAccent?: boolean, matchCase?: boolean) {
+        ignoreCase: boolean = false, ignoreAccent?: boolean, matchCase?: boolean, isDistinct?: boolean, filterComparer?: Function) {
         if (typeof field === 'string') {
             this.field = field;
             this.operator = operator;
@@ -635,6 +645,8 @@ export class Predicate {
             this.ignoreAccent = ignoreAccent;
             this.isComplex = false;
             this.comparer = DataUtil.fnOperators.processOperator(this.operator);
+            this.filterComparer = filterComparer;
+            this.isDistinct = isDistinct;
         } else if (field instanceof Predicate && value instanceof Predicate || value instanceof Array) {
             this.isComplex = true;
             this.condition = operator.toLowerCase();
@@ -672,11 +684,12 @@ export class Predicate {
      * filter data with case insensitive.
      * @param ignoreCase
      * @param ignoreAccent
+     * @param {Function} filterComparer
      */
     public and(
         field: string | Predicate, operator?: string, value?: string | number | Date | boolean | null,
-        ignoreCase?: boolean, ignoreAccent?: boolean): Predicate {
-        return Predicate.combine(this, field, operator, value, 'and', ignoreCase, ignoreAccent);
+        ignoreCase?: boolean, ignoreAccent?: boolean, filterComparer?: Function): Predicate {
+        return Predicate.combine(this, field, operator, value, 'and', ignoreCase, ignoreAccent, false, filterComparer);
     }
 
     /**
@@ -700,11 +713,12 @@ export class Predicate {
      * filter data with case insensitive.
      * @param ignoreCase
      * @param ignoreAccent
+     * @param filterComparer
      */
     public or(
         field: string | Predicate, operator?: string, value?: string | number | Date | boolean | null, ignoreCase?: boolean,
-        ignoreAccent?: boolean): Predicate {
-        return Predicate.combine(this, field, operator, value, 'or', ignoreCase, ignoreAccent);
+        ignoreAccent?: boolean, filterComparer?: Function): Predicate {
+        return Predicate.combine(this, field, operator, value, 'or', ignoreCase, ignoreAccent, false, filterComparer);
     }
 
     /**
@@ -728,11 +742,12 @@ export class Predicate {
      * filter data with case insensitive.
      * @param ignoreCase
      * @param ignoreAccent
+     * @param filterComparer
      */
     public ornot(
         field: string | Predicate, operator?: string, value?: string | number | Date | boolean | null, ignoreCase?: boolean,
-        ignoreAccent?: boolean): Predicate {
-        return Predicate.combine(this, field, operator, value, 'ornot', ignoreCase, ignoreAccent);
+        ignoreAccent?: boolean, filterComparer?: Function): Predicate {
+        return Predicate.combine(this, field, operator, value, 'ornot', ignoreCase, ignoreAccent, false, filterComparer);
     }
 
     /**
@@ -756,11 +771,12 @@ export class Predicate {
      * filter data with case insensitive.
      * @param ignoreCase
      * @param ignoreAccent
+     * @param filterComparer
      */
     public andnot(
         field: string | Predicate, operator?: string, value?: string | number | Date | boolean | null, ignoreCase?: boolean,
-        ignoreAccent?: boolean): Predicate {
-        return Predicate.combine(this, field, operator, value, 'andnot', ignoreCase, ignoreAccent);
+        ignoreAccent?: boolean, filterComparer?: Function): Predicate {
+        return Predicate.combine(this, field, operator, value, 'andnot', ignoreCase, ignoreAccent, false, filterComparer);
     }
 
     /**
@@ -793,12 +809,18 @@ export class Predicate {
         let isAnd: boolean;
 
         if (!this.isComplex && this.comparer) {
+            let actualValue;
+            if (typeof this.filterComparer === "function") {
+                actualValue = this.filterComparer(this.field, record);
+            } else {
+                actualValue = DataUtil.getObject(this.field, record);
+            }
             if (this.condition && this.condition.indexOf('not') !== -1) {
                 this.condition = this.condition.split('not')[0] === '' ? undefined : this.condition.split('not')[0];
-                return !this.comparer.call(this, DataUtil.getObject(this.field, record), this.value, this.ignoreCase, this.ignoreAccent);
+                return !this.comparer.call(this, actualValue, this.value, this.ignoreCase, this.ignoreAccent);
             }
             else {
-                return this.comparer.call(this, DataUtil.getObject(this.field, record), this.value, this.ignoreCase, this.ignoreAccent);
+                return this.comparer.call(this, actualValue, this.value, this.ignoreCase, this.ignoreAccent);
             }
         }
         if (this.condition && this.condition.indexOf('not') !== -1) {
@@ -847,7 +869,8 @@ export class Predicate {
             ignoreAccent: this.ignoreAccent,
             condition: this.condition,
             predicates: predicates,
-            matchCase: this.matchCase
+            matchCase: this.matchCase,
+            filterComparer: this.filterComparer
         };
     }
 
@@ -863,12 +886,12 @@ export class Predicate {
 
     private static combine(
         pred: Predicate, field: string | Predicate, operator: string, value: string | number | Date | boolean | null,
-        condition: string, ignoreCase?: boolean, ignoreAccent?: boolean): Predicate {
+        condition: string, ignoreCase?: boolean, ignoreAccent?: boolean, isDistinct?: boolean, filterComparer?: Function): Predicate {
         if (field instanceof Predicate) {
             return Predicate[condition](pred, field);
         }
         if (typeof field === 'string') {
-            return Predicate[condition](pred, new Predicate(field, operator, value, ignoreCase, ignoreAccent));
+            return Predicate[condition](pred, new Predicate(field, operator, value, ignoreCase, ignoreAccent, false, isDistinct, filterComparer));
         }
         return DataUtil.throwError('Predicate - ' + condition + ' : invalid arguments');
     }
@@ -901,6 +924,7 @@ export interface QueryOptions {
     searchKey?: string | number | boolean;
     ignoreCase?: boolean;
     ignoreAccent?: boolean;
+    filterComparer?: Function;
     comparer?: string | Function;
     format?: string| NumberFormatOptions | DateFormatOptions;
     direction?: string;

@@ -682,21 +682,22 @@ export const useFocusStrategy: (
             return [rowIndex, Math.min(lastColIndex, matrix?.matrix?.[rowIndex as number]?.length - 1)];
         }
 
-        // For spanning columns: use span matrix; for non-spanning: use predefined indexes
-        const isAtEndOfRow: boolean = ((isSpan || (activeMatrix.current === 'Header' && isStackedHeader))
-            && (virtualSettings?.enableColumn || isMasterDetail))
-            ? matrix.current[1] >= matrix?.matrix?.[rowIndex as number]?.length - 1
-            : cellIndex >= currentLastFocusableCellIndex;
-
-        const isAtStartOfRow: boolean = (isSpan || (activeMatrix.current === 'Header' && isStackedHeader))
-            && (virtualSettings?.enableColumn || isMasterDetail)
-            ? matrix.current[1] <= 0
-            : cellIndex <= currentFirstFocusableCellIndex;
-
         // ===== Get the last visible columns UID from the viewPort for spanning cells =====
         const contentRows: HTMLTableRowElement[] = getAllContentRows(gridRef, 'tr.sf-grid-content-row:not(.sf-grid-add-row)');
         const currentRow: HTMLTableRowElement | undefined = contentRows?.[rowIndex as number] as HTMLTableRowElement;
         const currentCells: HTMLTableCellElement | undefined = currentRow?.cells?.[cellIndex as number];
+        // A full-width row renders a single spanning cell: it is both the first and last focusable cell of its row
+        const isFullWidthRow: boolean = activeMatrix.current === 'Content' && currentRow?.classList.contains('sf-full-width-row') === true;
+
+        const isAtEndOfRow: boolean = isFullWidthRow ? true : ((isSpan || (activeMatrix.current === 'Header' && isStackedHeader))
+            && (virtualSettings?.enableColumn || isMasterDetail))
+            ? matrix.current[1] >= matrix?.matrix?.[rowIndex as number]?.length - 1
+            : cellIndex >= currentLastFocusableCellIndex;
+
+        const isAtStartOfRow: boolean = isFullWidthRow ? true : (isSpan || (activeMatrix.current === 'Header' && isStackedHeader))
+            && (virtualSettings?.enableColumn || isMasterDetail)
+            ? matrix.current[1] <= 0
+            : cellIndex <= currentFirstFocusableCellIndex;
 
         let isLastColumnsUid: string | undefined = activeMatrix.current === 'Header' && isStackedHeader
             ? mappingUid : columns?.[cellIndex as number]?.uid;
@@ -712,6 +713,25 @@ export const useFocusStrategy: (
 
         // For tab/shift+tab navigation at boundaries
         if (action === 'tab' && isAtEndOfRow) {
+            if (isFullWidthRow) {
+                // A full-width row has a single spanning cell: Tab always moves to the first cell of the next row
+                if (rowIndex + 1 < matrix.matrix.length) {
+                    const nextCell: number[] = [rowIndex + 1, currentFirstFocusableCellIndex];
+                    matrix.select(nextCell[0], nextCell[1]);
+                    return nextCell;
+                }
+                return [rowIndex, cellIndex];
+            }
+            const currentHeaderCellIndex: number = activeMatrix.current === 'Header' && !isStackedHeader && currentHeaderRow ?
+                (currentHeaderRow[cellIndex as number] === focusedCell.current?.element ? cellIndex : -1) : -1;
+            const nextHeaderCell: HTMLTableCellElement | undefined = currentHeaderCellIndex > -1 ?
+                currentHeaderRow?.[currentHeaderCellIndex + 1] : undefined;
+            const nextHeaderCellIndex: number = parseUnit(nextHeaderCell?.getAttribute('data-colindex')) - 1;
+            if (nextHeaderCell && nextHeaderCellIndex > cellIndex && !nextHeaderCell.classList.contains('sf-display-none')) {
+                const nextCell: number[] = [rowIndex, nextHeaderCellIndex];
+                matrix.select(nextCell[0], nextCell[1]);
+                return nextCell;
+            }
             if (rowIndex < matrix.rows || isStackedFilterRow) {
                 // Get first column index for next row
                 const firstColIndex: number = currentFirstFocusableCellIndex;
@@ -763,6 +783,15 @@ export const useFocusStrategy: (
                     virtualColumnInfo.scrollFocusCurrentAriaColIndex = 0;
                     contentScrollRef.scrollLeft = 0;
                 }
+            } else if (activeMatrix.current === 'Header' && isVirtualColumnScrollDestination && !isLastActualColumn) {
+                virtualColumnInfo.isFocusScrollOffsetChange = true;
+                virtualRowInfo.scrollFocusCurrentAriaRowIndex = rowIndex;
+                virtualColumnInfo.scrollFocusCurrentAriaColIndex = matrix.current[1] + 1;
+                contentScrollRef.scrollLeft = contentScrollRef.scrollLeft +
+                    parseFloat(visibleColumns?.[visibleColumns?.length - 1]?.width + '') + 1;
+                const nextCell: number[] = [rowIndex, matrix.current[1] + 1];
+                matrix.select(nextCell[0], nextCell[1]);
+                return nextCell;
             } else if (isVirtualColumnOffsetChangeAllowed && isLastActualColumn && !isLastColumnsUidVisible) {
                 // prevent swap
                 virtualColumnInfo.isFocusScrollOffsetChange = true;
@@ -776,6 +805,12 @@ export const useFocusStrategy: (
             }
         } else if (action === 'shiftTab' && isAtStartOfRow) {
             // At the beginning of a row, move to the last cell of the previous row
+            if (isFullWidthRow && rowIndex > 0) {
+                // A full-width row has a single spanning cell: Shift+Tab always moves to the last cell of the previous row
+                const prevFullWidthCell: number[] = [rowIndex - 1, currentLastFocusableCellIndex];
+                matrix.select(prevFullWidthCell[0], prevFullWidthCell[1]);
+                return prevFullWidthCell;
+            }
             if (rowIndex > 0) {
                 // Get last column index (different logic for spanning vs non-spanning)
                 const lastColIndex: number = (activeMatrix.current === 'Content' && isSpan) || (isStackedHeader && activeMatrix.current === 'Header')
@@ -1126,8 +1161,12 @@ export const useFocusStrategy: (
                 const element: HTMLElement | null =
                     (firstFocusableElement ?? newInfo.elementToFocus)?.
                         closest?.('.sf-grid-content-row td.sf-cell, .sf-grid-header-row th.sf-cell, .sf-grid-summary-row td.sf-cell, .sf-filter-row th.sf-cell');
+                // A full-width row cell spans the entire grid width by design; it must not trigger
+                // horizontal scroll-into-view (which would set virtual-column focus scroll flags
+                // that never clear and block subsequent keyboard focus moves).
+                const isFullWidthRowCell: boolean = element?.closest('tr.sf-full-width-row') !== null;
 
-                if (container && element && !gridRef.current?.cellSelectionModule?.isDragging) {
+                if (container && element && !isFullWidthRowCell && !gridRef.current?.cellSelectionModule?.isDragging) {
                     const containerRect: DOMRect = container.getBoundingClientRect();
                     const elementRect: DOMRect = element.getBoundingClientRect();
                     const isRegularContentCell: boolean = activeMatrix.current === 'Content' &&
@@ -1154,9 +1193,14 @@ export const useFocusStrategy: (
                     const detectVirtualColumnOffsetChange: () => void = () => {
                         gridRef.current?.element?.removeEventListener('virtualColumnOffsetChange', detectVirtualColumnOffsetChange);
                         if (!gridRef.current.scrollModule.virtualRowInfo.isFocusScrollOffsetChange &&
-                            !gridRef.current.scrollModule.virtualColumnInfo.isFocusScrollOffsetChange && !(newInfo.isHeader === true)) {
-                            gridRef.current.scrollModule.virtualRowInfo.isFocusScrollOffsetChange = true;
-                            gridRef.current.scrollModule.virtualRowInfo.scrollFocusCurrentAriaRowIndex = newInfo.rowIndex;
+                            !gridRef.current.scrollModule.virtualColumnInfo.isFocusScrollOffsetChange) {
+                            if (newInfo.isHeader === true) {
+                                gridRef.current.scrollModule.virtualColumnInfo.isFocusScrollOffsetChange = true;
+                                gridRef.current.scrollModule.virtualColumnInfo.scrollFocusCurrentAriaColIndex = newInfo.colIndex;
+                            } else {
+                                gridRef.current.scrollModule.virtualRowInfo.isFocusScrollOffsetChange = true;
+                                gridRef.current.scrollModule.virtualRowInfo.scrollFocusCurrentAriaRowIndex = newInfo.rowIndex;
+                            }
                         }
                     };
                     // Scroll left if element is partially hidden on the left
@@ -1351,7 +1395,7 @@ export const useFocusStrategy: (
                 rowIndex: rowIndex,
                 columnIndex: cellIndex,
                 column: gridRef.current.getVisibleColumns()[parseInt(cellIndex.toString(), 10)],
-                data: gridRef.current.getRowsObject()[parseInt(rowIndex.toString(), 10)]?.data,
+                data: isHeader || isAggregate ? undefined : gridRef.current.getRowsObject()[parseInt(rowIndex.toString(), 10)]?.data,
                 event: e
             };
             callbacks?.onCellClick?.(args);
@@ -1399,7 +1443,9 @@ export const useFocusStrategy: (
         const row: HTMLTableRowElement | undefined = rows[rowIndex as number];
         if (!row) { return info; }
 
-        info.element = row.cells[cellIndex as number] as HTMLElement;
+        // A full-width row renders a single spanning cell for any matrix column index
+        info.element = (row.classList.contains('sf-full-width-row') ? row.cells[0] :
+            row.cells[cellIndex as number]) as HTMLElement;
         info.virtualAriaRowIndex = parseUnit(row?.getAttribute('aria-rowindex'));
         info.virtualAriaColIndex = parseUnit(info.element?.getAttribute('aria-colindex'));
 
@@ -1486,13 +1532,16 @@ export const useFocusStrategy: (
             return;
         }
         const rowCells: HTMLCollectionOf<HTMLTableCellElement> = contentRow?.cells;
-        const isOutOfBounds: boolean = cellIndex >= rowCells?.length;
+        const isFullWidthRow: boolean = contentRow?.classList.contains('sf-full-width-row') === true;
+        // A full-width row renders a single spanning cell regardless of the matrix column count
+        const isOutOfBounds: boolean = !isFullWidthRow && cellIndex >= rowCells?.length;
 
         // Find the element in the DOM
-        if (table && contentRow && (rowCells.length > cellIndex
-                || ((gridRef.current?.isSpannedColumns || gridRef.current.isMasterDetail) && isOutOfBounds))) {
-            info.element = (gridRef.current?.isSpannedColumns || gridRef.current.isMasterDetail) && isOutOfBounds ?
-                rowCells?.[rowCells.length - 1] : rowCells?.[cellIndex as number] as HTMLElement;
+        if (table && contentRow && (isFullWidthRow ? rowCells.length > 0 : (rowCells.length > cellIndex
+                || ((gridRef.current?.isSpannedColumns || gridRef.current.isMasterDetail) && isOutOfBounds)))) {
+            info.element = isFullWidthRow ? rowCells?.[0] as HTMLElement :
+                ((gridRef.current?.isSpannedColumns || gridRef.current.isMasterDetail) && isOutOfBounds ?
+                    rowCells?.[rowCells.length - 1] : rowCells?.[cellIndex as number] as HTMLElement);
             info.elementToFocus = info.element;
             info.virtualAriaRowIndex = parseUnit(contentRow?.getAttribute('aria-rowindex'));
             info.virtualAriaColIndex = parseUnit(info.element?.getAttribute('aria-colindex'));
@@ -1587,6 +1636,13 @@ export const useFocusStrategy: (
 
         if ((event.target as HTMLElement).closest('.sf-cell') && (event.target as HTMLElement).querySelector('.sf-resize-handler') && event.altKey
             && (event.keyCode === 39 || event.keyCode === 37)) {
+            return;
+        }
+
+        // Toolbar inputs (Find/Search) own their keyboard behavior: the grid's
+        // cell-focus matrix must not preventDefault Tab/Shift+Tab there, so native
+        // DOM-order traversal across the Find controls keeps working.
+        if ((event.target as HTMLElement).closest?.('.sf-toolbar')) {
             return;
         }
 
@@ -1940,9 +1996,14 @@ export const useFocusStrategy: (
                         : (!isNaN(gridRef.current.scrollModule.virtualColumnInfo.scrollFocusCurrentAriaColIndex) ?
                             gridRef.current.scrollModule.virtualColumnInfo.scrollFocusCurrentAriaColIndex :
                             headerMatrix.current.current[1]);
+                    const headerRow: HTMLTableRowElement | undefined = gridRef.current?.getHeaderTable?.()?.rows?.[rowIndex as number];
+                    const focusedHeaderCellIndex: number = focusedCell.current.isHeader && focusedCell.current.virtualAriaColIndex > 0 ?
+                        Array.from(headerRow?.cells ?? []).findIndex((cell: HTMLTableCellElement) =>
+                            parseUnit(cell.getAttribute('aria-colindex')) === focusedCell.current.virtualAriaColIndex) : -1;
+                    const focusColumnIndex: number = focusedHeaderCellIndex > -1 ? focusedHeaderCellIndex : colIndex;
                     requestAnimationFrame(() => {
-                        navigateToCell(rowIndex, colIndex, 'Header');
-                        headerMatrix.current.current = [rowIndex, colIndex];
+                        navigateToCell(rowIndex, focusColumnIndex, 'Header');
+                        headerMatrix.current.current = [rowIndex, focusColumnIndex];
                     });
                 } else if (activeMatrix.current === 'Aggregate') {
                     const colIndex: number = gridRef.current.scrollModule.virtualColumnInfo.scrollFocusCurrentAriaColIndex ===
@@ -2320,9 +2381,11 @@ export const useFocusStrategy: (
                 if (rows && rows.length > rowIndex) {
                     const rowForm: HTMLTableRowElement = rows[rowIndex as number].querySelector('form table tr');
                     const row: HTMLTableRowElement = rowForm ?? rows[rowIndex as number];
-                    if (row && row.cells.length > colIndex) {
-                        // Get the cell element
-                        const cellElement: HTMLElement = row.cells[colIndex as number] as HTMLElement;
+                    const isNavFullWidthRow: boolean = row?.classList.contains('sf-full-width-row') === true;
+                    if (row && (isNavFullWidthRow ? row.cells.length > 0 : row.cells.length > colIndex)) {
+                        // Get the cell element (a full-width row renders a single spanning cell)
+                        const cellElement: HTMLElement = (isNavFullWidthRow ? row.cells[0] :
+                            row.cells[colIndex as number]) as HTMLElement;
 
                         // Create focus info
                         const info: FocusedCellInfo = {

@@ -1,5 +1,7 @@
 import { DateService, DEFAULT_WEEKS, WEEK_LENGTH } from './DateService';
 import { Timezone } from './Timezone';
+import { TimelineYearService } from './TimelineYearService';
+import { YearService } from './YearService';
 import { View } from '../types/enums';
 
 /** @private */
@@ -14,6 +16,7 @@ export interface NavigationOptions {
     firstDayOfWeek?: number;
     displayDate?: Date;
     renderDates?: Date[];
+    monthsCount?: number;
 }
 
 /**
@@ -60,7 +63,7 @@ export class NavigationService {
      */
     static navigate(direction: 1 | -1, options: NavigationOptions): Date {
         const { currentDate, viewType, interval, showWeekend, workDays, agendaDaysCount, numberOfWeeks, firstDayOfWeek, renderDates,
-            displayDate } = options;
+            displayDate, monthsCount } = options;
 
         switch (viewType) {
         case 'Day':
@@ -80,6 +83,12 @@ export class NavigationService {
 
         case 'TimelineMonth':
             return DateService.addMonths(currentDate, direction * interval);
+
+        case 'TimelineYear':
+            return DateService.addMonths(currentDate, direction * TimelineYearService.getSpan(monthsCount, interval));
+
+        case 'Year':
+            return DateService.addMonths(currentDate, direction * YearService.getSpan(monthsCount, interval));
 
         case 'Month':
             if (displayDate || numberOfWeeks > 0) {

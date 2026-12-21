@@ -4,7 +4,7 @@ import {DateFormatOptions, getDateParser, getDateFormat, SanitizeHtmlHelper} fro
 import { DataUtil } from '@syncfusion/react-data';
 import { AxisModel, Chart, ChartSizeProps, Rect, SeriesProperties} from '../chart-area/chart-interfaces';
 import { ChartAnnotationProps, ChartLocationProps, SeriesAccessibility } from '../base/interfaces';
-import { useLayout } from '../layout/LayoutContext';
+import { useLayout, useAnimationProgress } from '../layout/LayoutContext';
 import { withIn, logBase, getPoint, stringToNumber } from '../utils/helper';
 import { AnnotationRendererResults, isHtmlContent, setAlignmentValue } from '../../common/annotation';
 
@@ -51,8 +51,9 @@ function setAnnotationPixelValue(
  *
  * @param {string} html - The HTML markup to measure.
  * @returns {ChartSizeProps} The measured size in pixels.
+ * @private
  */
-function measureHtmlSize(html: string): ChartSizeProps {
+export function measureHtmlSize(html: string): ChartSizeProps {
     const container: HTMLElement = document.createElement('div');
     container.style.position = 'absolute';
     container.style.visibility = 'hidden';
@@ -353,7 +354,8 @@ export function renderChartAnnotations(
  * @returns {Element} HTML container containing all annotations.
  */
 export const ChartAnnotationRenderer: React.FC<ChartAnnotationProps[]> = (props: ChartAnnotationProps[] ): React.JSX.Element | null => {
-    const { layoutRef, reportMeasured, phase, animationProgress } = useLayout();
+    const { layoutRef, reportMeasured, phase } = useLayout();
+    const animationProgress: number = useAnimationProgress();
 
     const annotations: ChartAnnotationProps[] = useMemo((): ChartAnnotationProps[] => {
         return Object.keys(props)

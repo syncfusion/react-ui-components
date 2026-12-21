@@ -1,0 +1,53 @@
+import { IL10n, L10n } from '@syncfusion/react-base';
+
+export const QUERY_BUILDER_LOCALE_DEFAULTS: Record<string, string> = {
+    selectField: 'Select field…',
+    selectOperator: 'Select operator…',
+    selectValue: 'Select value…',
+    selectMultipleValues: 'Select values…',
+    selectMultipleValuesLabel: 'Select multiple values',
+    loadValuesError: 'Unable to load values for this field.',
+    connector: 'Connector',
+    enterValue: 'Enter value',
+    enterNumber: 'Enter number',
+    selectDate: 'Select a date',
+    datetimeFormat: 'YYYY-MM-DDTHH:mm:ss',
+    start: 'Start',
+    end: 'End',
+    betweenStartValue: 'Between start value',
+    betweenEndValue: 'Between end value',
+    betweenStartDate: 'Between start date',
+    betweenEndDate: 'Between end date',
+    booleanValue: 'Boolean value',
+    numericValue: 'Numeric value',
+    dateValue: 'Date value',
+    datetimeValue: 'Datetime value',
+    value: 'Value',
+    addCondition: 'Add Condition',
+    addGroup: 'Add Group',
+    addConditionOrGroup: 'Add Condition or Group',
+    ruleGroup: 'Rule group at depth',
+    groupCondition: 'Group condition',
+    enableNot: 'Enable NOT',
+    disableNot: 'Disable NOT',
+    matchAll: 'AND match all',
+    matchAny: 'OR match any',
+    cloneRule: 'Clone rule',
+    lockRule: 'Lock rule',
+    unlockRule: 'Unlock rule',
+    deleteRule: 'Delete rule',
+    cloneGroup: 'Clone group',
+    lockGroup: 'Lock group',
+    unlockGroup: 'Unlock group',
+    deleteGroup: 'Delete group',
+    dragHandle: 'Drag to reorder',
+    unselectedField: 'unselected field',
+    ruleFor: 'Rule for',
+    validationMessage: 'This field is required',
+    summaryView: 'Summary View',
+    editRule: 'Edit'
+};
+
+export const getQueryBuilderL10n: (locale?: string) => IL10n = (locale?: string): IL10n => (
+    L10n('query-builder', QUERY_BUILDER_LOCALE_DEFAULTS, locale)
+);

@@ -9,12 +9,20 @@ import { useTimelineEvents } from '../hooks/useTimelineEvents';
 import { CSS_CLASSES } from '../common/constants';
 import { DEFAULT_TIMELINE_EVENT_HEIGHT } from '../services/EventService';
 
+
+/**
+ * Stable module-scope empty override lets memo identity checks bail out while the drag clone is idle, avoiding re-processing on every render/virtualization frame that a component-scoped `[]` would trigger
+ *
+ * @private
+ */
+const EMPTY_OVERRIDE: TimelineProcessedEvent['event'][] = [];
+
 export const CloneEvent: FC = () => {
     const state: CloneEventContextValue = useCloneEventContext();
     const { schedulerRef, isTimelineView } = useSchedulerPropsContext();
     const isInternalTimelineDrag: boolean = !!(isTimelineView && state.visible && state.draggedEvent);
     const overrideEventsData: TimelineProcessedEvent['event'][] | undefined = useMemo(() => (
-        isInternalTimelineDrag && state.draggedEvent ? [state.draggedEvent] : undefined
+        isInternalTimelineDrag && state.draggedEvent ? [state.draggedEvent] : EMPTY_OVERRIDE
     ), [isInternalTimelineDrag, state.draggedEvent]);
     const { allEvents: draggedCloneEvents } = useTimelineEvents(
         DEFAULT_TIMELINE_EVENT_HEIGHT, overrideEventsData, isInternalTimelineDrag ? (state.sourceTopPx ?? 0) : 0

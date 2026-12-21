@@ -1,7 +1,8 @@
 import { isNullOrUndefined } from '@syncfusion/react-base';
 import { adjustCornerRadius, degreeToLocation, indexFinder, measureText, stringToNumber } from '../../utils/helper';
+import { getGradientId } from '../../../chart/utils/gradient/gradientPipeline';
 import { PieChartFontProps, PieChartLocationProps, PieChartPointRenderProps } from '../../base/interfaces';
-import { Chart, PieBase, Points, Rect, SeriesProperties } from '../../base/internal-interfaces';
+import { ArcAngle, Chart, PieBase, Points, Rect, SeriesProperties } from '../../base/internal-interfaces';
 import { PieSelectionPattern } from '../../base/enum';
 
 /**
@@ -164,6 +165,25 @@ export function lerpAngleShortest(a: number, b: number, t: number): number {
 export function angleDelta(start: number, end: number): number {
     let d: number = end - start; d = d < 0 ? (d + 360) : d;
     return d;
+}
+
+/**
+ * Resolves the angular span of a point during legend animation.
+ *
+ * Equal start and end angles represent a collapsed point during animation,
+ * not a complete circle. Returns zero when the difference is below a small
+ * epsilon so an interpolating frame never becomes a full ring.
+ *
+ * @param {ArcAngle} angle - The interpolated start and end angles.
+ * @returns {number} The positive animated angular span.
+ * @private
+ */
+export function getAnimatedAngleSpan(angle: ArcAngle): number {
+    const difference: number = angle.end - angle.start;
+    if (Math.abs(difference) < 0.001) {
+        return 0;
+    }
+    return difference < 0 ? difference + 360 : difference;
 }
 
 /**
@@ -350,22 +370,22 @@ export function getPathArc(
  */
 export function applyPointRenderCallback(pointsProps: PieChartPointRenderProps, chart: Chart)
     : { color: string; pattern: PieSelectionPattern } {
-    const defaultProps: PieChartPointRenderProps = {
-        xValue: pointsProps.xValue, yValue: pointsProps.yValue,
-        color: pointsProps.color, pointIndex: pointsProps.pointIndex,
-        pattern: pointsProps.pattern
-    };
+    // Pass the caller-owned `pointsProps` reference directly so any
+    // `linearGradient` / `radialGradient` the user's `pointRender`
+    // callback writes onto it are visible to the caller (which then runs
+    // `resolvePointGradient`). Building a local `defaultProps` clone here
+    // would silently drop those gradient assignments.
     const callback: ((args: PieChartPointRenderProps) => string) =
         chart.pointRender as ((args: PieChartPointRenderProps) => string);
 
     if (callback && typeof callback === 'function') {
         try {
-            return { color: callback(defaultProps) as string , pattern: defaultProps.pattern };
+            return { color: callback(pointsProps) as string , pattern: pointsProps.pattern };
         } catch (error) {
-            return { color: defaultProps.color, pattern: defaultProps.pattern };
+            return { color: pointsProps.color, pattern: pointsProps.pattern };
         }
     }
-    return { color: defaultProps.color, pattern: defaultProps.pattern };
+    return { color: pointsProps.color, pattern: pointsProps.pattern };
 }
 
 /**
@@ -391,13 +411,14 @@ export function clonePlain(series: SeriesProperties): SeriesProperties {
  */
 export function getPieData(e: PointerEvent | TouchEvent, chart: Chart): AccPointData {
     const dataIndex: Index = indexFinder((e.target as Element).id, true) as Index;
-    if (!isNaN(dataIndex.series)) {
+    const series: SeriesProperties | undefined = chart?.visibleSeries[dataIndex.series];
+    const point: Points | undefined = series?.points[dataIndex.point as number];
+    if (series && point) {
         return {
-            point: chart?.visibleSeries[0].points[dataIndex.point as number] as Points,
-            series: chart?.visibleSeries[0],
-            index: 0
+            point,
+            series,
+            index: dataIndex.series
         };
-
     }
     return { point: null, series: null, index: 0 };
 }
@@ -442,4 +463,74 @@ export function patternForIndex(i: number): PieSelectionPattern {
     const PATTERN_PALETTE: PieSelectionPattern[] = ['DiagonalForward', 'Dots', 'Chessboard', 'Grid', 'DiagonalBackward',
         'Circle', 'Tile', 'HorizontalStripe', 'VerticalDash', 'HorizontalDash', 'Star', 'Triangle'];
     return PATTERN_PALETTE[i % PATTERN_PALETTE.length];
+}
+
+/**
+ * Multiplier used to create a unique numeric gradient index for each
+ * series-and-point combination.
+ *
+ * This reserves 100,000 point indexes per series. The value assumes that
+ * a Pie or Doughnut series will contain fewer than 100,000 points.
+ *
+ * @private
+ */
+const POINT_GRADIENT_INDEX_MULTIPLIER: number = 100000;
+
+/**
+ * Returns the stable index used by a point-level gradient definition.
+ *
+ * @param {SeriesProperties} series - Series that owns the point.
+ * @param {Points} point - Point that owns the gradient.
+ * @returns {number} Stable point-gradient index.
+ * @private
+ */
+export function getPointGradientIndex(series: SeriesProperties, point: Points): number {
+    return ((series.index ?? 0) * POINT_GRADIENT_INDEX_MULTIPLIER) + point.index;
+}
+
+/**
+ * Returns the SVG paint URL for a valid point-level gradient.
+ *
+ * @param {string | undefined} chartId - Chart element ID.
+ * @param {SeriesProperties} series - Series that owns the point.
+ * @param {Points} point - Point containing normalized gradient metadata.
+ * @returns {string | undefined} Point gradient URL, or undefined when invalid.
+ * @private
+ */
+export function getPointGradientFill(
+    chartId: string | undefined,
+    series: SeriesProperties,
+    point: Points
+): string | undefined {
+    if (!chartId || !point.gradientStops || point.gradientStops.length < 2 || !point.gradientKind || !point.gradientProps) {
+        return undefined;
+    }
+    const id: string = getGradientId(chartId, 'point', getPointGradientIndex(series, point), point.gradientKind);
+    return `url(#${id})`;
+}
+
+/**
+ * Returns the SVG paint URL for a valid series-level gradient.
+ *
+ * Mirrors `getPointGradientFill` but for the series-level gradient metadata
+ * set declaratively by `<PieChartLinearGradient>` / `<PieChartRadialGradient>`
+ * children of `<PieChartSeries>`. The series gradient must be resolved early
+ * (before legend measurement) so the legend swatch can display the same fill
+ * the slice renderer will eventually paint.
+ *
+ * @param {string | undefined} chartId - Chart element ID.
+ * @param {SeriesProperties} series - Series carrying the gradient metadata.
+ * @returns {string | undefined} Series gradient URL, or `undefined` when invalid.
+ * @private
+ */
+export function getSeriesGradientFill(
+    chartId: string | undefined,
+    series: SeriesProperties
+): string | undefined {
+    if (!chartId || !series.gradientStops || series.gradientStops.length < 2 ||
+        !series.gradientKind || !series.gradientProps) {
+        return undefined;
+    }
+    const id: string = getGradientId(chartId, 'series', series.index ?? 0, series.gradientKind);
+    return `url(#${id})`;
 }

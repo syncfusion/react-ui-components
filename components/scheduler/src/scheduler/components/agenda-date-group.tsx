@@ -1,6 +1,7 @@
 import { FC, ReactNode } from 'react';
 import { CSS_CLASSES } from '../common/constants';
 import { ProcessedEventsData } from '../types/internal-interface';
+import { DateService } from '../services/DateService';
 import { useProviderContext, formatDate } from '@syncfusion/react-base';
 import { AgendaEventItem } from './agenda-event-item';
 import { AgendaEmptyState } from './agenda-empty-state';
@@ -69,7 +70,13 @@ export const AgendaDateGroup: FC<AgendaDateGroupProps> = ({
     }) || '';
 
     return (
-        <div className={CSS_CLASSES.AGENDA_DATE_GROUP} role="region" aria-label={`${eventsFor} ${formattedDate}`}>
+        <div
+            className={CSS_CLASSES.AGENDA_DATE_GROUP}
+            role="region"
+            aria-label={`${eventsFor} ${formattedDate}`}
+            data-date-key={DateService.generateDateKey(date)}
+            data-anchor-key={`${DateService.generateDateKey(date)}|${(groupOrder ?? []).join('-')}`}
+        >
             <div className={CSS_CLASSES.DATE_HEADER}>
                 <AgendaDateHeader date={date} />
                 <div className={CSS_CLASSES.AGENDA_EVENTS_CONTAINER}>

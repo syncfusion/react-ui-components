@@ -36,6 +36,7 @@ import { SearchEvent } from '../types/search.interfaces';
 import { PageEvent } from '../types/page.interfaces';
 import { DataResponse } from '../types/infinite-scroll.interface';
 import { DataManager, DataResult, ReturnType, Query, DataOptions } from '@syncfusion/react-data';
+import { resolveTreeSourceArray } from '../utils/treeDataUtils';
 
 import * as React from 'react';
 import { ColumnWidthInfo } from '../types/resize.interfaces';
@@ -75,7 +76,7 @@ export const useRender: <T>() => UseRenderResult<T> = <T, >(): UseRenderResult<T
         dataModule, totalRecordsCount, selectionModule, setVirtualCachedViewData, infiniteScrollState, setInfiniteScrollState,
         virtualCachedViewData, expandedGroupCountRef, groupModule, loadedPageWiseGroupExpandedCountRef, setPageWiseGroupResponseViewData,
         pageWiseGroupResponseViewData, loadedPageWiseVirtualGroupStartEndRowIndexes, groupCaptionAggregateType, treeDataSettings,
-        treeModule, isOffline, formulaModule
+        treeModule, isOffline, formulaModule, editModule
     } = useGridMutableProvider<T>();
     const [skipInfiniteServerPageSizeAutoDetectChange, setSkipInfiniteServerPageSizeAutoDetectChange] = useState<boolean>(false);
 
@@ -135,6 +136,88 @@ export const useRender: <T>() => UseRenderResult<T> = <T, >(): UseRenderResult<T
     }, [grid.columns, uiColumns.current]);
 
     /**
+     * Checks whether a refreshed data result is equivalent to the view that
+     * is currently rendered.
+     *
+     * The grid re-runs its data pipeline whenever a settings object identity
+     * changes — for example when the consumer passes a fresh
+     * `sortSettings={{ enabled: true }}` object literal on every Host
+     * re-render. That pipeline ends in `dataManagerSuccess`, which used to
+     * clear the selection unconditionally (when `persistSelection` is off).
+     * A consumer that re-renders its Host from a context-menu callback
+     * therefore lost the selection it had just established, and the command
+     * had to be executed twice to take effect.
+     *
+     * A refresh that yields the very same rows in the very same order is a
+     * no-op republish: the rendered view does not change, so the selection
+     * must be preserved. A refresh that actually changes the rows (filter,
+     * search, sort, paging, CRUD) still clears the selection as before.
+     *
+     * @param {ReturnType} result - The refreshed data result
+     * @returns {boolean} True when the refreshed rows match the rendered view
+     */
+    const isSameViewAsRendered: (result: ReturnType) => boolean = useCallback((result: ReturnType): boolean => {
+        const refreshedRows: unknown[] = Array.isArray(result?.result) ? result.result as unknown[] : [];
+        const renderedRows: unknown[] = grid.currentViewData ?? [];
+        if (!refreshedRows.length || !renderedRows.length) {
+            return false;
+        }
+        if (refreshedRows.length !== renderedRows.length) {
+            return false;
+        }
+        const primaryKeyField: string | undefined = grid.getPrimaryKeyFieldNames?.()?.[0];
+        /**
+         * Reads a named property from a row's data without triggering the
+         * object-injection sink rule.
+         *
+         * @param {Record<string, unknown>} rowData - The row's data
+         * @param {string} fieldName - The property to read
+         * @returns {unknown} The property value, or undefined when absent
+         */
+        const readRowField: (rowData: Record<string, unknown>, fieldName: string) => unknown =
+            (rowData: Record<string, unknown>, fieldName: string): unknown => {
+                if (!Object.prototype.hasOwnProperty.call(rowData, fieldName)) {
+                    return undefined;
+                }
+                return Reflect.get(rowData, fieldName);
+            };
+        /**
+         * Builds the stable identity of a row for the comparison. TreeGrid
+         * rows carry a `treeKey`; regular rows are identified by their
+         * primary-key value.
+         *
+         * @param {unknown} row - The row to identify
+         * @returns {string} The stable identity, or an empty string
+         */
+        const rowIdentity: (row: unknown) => string = (row: unknown): string => {
+            const rowData: Record<string, unknown> | undefined = row as Record<string, unknown> | undefined;
+            if (!rowData) { return ''; }
+            const treeKey: string | undefined = readRowField(rowData, 'treeKey') as string | undefined;
+            if (typeof treeKey === 'string' && treeKey.length > 0) {
+                return `tree:${treeKey}`;
+            }
+            if (primaryKeyField) {
+                const primaryKeyValue: unknown = readRowField(rowData, primaryKeyField);
+                if (!isNullOrUndefined(primaryKeyValue)) {
+                    return `pk:${String(primaryKeyValue)}`;
+                }
+            }
+            return '';
+        };
+        for (let index: number = 0; index < refreshedRows.length; index++) {
+            const refreshedIdentity: string = rowIdentity(Reflect.get(refreshedRows, index));
+            const renderedIdentity: string = rowIdentity(Reflect.get(renderedRows, index));
+            // Rows without a stable identity cannot be compared reliably, so
+            // treat the refresh as a real change and keep the previous
+            // behaviour for them.
+            if (!refreshedIdentity || !renderedIdentity || refreshedIdentity !== renderedIdentity) {
+                return false;
+            }
+        }
+        return true;
+    }, [grid.currentViewData, grid.getPrimaryKeyFieldNames]);
+
+    /**
      * Handle successful data retrieval
      */
     const dataManagerSuccess: (response: Response | ReturnType) => void = useCallback((response: Response | ReturnType): void => {
@@ -142,11 +225,16 @@ export const useRender: <T>() => UseRenderResult<T> = <T, >(): UseRenderResult<T
         if (!Array.isArray(data.result)) {
             return;
         }
+        // Seed the custom-binding paging cache with the initial page response
+        // (parent-supplied dataSource) so revisiting this page is a cache hit
+        // instead of a fresh `onDataRequest` (PageSettings.enableCache).
+        dataModule?.seedPagingCache?.(data);
         if (treeDataSettings?.enabled && isOffline && treeModule?.normalizedData.length === 0) {
             useTreeData(
                 grid as RefObject<GridRef<TreeGridRow>>,
                 setCurrentViewData as Dispatch<SetStateAction<(TreeGridRow[] | T[])>>,
-                ((dataManager as DataManager).dataSource as DataOptions).json,
+                resolveTreeSourceArray<TreeGridRow>(dataManager) ??
+                    ((dataManager as DataManager).dataSource as DataOptions).json,
                 treeDataSettings,
                 pageSettings,
                 grid.filterSettings,
@@ -287,7 +375,7 @@ export const useRender: <T>() => UseRenderResult<T> = <T, >(): UseRenderResult<T
         if (grid.onDataLoadStart) {
             grid.onDataLoadStart(data);
         }
-        if (!grid.selectionSettings?.persistSelection) {
+        if (!grid.selectionSettings?.persistSelection && !isSameViewAsRendered(data)) {
             grid.clearSelection();
         }
 
@@ -431,7 +519,7 @@ export const useRender: <T>() => UseRenderResult<T> = <T, >(): UseRenderResult<T
         setIsLayoutRendered(true);
     }, [grid.onDataLoadStart, setCurrentViewData, gridAction, virtualSettings, scrollModule?.isDataOperationPreventVirtualCache,
         scrollMode, infiniteScrollState, grid?.groupSettings, setPageWiseGroupResponseViewData, shouldExpandGroup, isInitialLoad,
-        loadedPageWiseGroupExpandedCountRef]);
+        loadedPageWiseGroupExpandedCountRef, dataModule, isSameViewAsRendered]);
 
     /**
      * Handle data retrieval failure
@@ -479,19 +567,65 @@ export const useRender: <T>() => UseRenderResult<T> = <T, >(): UseRenderResult<T
             // Generate query with conditional requiresCount()
             const builtQuery: Query = generateQuery();
             const finalQuery: Query = shouldRequireCount ? builtQuery.requiresCount() : builtQuery;
-            let dataManagerPromise: Promise<Object>;
-            if (treeDataSettings?.enabled && treeModule && (treeModule.normalizedData?.length || !isOffline)) {
-                Promise.resolve(treeModule.generateTreeData(finalQuery) as ReturnType)
-                    .then(dataManagerSuccess)
-                    .catch(dataManagerFailure);
+            // A common, single-entry gate that closes an active Cell Edit before
+            // any data operation fires. Every data operation routes through this
+            // hook (sort, filter, search, paging, group, refresh, ...) so a
+            // single guard covers Grid and TreeGrid uniformly. The flat Grid and
+            // the TreeGrid both commit their staged value through the same
+            // `closeActiveCellEdit` path, so paging closes the form and the
+            // value reaches the source. When validation fails, the data
+            // operation is aborted.
+            //
+            // The synchronous predicate keeps the original fire-on-call timing
+            // for every non-editing data operation. Only when an active Cell
+            // Edit is open does the gate defer to the async close path. This
+            // preserves every existing synchronous test that fires a data
+            // request inside the same tick as the action.
+            //
+            // The `editModule` reference is destructured from
+            // `useGridMutableProvider<T>()`. Reading it from the computed
+            // provider would always return `undefined`, which would make the
+            // gate unreachable and the cell editor stay open across every
+            // data operation.
+            if (editModule?.hasActiveCellEdit !== true) {
+                let dataManagerPromise: Promise<Object>;
+                if (treeDataSettings?.enabled && treeModule && (treeModule.normalizedData?.length || !isOffline)) {
+                    Promise.resolve(treeModule.generateTreeData(finalQuery) as ReturnType)
+                        .then(dataManagerSuccess)
+                        .catch(dataManagerFailure);
+                } else {
+                    dataManagerPromise = dataModule.getData(gridAction, finalQuery);
+                    dataManagerPromise.then(dataManagerSuccess).catch(dataManagerFailure);
+                }
             } else {
-                dataManagerPromise = dataModule.getData(gridAction, finalQuery);
-                dataManagerPromise.then(dataManagerSuccess).catch(dataManagerFailure);
+                const closeCellEditBeforeOperation: () => Promise<boolean> = async (): Promise<boolean> => {
+                    const isCellEditClosed: boolean = await editModule?.closeActiveCellEdit?.() ?? true;
+                    if (!isCellEditClosed) {
+                        hideSpinner();
+                        setIsContentBusy(false);
+                    }
+                    return isCellEditClosed;
+                };
+                const runAfterCellEditClose: (ok: boolean) => void = (ok: boolean): void => {
+                    if (!ok) {
+                        return;
+                    }
+                    let dataManagerPromise: Promise<Object>;
+                    if (treeDataSettings?.enabled && treeModule && (treeModule.normalizedData?.length || !isOffline)) {
+                        Promise.resolve(treeModule.generateTreeData(finalQuery) as ReturnType)
+                            .then(dataManagerSuccess)
+                            .catch(dataManagerFailure);
+                    } else {
+                        dataManagerPromise = dataModule.getData(gridAction, finalQuery);
+                        dataManagerPromise.then(dataManagerSuccess).catch(dataManagerFailure);
+                    }
+                };
+                closeCellEditBeforeOperation().then(runAfterCellEditClose);
             }
         }
     }, [dataManager, grid.query, dataManagerSuccess, dataManagerFailure, grid.showSpinner, currentPage,
         aggregates, gridAction, grid.filterSettings, grid.sortSettings,  grid.searchSettings, grid.groupSettings,
-        pageSettings.pageSize, scrollMode, infiniteScrollState, grid?.groupSettings]);
+        pageSettings.pageSize, scrollMode, infiniteScrollState, grid?.groupSettings, editModule]);
 
     // Initial data load
     useEffect(() => {
@@ -1664,13 +1798,10 @@ PrepareColumns<T>
         unpinnedColumns.sort(sortByOrderIndex);
         rightColumns.sort(sortByOrderIndex);
         let cursor: number = 0;
-        for (const column of leftColumns) {
-            column.orderIndex = cursor++;
-        }
-        for (const column of unpinnedColumns) {
-            column.orderIndex = cursor++;
-        }
-        for (const column of rightColumns) {
+        const orderedColumns: ColumnProps<T>[] = gridProps?.enableRtl ?
+            [...rightColumns, ...unpinnedColumns, ...leftColumns] :
+            [...leftColumns, ...unpinnedColumns, ...rightColumns];
+        for (const column of orderedColumns) {
             column.orderIndex = cursor++;
         }
     }
@@ -1904,6 +2035,7 @@ Partial<Omit<IGridBase<T>, 'uiColumns'>> & { uiColumns: ColumnProps<T>[], isChec
         }, [props.children, props.columns, props.dataSource, currentViewData]);
         const [columnChooserState, setColumnChooserState] = useState<Object>({});
         const controlledVisibility: RefObject<Map<string, boolean | undefined>> = useRef(new Map());
+
         let isColumnChooserChanged: boolean = false;
         const [columnWidthState, setColumnWidthState] = useState<Object>({});
         const columnWidthInfo: RefObject<ColumnWidthInfo> = useRef({});

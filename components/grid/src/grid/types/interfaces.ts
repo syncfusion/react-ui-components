@@ -9,9 +9,11 @@ import { selectionModule } from '../types/selection.interfaces';
 import { CellSelectionModel } from '../types/cell-selection.interfaces';
 import { PagerRef } from '@syncfusion/react-pager';
 import { AggregateColumnProps, AggregateRowProps, CustomAggregateData } from '../types/aggregate.interfaces';
-import { GridActionEvent, GridRef, IGrid, IGridBase } from '../types/grid.interfaces';
+import { AdaptiveModuleType } from './adaptive.interfaces';
+import { GridActionEvent, GridRef, IGrid, IGridBase, ClipModeSettings } from '../types/grid.interfaces';
 import { PageEvent, pagerModule } from '../types/page.interfaces';
 import { searchModule, SearchSettings, SearchEvent } from './search.interfaces';
+import { FindAPI, FindSettings } from './find.interfaces';
 import { SortSettings, SortModule, SortEvent, SortDescriptor } from '../types/sort.interfaces';
 import { ToolbarAPI } from './toolbar.interfaces';
 import * as React from 'react';
@@ -29,6 +31,11 @@ import { ColumnReorderModule } from './reorder.interfaces';
 import { PinningModuleResult } from './pinning.interfaces';
 import { FormulaModuleResult } from './formula.interfaces';
 import { ITreeDataResult, ITreeDataSettings } from './treeData.interfaces';
+import { Clipboard } from './clipboard.interfaces';
+import { ChangeHighlightModule } from './change-highlight.interfaces';
+import { UseAdvancedFilterResult } from './advanced-filter.interfaces';
+import { UseInlineAdvancedFilterResult } from './inline-filter.interfaces';
+import type { StatusBarModuleResult } from './status-bar.interfaces';
 
 /**
  * IValueFormatter interface defines the methods for value formatting services
@@ -229,6 +236,13 @@ export interface IRow<T> {
      * @default null
      */
     data?: (T extends IColumnBase<infer C> ? C : unknown) | GroupedData<T extends IColumnBase<infer C> ? C : unknown>;
+
+    /**
+     * Previous aggregate summary data used by built-in change templates.
+     *
+     * @private
+     */
+    previousSummaryData?: IRow<T>['data'];
 
     /**
      * Group summary count for the row.
@@ -520,6 +534,11 @@ export interface MutableGridBase<T = unknown> {
     searchModule?: searchModule;
 
     /**
+     * The `findModule` manages in-grid text matching and match navigation.
+     */
+    findModule?: FindAPI;
+
+    /**
      * The `groupModule` is used to manipulate row grouping in the Data Grid.
      */
     groupModule?: UseGroupResult<T>;
@@ -552,6 +571,7 @@ export interface MutableGridBase<T = unknown> {
     gridAction?: GridActionEvent;
     filterSettings?: FilterSettings;
     searchSettings?: SearchSettings;
+    findSettings?: FindSettings;
     currentPage?: number;
     totalRecordsCount?: number;
     expandedGroupCountRef: RefObject<number>;
@@ -677,6 +697,32 @@ export interface MutableGridBase<T = unknown> {
     treeModule?: ITreeDataResult;
     isOffline?: boolean;
     treeDataSettings?: ITreeDataSettings;
+
+    /**
+     * The `clipboardModule` manages copy/cut/paste operations. Read by the
+     * context menu for the Cut / Copy / Paste commands.
+     */
+    clipboardModule?: Clipboard;
+
+    /**
+     * The `changeHighlightModule` manages cell change highlighting operations.
+     *
+     * @internal
+     */
+    changeHighlightModule?: ChangeHighlightModule<T>;
+    /**
+     * The `statusBarModule` manages status bar state and panel operations.
+     *
+     * @internal
+     */
+    statusBarModule?: StatusBarModuleResult<T>;
+
+    /**
+     * The injected adaptive feature module (views and hooks).
+     *
+     * @internal
+     */
+    adaptiveModule?: AdaptiveModuleType;
 }
 
 /**
@@ -941,6 +987,18 @@ export interface IRenderBase {
      * Notifies the grid when the normal column chooser visibility changes.
      */
     onColumnChooserOpenChange?: (isOpen: boolean) => void;
+
+    /**
+     * Inline Advanced Filter surface rendered as a sibling between the Grid
+     * header panel and the content panel. When supplied and enabled, the Grid
+     * renders exactly one inline builder host.
+     */
+    inlineAdvancedFilter?: ReactNode;
+
+    /**
+     * Host element ref of the inline Advanced Filter surface, used to measure its height in the content layout.
+     */
+    inlineAdvancedFilterHostRef?: RefObject<HTMLDivElement>;
 }
 
 /**
@@ -1617,6 +1675,24 @@ export interface CellRenderEvent<T = unknown> {
 }
 
 /**
+ * Defines arguments for the fullWidthRow callback.
+ * Supplies the data object and the index of a content row within the current data view,
+ * enabling per-row decisions for full width row rendering.
+ *
+ * @public
+ */
+export interface FullWidthRowArgs<T = unknown> {
+    /**
+     * Defines the current row data object.
+     */
+    data: T;
+    /**
+     * Defines the row index within the current data view (paging, sorting, and filtering applied).
+     */
+    rowIndex: number;
+}
+
+/**
  * Interface for row render event arguments.
  *
  * @private
@@ -1795,6 +1871,16 @@ export interface UseDataResult<T = unknown> {
     Promise<Response | ReturnType | DataResult>;
     dataState: RefObject<PendingState>;
     getStateEventArgument: (query: Query) => DataRequestEvent;
+    /**
+     * Seeds the custom-binding paging cache with a response that arrived
+     * through the parent-supplied dataSource (the initial page rendered
+     * without an `onDataRequest` call), so revisiting that page is a cache
+     * hit. No-op when `PageSettings.enableCache` is not enabled or the
+     * response is not a cacheable page response.
+     *
+     * @private
+     */
+    seedPagingCache?: (response: ReturnType) => void;
 }
 
 /**
@@ -1901,6 +1987,7 @@ export interface GridResult<T> {
          */
         styles: CSSProperties;
         isEllipsisTooltip: boolean;
+        clipModeSettings: ClipModeSettings;
 
         /**
          * Function to update the current view data
@@ -1928,6 +2015,25 @@ export interface GridResult<T> {
      * Protected API for internal grid components
      */
     gridScoped: Partial<IGridBase<T>>;
+
+    /**
+     * Advanced Filter state, API, and dialog info. Exposed so the Grid component
+     * can render the Advanced Filter dialog when open.
+     */
+    advancedFilter?: UseAdvancedFilterResult;
+
+    /**
+     * Inline Advanced Filter state and helpers. Exposed so the Grid component
+     * (and Render) can place the inline surface between the header and content.
+     */
+    inlineAdvancedFilter?: UseInlineAdvancedFilterResult;
+
+    /**
+     * Effective hidden-field flag for both the inline surface and the dialog.
+     * Resolved per spec: explicit inline value wins, otherwise the existing
+     * `advancedFilterShowHiddenFields` Grid prop, default `false`.
+     */
+    effectiveShowHiddenFields?: boolean;
 }
 
 

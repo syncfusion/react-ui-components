@@ -51,7 +51,8 @@ const DEFAULT_ROW_GROUPS: string[][] = [
 export const EditorPopupFields: FC<EditorPopupFieldsProps> = ({ fields }: EditorPopupFieldsProps) => {
     const { locale } = useProviderContext();
     const { getString } = useSchedulerLocalization(locale || 'en-US');
-    const { dateFormat, timeFormat, timeScale, timezone, timezoneDataSource, resources, group } = useSchedulerPropsContext();
+    const { dateFormat, timeFormat, timeScale, timezone, timezoneDataSource, resources, group,
+        minDate, maxDate } = useSchedulerPropsContext();
 
     const {
         data,
@@ -221,6 +222,8 @@ export const EditorPopupFields: FC<EditorPopupFieldsProps> = ({ fields }: Editor
                         labelMode={extraProps.labelMode ?? 'Always'}
                         value={extraProps.value || (formState?.values.startDate as Date || startDateOnly)}
                         format={extraProps.format ?? dateFormat}
+                        minDate={minDate}
+                        maxDate={maxDate}
                         onChange={(args: DatePickerChangeEvent) => {
                             formState?.onChange('startDate', { value: args.value });
                             (extraProps.onChange ?? handleStartDateChange)?.(args);
@@ -232,7 +235,7 @@ export const EditorPopupFields: FC<EditorPopupFieldsProps> = ({ fields }: Editor
                     {formState?.errors?.startDate && <div className="sf-form-error">{formState.errors.startDate}</div>}
                 </FormField>
             );
-        }, [formState, startDateOnly, handleStartDateChange]);
+        }, [formState, startDateOnly, handleStartDateChange, minDate, maxDate]);
 
     const getStartTimeField: (overrides?: Partial<SchedulerEditorField>) => JSX.Element =
         useCallback((overrides: Partial<SchedulerEditorField> = {}) => {
@@ -270,6 +273,8 @@ export const EditorPopupFields: FC<EditorPopupFieldsProps> = ({ fields }: Editor
                         labelMode={extraProps.labelMode ?? 'Always'}
                         value={extraProps.value ?? (formState?.values.endDate as Date || endDateOnly)}
                         format={extraProps.format ?? dateFormat}
+                        minDate={minDate}
+                        maxDate={maxDate}
                         onChange={(args: DatePickerChangeEvent) => {
                             formState?.onChange('endDate', { value: args.value });
                             (extraProps.onChange ?? handleEndDateChange)?.(args);
@@ -281,7 +286,7 @@ export const EditorPopupFields: FC<EditorPopupFieldsProps> = ({ fields }: Editor
                     {formState?.errors?.endDate && <div className="sf-form-error">{formState.errors.endDate}</div>}
                 </FormField>
             );
-        }, [formState, endDateOnly, handleEndDateChange]);
+        }, [formState, endDateOnly, handleEndDateChange, minDate, maxDate]);
 
     const getEndTimeField: (overrides?: Partial<SchedulerEditorField>) => JSX.Element =
         useCallback((overrides: Partial<SchedulerEditorField> = {}) => {

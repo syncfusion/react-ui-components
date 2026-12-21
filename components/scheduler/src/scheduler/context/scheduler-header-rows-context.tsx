@@ -3,6 +3,7 @@ import { useSchedulerPropsContext } from './scheduler-context';
 import { useSchedulerRenderDatesContext } from './scheduler-render-dates-context';
 import { useProviderContext } from '@syncfusion/react-base';
 import { HeaderService } from '../services/HeaderService';
+import { TimelineYearService } from '../services/TimelineYearService';
 import { HeaderRowConfig } from '../types/scheduler-types';
 import { CellData, HeaderRowGroup } from '../types/internal-interface';
 
@@ -42,7 +43,7 @@ const SchedulerHeaderRowsContext: Context<SchedulerHeaderRowsType | null> =
  * SchedulerHeaderRowsProvider — publishes the timeline header last-row
  * `CellData[]` (finest track for work cells) plus Year/Month/Week groups.
  *
- * @param {ReactNode} props.children - Child components.
+ * @param {ReactNode} children - Child components.
  * @returns {JSX.Element} React component that provides the header-track context.
  *
  * @private
@@ -56,10 +57,15 @@ export const SchedulerHeaderRowsProvider: FC<{ children: ReactNode }> = ({
     const schedulerContentHeight: RefObject<number | null> = useRef<number | null>(null);
 
     const value: SchedulerHeaderRowsType = useMemo<SchedulerHeaderRowsType>(() => {
-        const actualHeaderRows: HeaderRowConfig[] = headerRows?.length > 0 ? headerRows :
-            ((viewType !== 'TimelineMonth' && timeScale?.enable) ? [{ option: 'Date' }, { option: 'Hour' }] : [{ option: 'Date' }]);
+        // Timeline year columns are always whole months (T-030): custom header rows cannot change that grain, so the
+        // Date and Hour options are ignored rather than desyncing the header from the 12 month cells.
+        const actualHeaderRows: HeaderRowConfig[] = viewType === 'TimelineYear' ? [{ option: 'Month' }] :
+            (headerRows?.length > 0 ? headerRows :
+                ((viewType !== 'TimelineMonth' && timeScale?.enable) ? [{ option: 'Date' }, { option: 'Hour' }] : [{ option: 'Date' }]));
+        // Timeline year columns are whole months (T-030): the group indices and spans are in month units, not day units.
+        const groupDates: Date[] = viewType === 'TimelineYear' ? TimelineYearService.getMonths(renderDates) : renderDates;
         const allHeaderGroups: { Year?: HeaderRowGroup[]; Month?: HeaderRowGroup[]; Week?: HeaderRowGroup[] } | null =
-            HeaderService.buildAllHeaderGroups(actualHeaderRows, renderDates, locale, weekRule, firstDayOfWeek);
+            HeaderService.buildAllHeaderGroups(actualHeaderRows, groupDates, locale, weekRule, firstDayOfWeek);
         const headerLastLevel: CellData[] = HeaderService.buildHeaderLastLevelCells(
             renderDates, headerRows, viewType, locale, startHour, endHour, timeScale, allHeaderGroups, workDays
         );

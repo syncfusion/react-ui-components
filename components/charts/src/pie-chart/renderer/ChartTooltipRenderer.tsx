@@ -1,10 +1,12 @@
 import { TooltipRefHandle, Tooltip } from '@syncfusion/react-svg-tooltip';
 import { useRef, useState, useEffect } from 'react';
+import { getNumberFormat, NumberFormatOptions } from '@syncfusion/react-base';
 import { registerChartEventHandler } from '../hooks/events';
 import { useLayout } from '../layout/LayoutContext';
 import { Chart, Points, Rect, SeriesProperties, TooltipContentFunction } from '../base/internal-interfaces';
 import { PieChartTooltipProps, PieChartFontProps, PieChartLocationProps, PieChartTooltipFormatterProps } from '../base/interfaces';
-import { indexFinder } from '../utils/helper';
+import { indexFinder, resolvePointDisplayFill } from '../utils/helper';
+import { Index } from './series-renderer/series-helper';
 
 /**
  * Resolved point and series for a hovered element.
@@ -72,24 +74,24 @@ export const PieChartTooltipRenderer: React.FC<PieChartTooltipProps> = (props: P
                     const isKeyboardNav: boolean = isKeyboardNavArg === true;
                     handleMouseMove(e, c, isKeyboardNav);
                 },
-                chart.element.id
+                chart?.element?.id
             );
             const unregisterMouseDown: () => void = registerChartEventHandler(
                 'mouseDown',
                 (e: Event, c: Chart) => handleMouseDown(e, c),
-                chart.element.id
+                chart?.element?.id
             );
 
             const unregisterMouseUp: () => void = registerChartEventHandler(
                 'mouseUp',
                 (e: Event) => handleMouseUp(e),
-                chart.element.id
+                chart?.element?.id
             );
 
             const unregisterMouseLeave: () => void = registerChartEventHandler(
                 'mouseLeave',
                 () => handleMouseLeave(),
-                chart.element.id
+                chart?.element?.id
             );
 
             chart.tooltipRef = tooltipRef;
@@ -249,11 +251,15 @@ export const PieChartTooltipRenderer: React.FC<PieChartTooltipProps> = (props: P
         let resolved: PointData = { point: null, series: null };
 
         if (targetEl !== null && targetEl.id) {
-            const indices: number = indexFinder(targetEl.id) as number;
-            if (indices !== null) {
-                const series: SeriesProperties = chart.visibleSeries[0];
-                const point: Points | undefined = series?.points[indices as number];
-                if (point) {
+            const indices: Index = indexFinder(targetEl.id, true) as Index;
+            if (indices.series >= 0 && (indices.point as number) >= 0) {
+                const series: SeriesProperties | undefined = chart.visibleSeries.find(
+                    (currentSeries: SeriesProperties): boolean => currentSeries.index === indices.series
+                );
+                const point: Points | undefined = series?.points.find(
+                    (currentPoint: Points): boolean => currentPoint.index === indices.point
+                );
+                if (series && point) {
                     resolved = { point, series };
                 }
             }
@@ -273,8 +279,8 @@ export const PieChartTooltipRenderer: React.FC<PieChartTooltipProps> = (props: P
             seriesIndex: (resolved.series as SeriesProperties).index
         };
 
-        const header: string = buildHeader(resolved, props);
-        let content: string = buildTooltipText(resolved, props);
+        const header: string = buildHeader(resolved, props, chart);
+        let content: string = buildTooltipText(resolved, props, chart);
 
         const customText: boolean | string | string[] = applyTooltipContentCallback(content, props);
         const cancelled: boolean = typeof customText === 'boolean' && customText === false;
@@ -319,32 +325,56 @@ export const PieChartTooltipRenderer: React.FC<PieChartTooltipProps> = (props: P
     }
 
     /**
-     * Resolves color for the tooltip marker/palette, preferring point color, then interiors, then props.fill.
+     * Resolves color for the tooltip marker/palette.
+     *
+     * Uses the shared `resolvePointDisplayFill` helper so the priority
+     * exactly matches the slice renderer and the legend:
+     *   1. point gradient → 2. series gradient → 3. point color
+     * When no gradient is set, this still returns the resolved point
+     * color, preserving the previous tooltip behavior.
      *
      * @param {PointData} data - Resolved point and series data
      * @returns {string} CSS color string for the tooltip marker/palette
      */
     function resolveColor(data: PointData): string {
-        const pointColor: string | undefined = data.point?.color;
-        return pointColor || '';
-
+        return resolvePointDisplayFill(
+            data.series as SeriesProperties,
+            data.point as Points
+        );
     }
 
     /**
      * Replaces ${prefix.key} tokens in the format using a strongly-typed object.
+     * Applies number formatting with grouping separator support for numeric values.
      *
      * @template T
      * @param {T} obj - Source object
      * @param {string} format - Template string containing ${prefix.key} tokens
      * @param {string} prefix - Prefix of the tokens (e.g., 'point' or 'series')
+     * @param {Chart} chart - Chart instance for accessing formatting options like useGroupingSeparator
      * @returns {string} A new string with tokens replaced by the object's values
      */
-    function replaceTokensFromObject<T extends object>(obj: T, format: string, prefix: string): string {
+    function replaceTokensFromObject<T extends object>(obj: T, format: string, prefix: string, chart: Chart): string {
         let result: string = format;
+
+        // Create number formatter with useGroupingSeparator option
+        const numberFormatOptions: NumberFormatOptions = {
+            locale: chart?.locale,
+            useGrouping: chart?.useGroupingSeparator || false
+        };
+        const formatter: Function = getNumberFormat(numberFormatOptions);
+
         for (const key of typedKeys(obj)) {
             const value: T[typeof key] = obj[key as keyof T];
             const placeholder: string = `\${${prefix}.${String(key)}}`;
-            const str: string = value != null ? String(value) : '';
+
+            // Apply number formatting for numeric values
+            let str: string = '';
+            if (value != null) {
+                const numValue: number = Number(value);
+                str = !isNaN(numValue) ? formatter(numValue) : String(value);
+            }
+
             result = result.split(placeholder).join(str);
         }
         return result;
@@ -358,9 +388,10 @@ export const PieChartTooltipRenderer: React.FC<PieChartTooltipProps> = (props: P
      *
      * @param {PointData} data - Resolved point and series data
      * @param {PieChartTooltipProps} tooltipProps - Tooltip props for format and customization
+     * @param {Chart} chart - Chart instance for accessing formatting options like useGroupingSeparator
      * @returns {string} The final tooltip content string
      */
-    function buildTooltipText(data: PointData, tooltipProps: PieChartTooltipProps): string {
+    function buildTooltipText(data: PointData, tooltipProps: PieChartTooltipProps, chart: Chart): string {
 
         let format: string = tooltipProps.format || '';
         if (!format) {
@@ -373,10 +404,10 @@ export const PieChartTooltipRenderer: React.FC<PieChartTooltipProps> = (props: P
         }
 
         if (data.point) {
-            format = replaceTokensFromObject<Points>(data.point, format, 'point');
+            format = replaceTokensFromObject<Points>(data.point, format, 'point', chart);
         }
         if (data.series) {
-            format = replaceTokensFromObject<SeriesProperties>(data.series, format, 'series');
+            format = replaceTokensFromObject<SeriesProperties>(data.series, format, 'series', chart);
         }
         return format;
     }
@@ -387,15 +418,16 @@ export const PieChartTooltipRenderer: React.FC<PieChartTooltipProps> = (props: P
      *
      * @param {PointData} data - Resolved point and series data
      * @param {PieChartTooltipProps} tooltipProps - Tooltip props containing optional headerText
+     * @param {Chart} chart - Chart instance for accessing formatting options like useGroupingSeparator
      * @returns {string} The final tooltip header string (or empty string if blank)
      */
-    function buildHeader(data: PointData, tooltipProps: PieChartTooltipProps): string {
+    function buildHeader(data: PointData, tooltipProps: PieChartTooltipProps, chart: Chart): string {
         const headerTemplate: string = tooltipProps.headerText == null ? '${point.x}' : (tooltipProps.headerText as string);
 
         let header: string = headerTemplate;
 
-        void (data.point && (header = replaceTokensFromObject<Points>(data.point, header, 'point')));
-        void (data.series && (header = replaceTokensFromObject<SeriesProperties>(data.series, header, 'series')));
+        void (data.point && (header = replaceTokensFromObject<Points>(data.point, header, 'point', chart)));
+        void (data.series && (header = replaceTokensFromObject<SeriesProperties>(data.series, header, 'series', chart)));
 
         const stripped: string = header.replace(/<b>/g, '').replace(/<\/b>/g, '').trim();
         if (stripped !== '') {

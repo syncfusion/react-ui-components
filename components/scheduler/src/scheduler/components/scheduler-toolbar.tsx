@@ -85,6 +85,26 @@ interface SchedulerToolbarProps {
     onCalendarChange?: (event: CalendarChangeEvent) => void;
 
     /**
+     * Earliest date selectable in the calendar
+     */
+    minDate?: Date;
+
+    /**
+     * Latest date selectable in the calendar
+     */
+    maxDate?: Date;
+
+    /**
+     * Disables the previous button
+     */
+    isPreviousDisabled?: boolean;
+
+    /**
+     * Disables the next button
+     */
+    isNextDisabled?: boolean;
+
+    /**
      * Custom header configuration props
      */
     customizeHeader?: (props: SchedulerHeaderProps) => ReactNode;
@@ -352,6 +372,10 @@ export const SchedulerToolbar: FC<SchedulerToolbarProps> = ({
     firstDayOfWeek = 0,
     calendarView = CalendarView.Month,
     onCalendarChange,
+    minDate,
+    maxDate,
+    isPreviousDisabled = false,
+    isNextDisabled = false,
     renderDates,
     customizeHeader,
     schedulerElementRef
@@ -402,10 +426,6 @@ export const SchedulerToolbar: FC<SchedulerToolbarProps> = ({
             if (id) { onViewButtonClick(id); }
         }, [onViewButtonClick]);
 
-    const shouldShowCustomDateRange: boolean = !!renderDates && renderDates.length >= 2;
-    const dateRangeTextForLabel: string | undefined = shouldShowCustomDateRange
-        ? `${renderDates[0]?.toDateString()} - ${renderDates[renderDates.length - 1]?.toDateString()}`
-        : dateRangeText;
     let dateRangeContent: ReactNode = dateRangeText;
 
     const getDefaultToolbarOrder: (defaultButtons: DefaultButtons) => ReactNode[] = (defaultButtons: DefaultButtons): ReactNode[] => {
@@ -438,6 +458,7 @@ export const SchedulerToolbar: FC<SchedulerToolbarProps> = ({
             <ToolbarItem key='previous'>
                 <PreviousButton
                     onClick={onPreviousClick}
+                    disabled={isPreviousDisabled}
                     {...(customProps?.previousProps || {})}
                 />
             </ToolbarItem>
@@ -446,6 +467,7 @@ export const SchedulerToolbar: FC<SchedulerToolbarProps> = ({
             <ToolbarItem key='next'>
                 <NextButton
                     onClick={onNextClick}
+                    disabled={isNextDisabled}
                     {...(customProps?.nextProps || {})}
                 />
             </ToolbarItem>
@@ -455,7 +477,7 @@ export const SchedulerToolbar: FC<SchedulerToolbarProps> = ({
                 <DateRangeButton
                     ref={popupAnchorRef}
                     onClick={onDateDropdownClick}
-                    ariaLabel={dateRangeTextForLabel}
+                    ariaLabel={dateRangeText}
                     dateRangeContent={dateRangeContent}
                     isCalendarOpen={isCalendarOpen}
                     onKeyDown={(event: React.KeyboardEvent<HTMLButtonElement>): void => {
@@ -565,6 +587,8 @@ export const SchedulerToolbar: FC<SchedulerToolbarProps> = ({
                             className={CSS_CLASSES.SCHEDULER_CALENDAR}
                             value={selectedDate}
                             onChange={onCalendarChange}
+                            minDate={minDate}
+                            maxDate={maxDate}
                             showTodayButton={true}
                             firstDayOfWeek={firstDayOfWeek}
                             start={calendarView}

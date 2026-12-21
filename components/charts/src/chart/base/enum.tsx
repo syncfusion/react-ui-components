@@ -226,13 +226,15 @@ export type EdgeLabelPlacement =
  * DateTime :- Represents a DateTime axis. Used for time-based data.
  * Category :- Represents a category axis. Ideal for discrete categories or labels.
  * Logarithmic :- Represents a logarithmic axis. Useful for data with exponential scale.
+ * DateTimeCategory :- Represents a date-based category axis that displays each date as a distinct category while preserving date-time label formatting.
  * ```
  */
 export type AxisValueType =
     'Double' |
     'DateTime' |
     'Category' |
-    'Logarithmic';
+    'Logarithmic' |
+    'DateTimeCategory';
 
 /**
  * Defines the actions to take when data labels intersect.

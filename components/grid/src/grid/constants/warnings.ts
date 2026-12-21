@@ -262,11 +262,11 @@ export const SEARCH_MODULE_REQUIRED_REMINDER: string =
     '- "SearchModule": required by "searchSettings.enabled" (Toolbar Search bar)';
 
 /**
- * Reminder line emitted when `filterSettings.enabled` is true but
+ * Reminder line emitted when filtering or Inline Filter is enabled but
  * `FilterModule` is not present in the `modules` prop.
  */
 export const FILTER_MODULE_REQUIRED_REMINDER: string =
-    '- "FilterModule": required by "filterSettings.enabled" (Filter bar / Excel filter dialog)';
+    '- "FilterModule": required by "filterSettings.enabled" (Filter bar / Excel filter dialog) or "inlineFilterSettings.enabled" (Inline Filter operators)';
 
 /**
  * Reminder line emitted when the sidebar requests the Columns panel without

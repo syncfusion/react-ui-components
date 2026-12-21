@@ -1,0 +1,50 @@
+{
+  "name": "@syncfusion/react-querybuilder",
+  "version": "35.1.37",
+  "description": "Syncfusion React Query Builder package is a feature-rich UI component for building and editing complex queries.",
+  "author": "Syncfusion Inc.",
+  "license": "SEE LICENSE IN license",
+  "keywords": [
+    "syncfusion",
+    "web-components",
+    "react",
+    "syncfusion-react",
+    "react-querybuilder"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/syncfusion/react-ui-components.git"
+  },
+  "homepage": "https://www.syncfusion.com/react-ui-components",
+  "module": "./index.js",
+  "readme": "README.md",
+  "dependencies": {
+    "@syncfusion/react-base": "~35.1.37",
+    "@syncfusion/react-buttons": "~35.1.37",
+    "@syncfusion/react-calendars": "~35.1.37",
+    "@syncfusion/react-data": "~35.1.37",
+    "@syncfusion/react-dropdowns": "~35.1.37",
+    "@syncfusion/react-icons": "~35.1.37",
+    "@syncfusion/react-inputs": "~35.1.37",
+    "@syncfusion/react-lists": "~35.1.37",
+    "@syncfusion/react-popups": "~35.1.37",
+    "@syncfusion/react-splitbuttons": "~35.1.37"
+  },
+  "devDependencies": {
+    "gulp": "4.0.2",
+    "gulp-typescript": "5.0.1",
+    "typescript": "5.7.2",
+    "gulp-sass": "6.0.1",
+    "sass": "1.92.1",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
+    "@types/node": "^22.15.17"
+  },
+  "scripts": {
+    "build": "gulp component-build"
+  },
+  "typings": "index.d.ts",
+  "sideEffects": false
+}

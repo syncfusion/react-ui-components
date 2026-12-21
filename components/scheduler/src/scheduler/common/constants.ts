@@ -14,6 +14,9 @@ export const CSS_CLASSES: Record<string, string> = {
     APPOINTMENT_DETAILS: 'sf-appointment-details',
     APPOINTMENT_EXPAND: 'sf-appointment-expand',
     APPOINTMENT_WRAPPER: 'sf-appointment-wrapper',
+    APPOINTMENT_GHOST: 'sf-appointment-ghost',
+    APPOINTMENT_DASHED: 'sf-appointment-dashed',
+    APPOINTMENT_DIMMED: 'sf-appointment-dimmed',
     BOTTOM_RESIZE_HANDLER: 'sf-bottom-handler',
     BLOCK_INDICATOR: 'sf-block-indicator',
     BLOCK_APPOINTMENT: 'sf-block-appointment',
@@ -22,6 +25,12 @@ export const CSS_CLASSES: Record<string, string> = {
     CELL_POPUP: 'sf-cell-popup',
     CELL_SUBJECT: 'sf-cell-subject',
     CELL_TIME: 'sf-cell-time',
+    INLINE_SUBJECT: 'sf-inline-subject',
+    INLINE_EDIT: 'sf-inline-edit',
+    INLINE_APPOINTMENT: 'sf-inline-appointment',
+    INLINE_CELL: 'sf-inline-cell',
+    INLINE_EDIT_HOST: 'sf-inline-edit-host',
+    INLINE_PLACEHOLDER_EVENT_KEY: 'sf-inline-placeholder',
     CONTENT_RIGHT: 'sf-content-end sf-content-right',
     CONTENT_SECTION: 'sf-content-section',
     CONTENT_TABLE: 'sf-content-table',
@@ -29,6 +38,7 @@ export const CSS_CLASSES: Record<string, string> = {
     CONTROL: 'sf-control',
     CONFIRMATION_DIALOG: 'sf-confirmation-dialog',
     CURRENT_DATE: 'sf-current-day',
+    CURRENT_DATE_CELL: 'sf-current-date',
     CURRENT_TIME: 'sf-current-time',
     CURRENT_TIMELINE: 'sf-current-timeline',
     CUSTOM_WEEKS: 'sf-custom-weeks',
@@ -44,7 +54,8 @@ export const CSS_CLASSES: Record<string, string> = {
     DESCRIPTION: 'sf-description',
     DESCRIPTION_CONTAINER: 'sf-description-container',
     DESCRIPTION_ROW: 'sf-description-row',
-    DISABLE: 'sf-disable',
+    DISABLED: 'sf-disabled',
+    READ_ONLY: 'sf-read-only',
     DISPLAY_BLOCK: 'sf-display-block',
     DISPLAY_FLEX: 'sf-display-flex',
     DISPLAY_INLINE: 'sf-display-inline',
@@ -79,6 +90,8 @@ export const CSS_CLASSES: Record<string, string> = {
     EVENT_SUBJECT: 'sf-event-subject',
     EVENT_TIME: 'sf-event-time',
     END_TIMEZONE_CONTAINER: 'sf-end-time-zone-container',
+    EVENT_LOADING_STRIPE: 'sf-event-loading-stripe',
+    LOADING_BLOCKER: 'sf-scheduler-loading-blocker',
     FLAT: 'sf-flat',
     FORM_CONTAINER: 'sf-form-container',
     HORIZONTAL_RESIZE_INNER: 'sf-horizontal-resize',
@@ -86,6 +99,7 @@ export const CSS_CLASSES: Record<string, string> = {
     HEADER_DATE: 'sf-header-date',
     HEADER_DAY: 'sf-header-day',
     HEADER_ROW: 'sf-header-row',
+    HEADER_STICKY: 'sf-header-sticky',
     HEADER_SECTION: 'sf-header-section',
     HIDE_CHILDREN: 'sf-hide-children',
     ICONS: 'sf-icons',
@@ -103,6 +117,7 @@ export const CSS_CLASSES: Record<string, string> = {
     MONTH_EVENT: 'sf-month-event',
     MORE_EVENT_CLOSE: 'sf-more-event-close',
     MORE_EVENT_CONTENT: 'sf-more-event-content',
+    MORE_EVENT_EMPTY: 'sf-more-event-empty',
     MORE_EVENT_DATE_HEADER: 'sf-more-event-date-header',
     MORE_EVENT_HEADER: 'sf-more-event-header',
     MORE_EVENT_HEADER_DATE: 'sf-more-event-header-date',
@@ -179,6 +194,7 @@ export const CSS_CLASSES: Record<string, string> = {
     RULE_SUMMARY_TEXT: 'sf-rule-summary-text',
     SAVE_EVENT: 'sf-save-event',
     SCHEDULER: 'sf-scheduler',
+    LIVE_REGION: 'sf-scheduler-live-region',
     SCHEDULER_CALENDAR: 'sf-scheduler-calendar',
     SCHEDULER_TABLE: 'sf-scheduler-table',
     SCHEDULER_TOOLBAR_CONTAINER: 'sf-scheduler-toolbar-container',
@@ -233,13 +249,14 @@ export const CSS_CLASSES: Record<string, string> = {
     AGENDA_EVENT_LIST: 'sf-agenda-event-list',
     AGENDA_EVENT_SUBJECT_WRAP: 'sf-subject-wrap',
     AGENDA_NO_EVENTS: 'sf-agenda-no-events',
+    AGENDA_VIRTUAL_SPACER: 'sf-agenda-virtual-spacer',
     AGENDA_EMPTY_STATE: 'sf-empty-state',
     AGENDA_RESOURCE_ROW: 'sf-agenda-resource-row',
     AGENDA_RESOURCE_ROWS: 'sf-agenda-resource-rows',
     AGENDA_RESOURCE_NAME: 'sf-agenda-resource-name',
+    AGENDA_RESOURCE_HEADER_CONTENT: 'sf-agenda-resource-header-content',
     AGENDA_RESOURCE_CONTENT: 'sf-agenda-resource-content',
     AGENDA_RESOURCE_CHILDREN: 'sf-agenda-resource-children',
-    AGENDA_RESOURCE_GROUP_BY_DATE: 'sf-agenda-resource-group-by-date',
     AGENDA_RESOURCE_ROW_BRANCH: 'sf-agenda-resource-row-branch',
     AGENDA_RESOURCE_ROW_LEAF: 'sf-agenda-resource-row-leaf',
     TIMELINE_VIEW: 'sf-timeline-view',
@@ -247,6 +264,20 @@ export const CSS_CLASSES: Record<string, string> = {
     TIMELINE_WEEK_VIEW: 'sf-timeline-week-view',
     TIMELINE_WORKWEEK_VIEW: 'sf-timeline-workweek-view',
     TIMELINE_MONTH_VIEW: 'sf-timeline-month-view',
+    TIMELINE_YEAR_VIEW: 'sf-timeline-year-view',
+    TIMELINE_YEAR_GROUPED_VIEW: 'sf-timeline-year-grouped',
+    TIMELINE_YEAR_MONTH_HEADER: 'sf-timeline-year-month-header',
+    TIMELINE_YEAR_CORNER: 'sf-timeline-year-corner',
+    YEAR_EVENT_INDICATOR: 'sf-year-event-indicator',
+    YEAR_VIEW: 'sf-year-view',
+    YEAR_MONTHS: 'sf-year-months',
+    YEAR_MONTH: 'sf-year-month',
+    YEAR_MONTH_TITLE: 'sf-year-month-title',
+    YEAR_WEEK: 'sf-year-week',
+    YEAR_WEEKDAY: 'sf-year-weekday',
+    YEAR_WEEK_NUMBER: 'sf-year-week-number',
+    SHOW_WEEK_NUMBER: 'sf-show-week-number',
+    DAY: 'sf-day',
     TIMELINE_CONTAINER: 'sf-timeline-container',
     TIMELINE_GRID: 'sf-timeline-grid',
     TIMELINE_DATE_LABEL_CELL: 'sf-day-header',
@@ -255,14 +286,62 @@ export const CSS_CLASSES: Record<string, string> = {
     TIMELINE_HEADER_MONTH: 'sf-month-header',
     TIMELINE_HEADER_WEEK: 'sf-week-header',
     TIMELINE_EVENT_ROW: 'sf-timeline-event-row',
+    TIMELINE_VIRTUAL_ROW: 'sf-timeline-virtual-row',
     TIMELINE_MORE_INDICATOR: 'sf-timeline-more-indicator',
     TIMELINE_EVENTS_CONTAINER: 'sf-timeline-events-container',
     TIMELINE_RESOURCE_COLUMN: 'sf-timeline-resource-column',
     TIMELINE_RESOURCE_COLUMN_WRAPPER: 'sf-timeline-resource-column-wrapper',
     TIMELINE_RESOURCE_ROW: 'sf-timeline-resource-row',
+    VIRTUAL_TRACK: 'sf-virtual-track',
+    VIRTUAL_VERTICAL_SCROLLBAR: 'sf-virtual-vertical-scrollbar',
+    VIRTUAL_VERTICAL_SCROLLBAR_TRACK: 'sf-virtual-vertical-scrollbar-track',
+    VIRTUAL_HORIZONTAL_SCROLLBAR: 'sf-virtual-horizontal-scrollbar',
+    VIRTUAL_HORIZONTAL_SCROLLBAR_TRACK: 'sf-virtual-horizontal-scrollbar-track',
     COMPACT_VIEW_HEADER: 'sf-compact-header',
     COMPACT_VIEW_MENU_BTN: 'sf-compact-menu-btn',
     COMPACT_VIEW_BREADCRUMB: 'sf-compact-breadcrumb',
     COMPACT_VIEW_BREADCRUMB_LEVEL: 'sf-compact-breadcrumb-level',
     COMPACT_VIEW_RESOURCE_NAME_SEPARATOR: 'sf-resource-name-separator'
 };
+
+/**
+ * Attribute that carries the month key (`year-month`, month 0-11) on a Timeline year month row, so the view can find the row to scroll to.
+ */
+export const TIMELINE_YEAR_MONTH_KEY_ATTRIBUTE: string = 'data-month-key';
+
+/** Month title and grid name of a Year Month Grid. */
+export const YEAR_MONTH_FORMAT: string = 'MMMM yyyy';
+
+/** Accessible name of a Year cell: weekday and full date. */
+export const YEAR_CELL_NAME_FORMAT: string = 'EEEE, d MMMM yyyy';
+
+/** Single-letter weekday header of a Year Month Grid. */
+export const YEAR_WEEKDAY_FORMAT: string = 'EEEEE';
+
+/** Full weekday name, the accessible name of the single-letter header. */
+export const YEAR_WEEKDAY_LABEL_FORMAT: string = 'EEEE';
+
+/**
+ * Default format of a Timeline year month header when `dateFormat` is not set.
+ */
+export const TIMELINE_YEAR_MONTH_FORMAT: string = 'MMMM y';
+
+/**
+ * CSS custom property on a Timeline year month row: the number of event lanes (plus one for "+N more") the row has to fit.
+ * The theme turns it into the height of the event area of every cell in the row.
+ */
+export const TIMELINE_YEAR_LANES_PROPERTY: string = '--sf-timeline-year-lanes';
+
+/**
+ * CSS custom property on the Year view: the number of weekday columns of a Month Grid (7, or fewer when weekdays are hidden).
+ */
+export const YEAR_COLUMNS_PROPERTY: string = '--sf-year-columns';
+
+/** Pointer movement in pixels before a press on a cell becomes an active drag-to-create gesture. */
+export const DRAG_CREATE_START_THRESHOLD: number = 5;
+
+/** Milliseconds a touch must stay still before it starts a drag-to-create gesture; the default tap-hold delay of the base `Touch`. */
+export const DRAG_CREATE_TAP_HOLD_DELAY: number = 750;
+
+/** Placeholder id and guid of the synthetic event that previews a drag-to-create range. */
+export const DRAG_CREATE_PLACEHOLDER_KEY: string = 'sf-drag-create-placeholder';

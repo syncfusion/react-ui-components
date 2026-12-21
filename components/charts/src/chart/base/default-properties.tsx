@@ -43,6 +43,11 @@ const defaultStripLineSettings: ChartStripLineProps = {
 
 const defaultScrollBarSettings: ChartScrollbarProps  = {
     enable: true,
+    pointsLength: null,
+    range: {
+        minimum: null,
+        maximum: null
+    },
     trackColor: '#E0E0E0',
     thumbRadius: 6,
     trackRadius: 6,
@@ -937,6 +942,7 @@ export const defaultChartConfigs: ChartConfig = {
         enable: false,
         showMarker: true,
         shared: false,
+        split: false,
         fill: undefined,
         headerText: undefined,
         opacity: undefined,

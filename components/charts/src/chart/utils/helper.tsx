@@ -9,6 +9,7 @@ import { AxisModel, Chart, ColumnProps, MarginModel, PathOptions, Points, Rect, 
 import { TextAnchor, TextOverflow, TitlePosition } from '../../common';
 import { sortAsc, percentileExclusive, percentileInclusive, quartilesAuto, median } from '../renderer/SeriesRenderer/BoxAndWhiskerSeriesRenderer';
 import { colorNameToHex } from '../renderer/SeriesRenderer/DataLabelRender';
+import { measureTextWithCache, measureWithCache } from '../../common/text-measure-cache';
 
 /**
  * Measures the size of the given text using the specified font and theme font style.
@@ -20,32 +21,35 @@ import { colorNameToHex } from '../renderer/SeriesRenderer/DataLabelRender';
  * @private
  */
 export function measureText(text: string, font: TextStyleModel, themeFontStyle: TextStyleModel): ChartSizeProps {
-    const svg: SVGSVGElement = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    const textEl: SVGTextElement = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-    textEl.textContent = text;
-
     const fontStyle: string = font.fontStyle || themeFontStyle.fontStyle;
     const fontWeight: string = font.fontWeight || themeFontStyle.fontWeight;
     const fontSize: string = font.fontSize || themeFontStyle.fontSize;
     const fontFamily: string = font.fontFamily || themeFontStyle.fontFamily;
 
-    textEl.style.fontStyle = fontStyle;
-    textEl.style.fontWeight = fontWeight;
-    textEl.style.fontSize = fontSize;
-    textEl.style.fontFamily = fontFamily;
+    // Reuses the size measured earlier within an animation frame cache (see `runWithTextMeasureCache`).
+    return measureTextWithCache(text, fontStyle, fontWeight, fontSize, fontFamily, (): ChartSizeProps => {
+        const svg: SVGSVGElement = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        const textEl: SVGTextElement = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        textEl.textContent = text;
 
-    svg.appendChild(textEl);
-    svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    svg.setAttribute('width', '0');
-    svg.setAttribute('height', '0');
-    svg.style.position = 'absolute';
-    svg.style.visibility = 'hidden';
-    svg.style.pointerEvents = 'none';
+        textEl.style.fontStyle = fontStyle;
+        textEl.style.fontWeight = fontWeight;
+        textEl.style.fontSize = fontSize;
+        textEl.style.fontFamily = fontFamily;
 
-    document.body.appendChild(svg);
-    const bbox: DOMRect = textEl.getBoundingClientRect();
-    document.body.removeChild(svg);
-    return { width: bbox.width, height: bbox.height };
+        svg.appendChild(textEl);
+        svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        svg.setAttribute('width', '0');
+        svg.setAttribute('height', '0');
+        svg.style.position = 'absolute';
+        svg.style.visibility = 'hidden';
+        svg.style.pointerEvents = 'none';
+
+        document.body.appendChild(svg);
+        const bbox: DOMRect = textEl.getBoundingClientRect();
+        document.body.removeChild(svg);
+        return { width: bbox.width, height: bbox.height };
+    });
 }
 
 /**
@@ -290,6 +294,17 @@ export function logBase(value: number, base: number): number {
  */
 export function withIn(value: number, range: VisibleRangeProps): boolean {
     return (value <= range.maximum) && (value >= range.minimum);
+}
+
+/**
+ * Checks if an axis uses category-style slot layout (one equal-width slot per data point).
+ *
+ * @param {AxisModel} axis - The axis to check.
+ * @returns {boolean} - True if the axis is Category or DateTimeCategory; otherwise false.
+ * @private
+ */
+export function isCategorySlotAxis(axis: AxisModel): boolean {
+    return axis.valueType === 'Category' || axis.valueType === 'DateTimeCategory';
 }
 
 /**
@@ -1500,10 +1515,10 @@ export function getDataLabelText(currentPoint: Points, series: SeriesProperties,
         // Add default case to ensure all code paths return a value
         return text;
     }
-    if ((labelFormat) && !currentPoint.text) {
+    if ((labelFormat || chart.useGroupingSeparator) && !currentPoint.text) {
         const option: NumberFormatOptions = {
             locale: chart.locale,
-            useGrouping: false,
+            useGrouping: chart.useGroupingSeparator || false,
             format: customLabelFormat ? '' : labelFormat
         };
         series.yAxis.format = getNumberFormat(option);
@@ -1603,66 +1618,76 @@ export function isDataLabelOverlapWithChartBound(rectCoordinates: ChartLocationP
  */
 export function rotateTextSize(
     font: ChartFontProps, text: string, angle: number, chart: Chart, themeFontStyle: ChartFontProps): ChartSizeProps {
-    const svg: SVGSVGElement = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    const textEl: SVGTextElement = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    // Reuses the size measured earlier within an animation frame cache (see `runWithTextMeasureCache`). The key holds
+    // every input of the measurement below.
+    const measure: () => ChartSizeProps = (): ChartSizeProps => {
+        const svg: SVGSVGElement = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        const textEl: SVGTextElement = document.createElementNS('http://www.w3.org/2000/svg', 'text');
 
-    const textCollection: string[] = [];
-    let labelText: string = '';
+        const textCollection: string[] = [];
+        let labelText: string = '';
 
-    labelText = isBreakLabel(text)
-        ? text.split('<br>')[0]
-        : text as string;
+        labelText = isBreakLabel(text)
+            ? text.split('<br>')[0]
+            : text as string;
 
-    textEl.textContent = labelText;
-    const fontStyle: string = font.fontStyle as string;
-    const fontWeight: string = font.fontWeight as string;
-    const fontSize: string = font.fontSize as string;
-    const fontFamily: string = font.fontFamily as string;
+        textEl.textContent = labelText;
+        const fontStyle: string = font.fontStyle as string;
+        const fontWeight: string = font.fontWeight as string;
+        const fontSize: string = font.fontSize as string;
+        const fontFamily: string = font.fontFamily as string;
 
-    textEl.setAttribute('id', 'rotate_text');
-    textEl.style.fontStyle = fontStyle;
-    textEl.style.fontWeight = fontWeight;
-    textEl.style.fontSize = fontSize;
-    textEl.style.fontFamily = fontFamily;
-    textEl.setAttribute('text-anchor', 'middle');
-    const rotateAngle: number = isNaN(angle as number) ? 0 : angle;
-    textEl.setAttribute('transform', `rotate(${rotateAngle}, 0, 0)`);
-    textEl.setAttribute('x', `${chart.chartAreaRect.x}`);
-    textEl.setAttribute('y', `${chart.chartAreaRect.y}`);
+        textEl.setAttribute('id', 'rotate_text');
+        textEl.style.fontStyle = fontStyle;
+        textEl.style.fontWeight = fontWeight;
+        textEl.style.fontSize = fontSize;
+        textEl.style.fontFamily = fontFamily;
+        textEl.setAttribute('text-anchor', 'middle');
+        const rotateAngle: number = isNaN(angle as number) ? 0 : angle;
+        textEl.setAttribute('transform', `rotate(${rotateAngle}, 0, 0)`);
+        textEl.setAttribute('x', `${chart.chartAreaRect.x}`);
+        textEl.setAttribute('y', `${chart.chartAreaRect.y}`);
 
-    // Handle multi-line text with tspan elements
-    if (textCollection.length > 1) {
-        textEl.textContent = '';
+        // Handle multi-line text with tspan elements
+        if (textCollection.length > 1) {
+            textEl.textContent = '';
 
-        for (let i: number = 0; i < textCollection.length; i++) {
-            const tspanEl: SVGTSpanElement = document.createElementNS('http://www.w3.org/2000/svg', 'tspan');
-            tspanEl.textContent = textCollection[i as number];
-            tspanEl.setAttribute('x', '0');
+            for (let i: number = 0; i < textCollection.length; i++) {
+                const tspanEl: SVGTSpanElement = document.createElementNS('http://www.w3.org/2000/svg', 'tspan');
+                tspanEl.textContent = textCollection[i as number];
+                tspanEl.setAttribute('x', '0');
 
-            if (i === 0) {
-                tspanEl.setAttribute('dy', '0');
-            } else {
+                if (i === 0) {
+                    tspanEl.setAttribute('dy', '0');
+                } else {
 
-                const height: number = measureText(textCollection[i as number],
-                                                   font as TextStyleModel, themeFontStyle as TextStyleModel).height;
-                tspanEl.setAttribute('dy', height.toString());
+                    const height: number = measureText(textCollection[i as number],
+                                                       font as TextStyleModel, themeFontStyle as TextStyleModel).height;
+                    tspanEl.setAttribute('dy', height.toString());
+                }
+
+                textEl.appendChild(tspanEl);
             }
-
-            textEl.appendChild(tspanEl);
         }
-    }
 
-    svg.appendChild(textEl);
-    svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    svg.setAttribute('width', `${chart.chartAreaRect.width}`);
-    svg.setAttribute('height', `${chart.chartAreaRect.height}`);
+        svg.appendChild(textEl);
+        svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        svg.setAttribute('width', `${chart.chartAreaRect.width}`);
+        svg.setAttribute('height', `${chart.chartAreaRect.height}`);
 
 
-    document.body.appendChild(svg);
-    const bbox: DOMRect = textEl.getBoundingClientRect();
-    document.body.removeChild(svg);
+        document.body.appendChild(svg);
+        const bbox: DOMRect = textEl.getBoundingClientRect();
+        document.body.removeChild(svg);
 
-    return { width: bbox.width, height: bbox.height };
+        return { width: bbox.width, height: bbox.height };
+    };
+    const area: Rect = chart.chartAreaRect;
+    const keyParts: (string | number | undefined)[] = [
+        'rotate', isBreakLabel(text) ? text.split('<br>')[0] : text, font.fontStyle, font.fontWeight, font.fontSize,
+        font.fontFamily, angle, area?.x, area?.y, area?.width, area?.height
+    ];
+    return measureWithCache(keyParts, measure);
 }
 
 /**

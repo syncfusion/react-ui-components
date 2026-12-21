@@ -13,11 +13,15 @@ import { FilterPredicates } from '../types/filter.interfaces';
 import { ColumnProps } from '../types/column.interfaces';
 import { AggregateColumnProps, AggregateRowProps } from '../types/aggregate.interfaces';
 import { SearchSettings } from '../types/search.interfaces';
+import { useRef, MutableRefObject } from 'react';
 import { MutableGridSetter, UseDataResult, UseAggregateSelectionResult, MutableGridBase, DataChangeRequestEvent, DataRequestEvent, PendingState } from '../types/interfaces';
 import { payload } from '../types/edit.interfaces';
 import { extend, isNullOrUndefined} from '@syncfusion/react-base/src/util';
 import { getPredicate } from '../utils/utils';
-import { DataManager, AdaptorOptions, Deferred, DataResult, UrlAdaptor, Predicate, Query } from '@syncfusion/react-data';
+import { DataManager, AdaptorOptions, Deferred, DataResult, Predicate, Query, ReturnType, DataUtil, UrlAdaptor } from '@syncfusion/react-data';
+import { CacheEntry, PagingCache, generateCacheKey, getQueryContext, getQueryPagingArgs,
+    getCachedResponse, setCachedResponse, toCachedResponse, clearCacheOnQueryContextChange, isCacheableResponse } from '../hooks/usePagingCache';
+
 
 // Constants for query operations
 const QUERY_FUNCTION_KEY: string = 'fn';
@@ -28,6 +32,18 @@ const REQUEST_TYPE_SAVE: string = 'save';
 const REQUEST_TYPE_UPDATE: string = 'update';
 const REQUEST_TYPE_FILTER_CHOICE: string = 'filterChoiceRequest';
 const DATA_REQUEST_EVENT_NAME: string = 'onDataRequest';
+
+/**
+ * Determines whether a column uses date-based search formatting.
+ *
+ * @param {ColumnProps} column - Grid column to inspect.
+ * @returns {boolean} True when the column is a date, datetime, or date-only column.
+ * @private
+ */
+function isDateSearchColumn<T>(column?: ColumnProps<T>): boolean {
+    const columnType: string = column?.type?.toLowerCase() || '';
+    return ['date', 'datetime', 'dateonly'].includes(columnType);
+}
 
 /**
  * Custom hook to manage data operations for the grid
@@ -46,6 +62,34 @@ export const useData: <T>(gridInstance?: Partial<IGrid<T>> & Partial<MutableGrid
     groupCaptionAggregateType?: Map<string, AggregateType[] | string[]>
 ): UseDataResult<T> => {
     const grid: Partial<IGrid<T>> & Partial<MutableGridSetter<T>> & Partial<MutableGridBase<T>> = gridInstance;
+
+    // In-memory paging cache for custom data binding (PageSettings.enableCache).
+    // Bound to the Grid instance lifecycle; no TTL, size limits, or LRU —
+    // mirrors the DataManager enableCache path (react-data/src/manager.ts:402-410).
+    const pagingCache: PagingCache<T> = useRef(new Map<string, CacheEntry<T>>()).current;
+    const previousQueryContextKey: MutableRefObject<string> = useRef(undefined);
+
+    /**
+     * Resolves the cache key for the current request. When the query-context
+     * portion changes, the whole cache is cleared (mirrors
+     * react-data/src/manager.ts:389-393).
+     */
+    const resolvePagingCacheKey: (query: Query) => string | undefined = useCallback((query: Query): string | undefined => {
+        if (!grid.pageSettings?.enableCache) {
+            return undefined;
+        }
+        const paging: { skip: number; take: number } = getQueryPagingArgs(query);
+        const skip: number = paging.skip;
+        // Infinite scrolling addresses pages by `skip` only (onSkip, or no paging
+        // entry for the first block), so `take` is 0 there. Normalize it to the
+        // page size so the seeded first block and later blocks share one key shape.
+        const take: number = paging.take || (grid.scrollMode === ScrollMode.Infinite ? grid.pageSettings.pageSize : 0);
+        const queryContext: CacheEntry<T>['queryContext'] = getQueryContext(query);
+        const contextKey: string = generateCacheKey(0, 0, queryContext);
+        clearCacheOnQueryContextChange(contextKey, previousQueryContextKey.current, pagingCache);
+        previousQueryContextKey.current = contextKey;
+        return generateCacheKey(skip, take, queryContext);
+    }, [grid.pageSettings, grid.scrollMode, pagingCache]);
     const dataManager: DataManager | DataResult = useMemo(() => {
         const gridDataSource: DataManager | DataResult = grid.dataSource as DataManager | DataResult;
         return gridDataSource;
@@ -181,8 +225,58 @@ export const useData: <T>(gridInstance?: Partial<IGrid<T>> & Partial<MutableGrid
                 new DataManager(grid?.dataSource as DataManager);
             const adaptor: AdaptorOptions = dataManager.adaptor;
             const adaptorWithMethod: { getModuleName?: Function } = adaptor as { getModuleName?: Function };
-            if (adaptorWithMethod.getModuleName &&
-                adaptorWithMethod.getModuleName() === 'ODataV4Adaptor') {
+            const adaptorName: string | undefined = adaptorWithMethod.getModuleName?.();
+            const usesODataPredicateSearch: boolean = isRemote() && adaptorName === 'ODataV4Adaptor';
+            const columnsByField: Map<string, ColumnProps<T>> = new Map<string, ColumnProps<T>>();
+            for (const column of (grid.columns || []) as ColumnProps<T>[]) {
+                if (column.field) {
+                    columnsByField.set(column.field, column);
+                }
+            }
+            let hasParsedDate: boolean = false;
+            if (usesODataPredicateSearch) {
+                for (const field of fields) {
+                    const column: ColumnProps<T> | undefined = columnsByField.get(field);
+                    if (!column || column.allowFormula || !isDateSearchColumn(column)) {
+                        predicateList.push(new Predicate(
+                            field, sSettings.operator, grid.searchSettings?.value,
+                            sSettings.caseSensitive, sSettings.ignoreAccent
+                        ));
+                        continue;
+                    }
+
+                    const columnType: string = column.type?.toLowerCase() || '';
+                    if (typeof column.parseFn !== 'function') {
+                        continue;
+                    }
+                    const parsedValue: unknown = column.parseFn(grid.searchSettings?.value);
+                    if (!(parsedValue instanceof Date) || isNaN(parsedValue.getTime())) {
+                        continue;
+                    }
+                    hasParsedDate = true;
+                    if (columnType === 'date' || columnType === 'datetime') {
+                        const startOfDay: Date = new Date(
+                            parsedValue.getFullYear(), parsedValue.getMonth(), parsedValue.getDate()
+                        );
+                        const startOfNextDay: Date = new Date(startOfDay);
+                        startOfNextDay.setDate(startOfNextDay.getDate() + 1);
+                        predicateList.push(Predicate.and(
+                            new Predicate(field, 'greaterThanOrEqual', startOfDay),
+                            new Predicate(field, 'lessThan', startOfNextDay)
+                        ));
+                    } else {
+                        predicateList.push(new Predicate(field, 'equal', parsedValue));
+                    }
+                }
+            }
+            if (usesODataPredicateSearch && hasParsedDate) {
+                const predList: Predicate = predicateList.length === 1
+                    ? predicateList[0]
+                    : Predicate.or(predicateList);
+                predList.key = grid.searchSettings?.value;
+                query.where(predList);
+            } else if (usesODataPredicateSearch) {
+                predicateList.length = 0;
                 for (let i: number = 0; i < fields.length; i++) {
                     predicateList.push(new Predicate(
                         fields[parseInt(i.toString(), 10)], sSettings.operator, grid.searchSettings?.value,
@@ -193,6 +287,38 @@ export const useData: <T>(gridInstance?: Partial<IGrid<T>> & Partial<MutableGrid
                 predList.key = grid.searchSettings?.value;
                 query.where(predList);
             } else {
+                const existingFilterComparer: Function | undefined = filterComparer;
+                filterComparer = (field: string, record: Object): unknown => {
+                    const column: ColumnProps<T> | undefined = columnsByField.get(field);
+                    if (column && !column.allowFormula && isDateSearchColumn(column)) {
+                        const fieldValue: unknown = DataUtil.getObject(field, record);
+                        if (isNullOrUndefined(fieldValue)) {
+                            return '';
+                        }
+                        let formattedFieldValue: unknown = fieldValue;
+                        if (typeof fieldValue === 'string' || typeof fieldValue === 'number') {
+                            const parsedDate: Date = new Date(fieldValue);
+                            if (!isNaN(parsedDate.getTime())) {
+                                formattedFieldValue = parsedDate;
+                            }
+                        }
+                        try {
+                            const formattedValue: unknown = column.formatFn
+                                ? column.formatFn(formattedFieldValue)
+                                : formattedFieldValue;
+                            return formattedValue === null || formattedValue === undefined
+                                ? ''
+                                : String(formattedValue);
+                        } catch {
+                            return typeof fieldValue === 'string' || typeof fieldValue === 'number'
+                                ? String(fieldValue)
+                                : '';
+                        }
+                    }
+                    return existingFilterComparer
+                        ? existingFilterComparer(field, record)
+                        : DataUtil.getObject(field, record);
+                };
                 query.search(grid.searchSettings?.value, fields, sSettings.operator, sSettings.caseSensitive,
                              sSettings.ignoreAccent, filterComparer);
             }
@@ -303,6 +429,43 @@ export const useData: <T>(gridInstance?: Partial<IGrid<T>> & Partial<MutableGrid
         const key: string = primaryKeys.length > 0 ? primaryKeys[0] : 'id';
 
         if (dataManager && 'result' in dataManager) {
+            // Paging cache (PageSettings.enableCache): on a cache hit, return the
+            // cached page response without raising onDataRequest. Applies to both
+            // grid-managed and externally-controlled paging — both produce the same
+            // (skip, take, query context) key through generateQuery.
+            const cacheKey: string | undefined = resolvePagingCacheKey(currentQuery);
+            if (cacheKey !== undefined) {
+                const cachedEntry: CacheEntry<T> = getCachedResponse(cacheKey, pagingCache);
+                if (cachedEntry) {
+                    return Promise.resolve(toCachedResponse(cachedEntry));
+                }
+                const def: Deferred = eventPromise(args, currentQuery, key);
+                // Intercept the resolver the app calls with its response and
+                // cache the served payload (def.promise resolves with the new
+                // dataSource object; wrapping the resolver guarantees we see
+                // exactly what the app served, mirroring the DataManager
+                // failureFunc behavior — failed responses never reach this path).
+                const stateAfterRequest: PendingState = dataState.current;
+                if (stateAfterRequest?.resolver) {
+                    const appResolver: Function = stateAfterRequest.resolver;
+                    stateAfterRequest.resolver = (response: Object): void => {
+                        const result: DataResult = response as DataResult;
+                        if (isCacheableResponse(result)) {
+                            const { skip, take }: { skip: number; take: number } = getQueryPagingArgs(currentQuery);
+                            setCachedResponse(cacheKey, {
+                                skip,
+                                take,
+                                queryContext: getQueryContext(currentQuery),
+                                records: result.result as T[],
+                                totalCount: result.count,
+                                response: { ...result }
+                            }, pagingCache);
+                        }
+                        appResolver(response);
+                    };
+                }
+                return def.promise;
+            }
             const def: Deferred = eventPromise(args, currentQuery, key);
             return def.promise;
         } else {
@@ -361,7 +524,44 @@ export const useData: <T>(gridInstance?: Partial<IGrid<T>> & Partial<MutableGrid
             }
             }
         }
-    }, [dataManager, generateQuery, grid.getPrimaryKeyFieldNames]);
+    }, [dataManager, generateQuery, grid.getPrimaryKeyFieldNames, grid.pageSettings, resolvePagingCacheKey]);
+
+    /**
+     * Seeds the paging cache with a response that arrived through the custom
+     * binding resolver path (the parent-supplied `dataSource` prop) instead of
+     * `getData` — i.e. the initial page rendered before any `onDataRequest`
+     * navigation. Keying uses the same `resolvePagingCacheKey` composition as
+     * lookup, so the initial page is cached under the same effective key used
+     * when the page is revisited (spec: opsx-20261012-custom-binding-paging-cache).
+     *
+     * Only the current-key entry is refreshed by each call; entries for other
+     * pages are untouched (a `dataSource` prop change does NOT invalidate the
+     * rest of the cache — the spec leaves source-change invalidation
+     * unresolved, and only a query-context change clears the cache).
+     *
+     * @param {ReturnType} response - The initial custom-binding response payload.
+     * @returns {void}
+     * @private
+     */
+    const seedPagingCache: (response: ReturnType) => void = useCallback((response: ReturnType): void => {
+        if (!isCacheableResponse(response as unknown as DataResult)) {
+            return;
+        }
+        const currentQuery: Query = generateQuery().requiresCount();
+        const cacheKey: string | undefined = resolvePagingCacheKey(currentQuery);
+        if (cacheKey === undefined) {
+            return;
+        }
+        const { skip, take }: { skip: number; take: number } = getQueryPagingArgs(currentQuery);
+        setCachedResponse(cacheKey, {
+            skip,
+            take,
+            queryContext: getQueryContext(currentQuery),
+            records: (response as { result: T[] }).result,
+            totalCount: (response as DataResult).count,
+            response: { ...(response as unknown as DataResult) }
+        }, pagingCache);
+    }, [generateQuery, resolvePagingCacheKey, pagingCache]);
 
     const getStateEventArgument: (query: Query) => DataRequestEvent = (query: Query): DataRequestEvent => {
         const adaptr: UrlAdaptor = new UrlAdaptor();
@@ -420,5 +620,5 @@ export const useData: <T>(gridInstance?: Partial<IGrid<T>> & Partial<MutableGrid
             return def;
         }, [gridAction, grid, dataManager]);
 
-    return { generateQuery, dataManager, isRemote, getData, dataState, getStateEventArgument };
+    return { generateQuery, dataManager, isRemote, getData, dataState, getStateEventArgument, seedPagingCache };
 };

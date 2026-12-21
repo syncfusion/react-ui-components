@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react';
 import { Chart } from '../base/internal-interfaces';
+import {
+    ChartIdSource, createScopedRegistry, ScopedListenerRegistry, triggerScopedVersion, useScopedVersion, VersionInfo
+} from '../../common/scoped-render-registry';
 
 /**
  * Represents a generic event handler for chart interactions.
@@ -104,7 +106,7 @@ export function callChartEventHandlers(
     eventType: EventType,
     e: MouseEvent | TouchEvent | WheelEvent,
     chart: Chart,
-    ...args: (ChartEventArg | ChartLocationArg | ChartTargetArg|  boolean)[]
+    ...args: (ChartEventArg | { x?: number; y?: number; targetId?: string } | boolean)[]
 ): void {
     const chartId: string = chart?.element?.id;
 
@@ -116,14 +118,18 @@ export function callChartEventHandlers(
     }
 
 }
-// For axis render version
-interface VersionInfo {
-    version: number;
-    id: string;
-}
+/**
+ * Render notification registries of the Pie Chart.
+ *
+ * Each registry delivers a notification only to the subscribers of the chart that triggered it (see
+ * `scoped-render-registry`). Earlier every notification was broadcast to every Pie Chart on the page, so a legend
+ * click, a data update or an animation frame in one Pie Chart re-rendered, and re-ran the effects of, the subscribed
+ * components of all the other Pie Charts.
+ */
+
 // For center label render version
 const centerLabelVersions: { [chartId: string]: number } = {};
-let centerLabelListeners: ((info: VersionInfo) => void)[] = [];
+const centerLabelListeners: ScopedListenerRegistry<VersionInfo> = createScopedRegistry<VersionInfo>();
 
 /**
  * Hook to register center label change trigger function
@@ -132,195 +138,66 @@ let centerLabelListeners: ((info: VersionInfo) => void)[] = [];
  */
 export const useRegisterCenterLabelRender: () => (chartId?: string) => void = () => {
     return (chartId?: string) => {
-        const id: string = chartId as string;
-
-        if (!centerLabelVersions[id as string]) {
-            centerLabelVersions[id as string] = 0;
-        }
-
-        centerLabelVersions[id as string]++;
-        centerLabelListeners.forEach((fn: (info: VersionInfo) => void) => fn({ version: centerLabelVersions[id as string], id }));
+        triggerScopedVersion(centerLabelListeners, centerLabelVersions, chartId);
     };
 };
 
 /**
  * Hook to subscribe to center label changes
  *
- * @param {string} [chartId] - Optional chart ID
+ * @param {ChartIdSource} [chartId] - Optional chart ID, or a function returning it. When provided, only the changes of this chart are received.
  * @returns {VersionInfo} The current version info for center label changes
  */
-export const useCenterLabelRenderVersion: (chartId?: string) => VersionInfo = (chartId?: string): VersionInfo => {
-    const id: string = chartId as string;
-
-    if (centerLabelVersions[id as string] === undefined) {
-        centerLabelVersions[id as string] = 0;
-    }
-
-    const [versionInfo, setVersionInfo] = useState<VersionInfo>({
-        version: centerLabelVersions[id as string] || 0,
-        id
-    });
-
-    useEffect(() => {
-        const updateVersion: (info: VersionInfo) => void = (info: VersionInfo) => {
-            setVersionInfo(info);
-        };
-
-        centerLabelListeners.push(updateVersion);
-        return () => {
-            centerLabelListeners = centerLabelListeners.filter((fn: (info: VersionInfo) => void) => fn !== updateVersion);
-        };
-    }, []);
-
-    return versionInfo;
+export const useCenterLabelRenderVersion: (chartId?: ChartIdSource) => VersionInfo = (chartId?: ChartIdSource): VersionInfo => {
+    return useScopedVersion(centerLabelListeners, centerLabelVersions, chartId);
 };
 
-
 const seriesRenderVersions: { [chartId: string]: number } = {};
-let listeners: ((info: VersionInfo) => void)[] = [];
+const listeners: ScopedListenerRegistry<VersionInfo> = createScopedRegistry<VersionInfo>();
 
 export const useRegisterChartRender: () => (chartId?: string) => void = () => {
     return (chartId?: string) => {
-        const id: string = chartId as string;
-
-        if (!seriesRenderVersions[id as string]) {
-            seriesRenderVersions[id as string] = 0;
-        }
-
-        seriesRenderVersions[id as string]++;
-        listeners.forEach((fn: (info: VersionInfo) => void) => fn({ version: seriesRenderVersions[id as string], id }));
+        triggerScopedVersion(listeners, seriesRenderVersions, chartId);
     };
 };
 
-export const useChartRenderVersion: (chartId?: string) => VersionInfo = (chartId?: string) => {
-    const id: string = chartId as string;
-
-    if (seriesRenderVersions[id as string] === undefined) {
-        seriesRenderVersions[id as string] = 0;
-    }
-
-    const [versionInfo, setVersionInfo] = useState<VersionInfo>({
-        version: seriesRenderVersions[id as string] || 0,
-        id
-    });
-
-    useEffect(() => {
-        const updateVersion: (info: VersionInfo) => void = (info: VersionInfo) => {
-            // Update when any version changes - components can check the ID
-            setVersionInfo(info);
-        };
-
-        listeners.push(updateVersion);
-        return () => {
-            listeners = listeners.filter((fn: (info: VersionInfo) => void) => fn !== updateVersion);
-        };
-    }, []);
-
-    return versionInfo;
+export const useChartRenderVersion: (chartId?: ChartIdSource) => VersionInfo = (chartId?: ChartIdSource) => {
+    return useScopedVersion(listeners, seriesRenderVersions, chartId);
 };
 
 // For series render version
 const legendSeriesRenderVersions: {[chartId: string]: number} = {};
-let seriesListeners: ((info: VersionInfo) => void)[] = [];
+const seriesListeners: ScopedListenerRegistry<VersionInfo> = createScopedRegistry<VersionInfo>();
 export const useRegisterSeriesRender: () => (chartId?: string) => void = () => {
     return (chartId?: string) => {
-        const id: string = chartId as string;
-        if (!legendSeriesRenderVersions[id as string]) {
-            legendSeriesRenderVersions[id as string] = 0;
-        }
-        legendSeriesRenderVersions[id as string]++;
-        seriesListeners.forEach((fn: (info: VersionInfo) => void) => fn({version: legendSeriesRenderVersions[id as string], id}));
+        triggerScopedVersion(seriesListeners, legendSeriesRenderVersions, chartId);
     };
 };
-export const useSeriesRenderVersion: (chartId?: string) => VersionInfo = (chartId?: string) => {
-    const id: string = chartId as string;
-    if (legendSeriesRenderVersions[id as string] === undefined) {
-        legendSeriesRenderVersions[id as string] = 0;
-    }
-    const [versionInfo, setVersionInfo] = useState<VersionInfo>({
-        version: legendSeriesRenderVersions[id as string] || 0,
-        id
-    });
-    useEffect(() => {
-        const updateVersion: (info: VersionInfo) => void = (info: VersionInfo) => {
-            // Update when any version changes - components can check the ID
-            setVersionInfo(info);
-        };
-        seriesListeners.push(updateVersion);
-        return () => {
-            seriesListeners = seriesListeners.filter((fn: (info: VersionInfo) => void) => fn !== updateVersion);
-        };
-    }, []);
-    return versionInfo;
+export const useSeriesRenderVersion: (chartId?: ChartIdSource) => VersionInfo = (chartId?: ChartIdSource) => {
+    return useScopedVersion(seriesListeners, legendSeriesRenderVersions, chartId);
 };
 
 // Legend manual update hooks
 const legendUpdateVersions: { [chartId: string]: number } = {};
-let legendUpdateListeners: ((info: VersionInfo) => void)[] = [];
+const legendUpdateListeners: ScopedListenerRegistry<VersionInfo> = createScopedRegistry<VersionInfo>();
 
 export const useRegisterLegendUpdate: () => (chartId?: string) => void = () => {
     return (chartId?: string) => {
-        const id: string = chartId as string;
-        if (!legendUpdateVersions[id as string]) {
-            legendUpdateVersions[id as string] = 0;
-        }
-        legendUpdateVersions[id as string]++;
-        legendUpdateListeners.forEach((fn: (info: VersionInfo) => void) => fn({ version: legendUpdateVersions[id as string], id }));
+        triggerScopedVersion(legendUpdateListeners, legendUpdateVersions, chartId);
     };
 };
 
-export const useLegendUpdateVersion: (chartId?: string) => VersionInfo = (chartId?: string): VersionInfo => {
-    const id: string = chartId as string;
-    if (legendUpdateVersions[id as string] === undefined) {
-        legendUpdateVersions[id as string] = 0;
-    }
-    const [versionInfo, setVersionInfo] = useState<VersionInfo>({
-        version: legendUpdateVersions[id as string] || 0,
-        id
-    });
-
-    useEffect(() => {
-        const updateVersion: (info: VersionInfo) => void = (info: VersionInfo) => {
-            setVersionInfo(info);
-        };
-        legendUpdateListeners.push(updateVersion);
-        return () => {
-            legendUpdateListeners = legendUpdateListeners.filter((fn: (info: VersionInfo) => void) => fn !== updateVersion);
-        };
-    }, []);
-
-    return versionInfo;
+export const useLegendUpdateVersion: (chartId?: ChartIdSource) => VersionInfo = (chartId?: ChartIdSource): VersionInfo => {
+    return useScopedVersion(legendUpdateListeners, legendUpdateVersions, chartId);
 };
 
 const pieAnnotationVersions: {[chartId: string]: number} = {};
-let pieAnnotationListeners: ((info: VersionInfo) => void)[] = [];
+const pieAnnotationListeners: ScopedListenerRegistry<VersionInfo> = createScopedRegistry<VersionInfo>();
 export const useRegisterPieAnnotationRender : () => (chartId?: string) => void = () => {
     return (chartId?: string) => {
-        const id: string = chartId as string;
-        if (!pieAnnotationVersions[id as string]) {
-            pieAnnotationVersions[id as string] = 0;
-        }
-        pieAnnotationVersions[id as string]++;
-        pieAnnotationListeners.forEach((fn: (info: VersionInfo) => void) => fn({version: pieAnnotationVersions[id as string], id}));
+        triggerScopedVersion(pieAnnotationListeners, pieAnnotationVersions, chartId);
     };
 };
-export const usePieAnnotationRenderVersion: (chartId?: string) => VersionInfo = (chartId?: string) => {
-    const id: string = chartId as string;
-    if (pieAnnotationVersions[id as string] === undefined) {
-        pieAnnotationVersions[id as string] = 0;
-    }
-    const [versionInfo, setVersionInfo] = useState<VersionInfo>({
-        version: pieAnnotationVersions[id as string] || 0,
-        id
-    });
-    useEffect(() => {
-        const updateVersion: (info: VersionInfo) => void = (info: VersionInfo) => {
-            setVersionInfo(info);
-        };
-        pieAnnotationListeners.push(updateVersion);
-        return () => {
-            pieAnnotationListeners = pieAnnotationListeners.filter((fn: (info: VersionInfo) => void) => fn !== updateVersion);
-        };
-    }, []);
-    return versionInfo;
+export const usePieAnnotationRenderVersion: (chartId?: ChartIdSource) => VersionInfo = (chartId?: ChartIdSource) => {
+    return useScopedVersion(pieAnnotationListeners, pieAnnotationVersions, chartId);
 };

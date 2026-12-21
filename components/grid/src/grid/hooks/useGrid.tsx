@@ -3,6 +3,7 @@ import {
     ReactElement,
     RefObject,
     useCallback,
+    useContext,
     useEffect,
     useId,
     useMemo,
@@ -12,10 +13,12 @@ import {
     FocusEvent,
     Dispatch,
     SetStateAction,
-    Children
+    Children,
+    ReactNode,
+    useLayoutEffect
 } from 'react';
 import { isNullOrUndefined, formatUnit, getValue, setValue, extend } from '@syncfusion/react-base/src/util';
-import { closest, removeClass, createElement } from '@syncfusion/react-base/src/dom';
+import { closest, removeClass } from '@syncfusion/react-base/src/dom';
 import { Browser } from '@syncfusion/react-base/src/browser';
 import { IL10n, L10n } from '@syncfusion/react-base/src/l10n';
 import { preRender } from '@syncfusion/react-base/src/component';
@@ -33,15 +36,23 @@ import {
 } from '../constants/warnings';
 import { createServiceLocator } from '../services/service-locator';
 import { useValueFormatter } from '../services/value-formatter';
+import { ChangeHighlightService } from '../services/change-highlight.service';
+import {
+    ChangeHighlightModule, ChangeHighlightSettings, DataSourceHighlightSnapshot, DataSourceHighlightValues,
+    HighlightDataCellsOptions, PendingDataSourceHighlight
+} from '../types/change-highlight.interfaces';
 import {
     MutableGridBase,
     IValueFormatter,
     DataRequestEvent,
     IRow,
     DataChangeRequestEvent,
+    FullWidthRowArgs,
     PendingState,
-    ValueType
+    ValueType,
+    ICell
 } from '../types/interfaces';
+import { ClipModeSettings } from '../types/grid.interfaces';
 import {
     GridLine,
     ClipMode,
@@ -65,14 +76,20 @@ import { UseCommandColumnResult } from '../types/command.interfaces';
 import { CellSelectionModel } from '../types/cell-selection.interfaces';
 import { selectionModule, SelectionSettings } from '../types/selection.interfaces';
 import { SortDescriptor, SortSettings, SortModule } from '../types/sort.interfaces';
-import { GridRef, TextWrapSettings, RowInfo, IGrid, IGridBase, RecordDoubleClickEvent, LoadingIndicatorSettings, RowNumberSettings } from '../types/grid.interfaces';
-import { filterModule, FilterSettings, FilterPredicates } from '../types/filter.interfaces';
+import { GridRef, GridProps, GridModules, TextWrapSettings, RowInfo, IGrid, IGridBase, RecordDoubleClickEvent, LoadingIndicatorSettings, RowNumberSettings } from '../types/grid.interfaces';
+import { filterModule, FilterSettings, FilterPredicates, CustomOperators } from '../types/filter.interfaces';
 import { editModule, EditSettings } from '../types/edit.interfaces';
 import { ColumnProps } from '../types/column.interfaces';
-import { aggregateModule, AggregateRowProps, AggregatesComponent } from '../types/aggregate.interfaces';
+import { AggregateRowProps } from '../types/aggregate.interfaces';
+import type { aggregateModule, AggregatesComponent } from '../types/aggregate.interfaces';
 import { CellFocusEvent, FocusedCellInfo, IFocusMatrix, Matrix } from '../types/focus.interfaces';
 import { PagerArgsInfo, pagerModule, PageSettings } from '../types/page.interfaces';
 import { searchModule, SearchSettings } from '../types/search.interfaces';
+import { FindAPI, FindSettings } from '../types/find.interfaces';
+import {
+    FindDetailTemplateContext,
+    FindDetailTemplateContextValue
+} from '../contexts/FindContexts';
 import { ToolbarAPI } from '../types/toolbar.interfaces';
 import { ServiceLocator, UseDataResult, GridResult, UseAggregateSelectionResult } from '../types/interfaces';
 import { Clipboard, ClipboardSettings } from '../types/clipboard.interfaces';
@@ -83,32 +100,40 @@ import {
     applyColumnWidthConstraints,
     executeGridAsyncAction,
     dispatchGridCancelBegin,
-    clearChildGridLocalStorage
+    clearChildGridLocalStorage,
+    getBuiltInStringOperators
 } from '../utils/utils';
 import { ITooltip } from '@syncfusion/react-popups/src/tooltip';
 import { VirtualSettings, VirtualizationSettings, VirtualDomType, VirtualBufferSettings } from '../types/virtualization.interface';
 import { InfiniteScrollState } from '../types/infinite-scroll.interface';
 import { DetailRowTemplate, RowCollapseEvent, RowExpandEvent } from '../types/master-detail';
 import { columnChooserModule } from '../types/column-chooser.interface';
+import { resolveTreeSourceArray } from '../utils/treeDataUtils';
 import { useData } from '../models/useData';
 import { useAggregateSelection } from './useAggregateSelection';
+import type { AdvancedFilterModuleType, UseAdvancedFilterResult } from '../types/advanced-filter.interfaces';
+import type { InlineFilterModuleType, UseInlineAdvancedFilterResult } from '../types/inline-filter.interfaces';
+import type { StatusBarModuleResult } from '../types/status-bar.interfaces';
 import { StagedRowData, UseBatchEditResult } from '../types/batch-edit.interfaces';
 import { useCellSelection } from './useCellSelection';
 import { useFocusStrategy } from './useFocusStrategy';
 import { useColumns } from './useRender';
 import { useSort } from './useSort';
 import { useSelection } from './useSelection';
-import { DataManager, DataUtil, Query, QueryOptions, DataResult, ReturnType as DataReturnType, AdaptorOptions, ODataAdaptor, WebApiAdaptor, CacheAdaptor, WebMethodAdaptor, UrlAdaptor } from '@syncfusion/react-data';
+import { DataManager, DataUtil, Query, QueryOptions, DataResult, Predicate, ReturnType as DataReturnType, AdaptorOptions, ODataAdaptor, WebApiAdaptor, CacheAdaptor, WebMethodAdaptor, UrlAdaptor } from '@syncfusion/react-data';
 import { ColumnResizeModule, ResizeSettings } from '../types/resize.interfaces';
 import { ColumnAutoFitModule } from '../types/auto-fit.interfaces';
 import { AutoFill, AutoFillSettings } from '../types/autofill.interfaces';
 import { detailGridModule } from '../types/detail-grid.interfaces';
+import { useChangeHighlight } from './useChangeHighlight';
 import { ColumnReorderModule, ReorderSettings } from '../types/reorder.interfaces';
 import { PinningModuleResult, PinningSettings } from '../types/pinning.interfaces';
-import { PinScope } from '../types/enum';
+import { PinScope, RowRenderingMode } from '../types/enum';
+import { AdaptiveSettings, AdaptiveModuleType } from '../types/adaptive.interfaces';
 import { useUndoRedo } from './useUndoRedo';
 import { UseUndoRedoResult } from '../types/undoredo.interfaces';
 import { ITreeDataSettings, ITreeDataResult, TreeGridRow } from '../types/treeData.interfaces';
+import { TreeCellEditStrategy } from './useTreeCellEdit';
 import { FormulaModuleResult } from '../types/formula.interfaces';
 
 /**
@@ -118,6 +143,7 @@ const defaultLocale: Record<string, string> = {
     noRecordsMessage: 'No records to display',
     filterBarTooltip: '\'s filter bar cell',
     invalidFilterMessage: 'Invalid filter data',
+    dateRangeInvalidMessage: 'End date must be on or after start date',
     booleanTrueLabel: 'true',
     booleanFalseLabel: 'false',
     addButtonLabel: 'Add',
@@ -126,6 +152,12 @@ const defaultLocale: Record<string, string> = {
     printButtonLabel: 'Print',
     pdfButtonLabel: 'PDF Export',
     excelButtonLabel: 'Excel Export',
+    csvButtonLabel: 'CSV Export',
+    exportLabel: 'Export',
+    pdfExportLabel: 'PDF Export',
+    excelExportLabel: 'Excel Export',
+    csvExportLabel: 'CSV Export',
+    moreOptionsLabel: 'More options',
     selectRowsToEdit: 'Select rows to edit',
     editRecordDetails: 'Edit Record Details',
     columnsToolPanelLabel: 'Columns',
@@ -140,6 +172,11 @@ const defaultLocale: Record<string, string> = {
     cancelRowLabel: 'Cancel editing this row',
     commandActionsLabel: 'Command actions',
     searchButtonLabel: 'Search',
+    findInputLabel: 'Find',
+    findPreviousButtonLabel: 'Previous match',
+    findNextButtonLabel: 'Next match',
+    findMatchesLabel: 'matches',
+    findNoMatchesLabel: 'No matches',
     unsavedChangesConfirmation: 'Unsaved changes will be lost. Are you sure you want to continue?',
     batchSaveConfirmation: 'Are you sure you want to save changes?',
     batchCancelConfirmation: 'Are you sure you want to cancel the changes?',
@@ -170,6 +207,7 @@ const defaultLocale: Record<string, string> = {
     isEmpty: 'Empty',
     isNotEmpty: 'Not Empty',
     equal: 'Equal',
+    between: 'Between',
     notEqual: 'Not Equal',
     lessThan: 'Less Than',
     lessThanOrEqual: 'Less Than Or Equal',
@@ -188,6 +226,13 @@ const defaultLocale: Record<string, string> = {
     noResult: 'No matches found',
     clearFilter: 'Clear Filter',
     clear: 'Clear',
+    sortDialogTitle: 'Sort',
+    filterDialogTitle: 'Filter',
+    filtersLabel: 'Filters',
+    sortNone: 'None',
+    sortAscending: 'Ascending',
+    sortDescending: 'Descending',
+    back: 'Back',
     sortAtoZ: 'Sort A to Z',
     sortZtoA: 'Sort Z to A',
     sortByOldest: 'Sort by Oldest',
@@ -218,6 +263,16 @@ const defaultLocale: Record<string, string> = {
     selectRowLabel: 'Select row',
     clearRowSelectionLabel: 'Clear row selection',
     selectLabel: 'Select',
+    expandRecordLabel: 'Expand',
+    collapseRecordLabel: 'Collapse',
+    expandAllLabel: 'Expand All',
+    collapseAllLabel: 'Collapse All',
+    unselectRowLabel: 'Unselect row',
+    autoFitLabel: 'Auto Fit',
+    autoFitAllLabel: 'Auto Fit All',
+    cutRecordLabel: 'Cut',
+    copyRecordLabel: 'Copy',
+    pasteRecordLabel: 'Paste',
     sumLabel: 'Sum',
     averageLabel: 'Average',
     minLabel: 'Min',
@@ -226,6 +281,8 @@ const defaultLocale: Record<string, string> = {
     trueCountLabel: 'True Count',
     falseCountLabel: 'False Count',
     customLabel: 'Custom',
+    customFilterLabel: 'Custom Filter',
+    showRowsWhereLabel: 'Show rows where:',
     expandAllGroups: 'Expand all groups',
     collapseAllGroups: 'Collapse all groups',
     columnChooser: 'Columns',
@@ -269,7 +326,23 @@ const defaultLocale: Record<string, string> = {
     areaLabel: 'Area',
     stackingAreaLabel: 'Stacked Area',
     stackingArea100Label: 'Stacked Area 100%',
-    scatterLabel: 'Scatter Chart'
+    scatterLabel: 'Scatter Chart',
+    advancedFilterTitle: 'Advanced Filter',
+    advancedFilterButtonLabel: 'Filter',
+    inlineFilterApplyButtonLabel: 'Apply',
+    inlineFilterCancelButtonLabel: 'Cancel',
+    advancedFilterCloseButtonLabel: 'Close',
+    advancedFilterValidationError: 'Invalid filter rule',
+    inlineFilterResetButtonLabel: 'Reset',
+    inlineFilterClearButtonLabel: 'Clear',
+    inlineFilterBuilderButtonLabel: 'Open Advanced Filter builder',
+    inlineFilterBuilderLabel: 'Builder',
+    inlineFilterAriaLabel: 'Advanced Filter inline expression',
+    inlineFilterMissingOperatorTooltip: 'Expression has an error. Option is missing at end of expression.',
+    inlineFilterStagePlaceholder: 'Select field...',
+    inlineFilterOperatorPlaceholder: 'Select operator...',
+    inlineFilterValuePlaceholder: 'Enter value...',
+    inlineFilterConnectorPlaceholder: 'Select connector...'
 };
 
 /**
@@ -310,11 +383,16 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
     gridRef?: RefObject<GridRef<T>>,
     ellipsisTooltipRef?: RefObject<ITooltip>
 ): GridResult<T> => {
+    const detailTemplateContext: FindDetailTemplateContextValue | null = useContext(FindDetailTemplateContext);
     const baseProvider: {
         locale: string;
         dir: string;
         ripple: boolean;
     } = useProviderContext();
+    const {
+        service: changeHighlightService,
+        scheduleHighlight: scheduleCellHighlight
+    } = useChangeHighlight<T>();
     const enableDevMode: boolean = useMemo(() => props.enableDevMode ?? true, [props.enableDevMode]);
 
     const locale: string = useMemo(() =>
@@ -357,7 +435,6 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         return new DataManager([]);
     }, [props.dataSource, props.virtualizationSettings?.enableCache, props.virtualizationSettings?.scrollMode]);
 
-    const query: Query = useMemo(() => props.query instanceof Query ? props.query : new Query(), [props.query]);
     // Trigger load event on initial render
     useMemo(() => {
         if (props.onGridRenderStart) {
@@ -426,6 +503,9 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
     const excludeChildrenWithFiltering: boolean = useMemo(() =>
         props.excludeChildrenWithFiltering ?? false, [props.excludeChildrenWithFiltering]);
 
+    const cascadeDelete: boolean = useMemo(() =>
+        props.cascadeDelete ?? true, [props.cascadeDelete]);
+
     const isChildrenGrid: boolean = useMemo(() =>
         props.isChildrenGrid ?? false, [props.isChildrenGrid]);
 
@@ -438,8 +518,10 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         treeDataChildrenField: treeDataChildrenField,
         treeDataIdMapping: treeDataIdMapping,
         treeDataParentIdField: treeDataParentIdField,
-        excludeChildrenWithFiltering: excludeChildrenWithFiltering
-    }), [isTreeMode, treeColumnIndex, treeDataChildrenField, treeDataIdMapping, treeDataParentIdField, excludeChildrenWithFiltering]);
+        excludeChildrenWithFiltering: excludeChildrenWithFiltering,
+        cascadeDelete: cascadeDelete
+    }), [isTreeMode, treeColumnIndex, treeDataChildrenField, treeDataIdMapping,
+        treeDataParentIdField, excludeChildrenWithFiltering, cascadeDelete]);
 
     const [pageWiseGroupResponseViewData, setPageWiseGroupResponseViewData] = useState<Map<number, GroupedData<T>[]>>(new Map());
     const [virtualCachedViewData, setVirtualCachedViewData] = useState<Map<number, T>>(new Map());
@@ -452,11 +534,39 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         allStackedColumnProps, stackedFlattedColumnProps, stackedRowEntries, fieldOrderMap, uidOrderMap, columnMap,
         columnUidMap, leftPinnedColumns, rightPinnedColumns, columnWidthInfo, setColumnWidthState,
         setColumnReorderState } = useColumns<T>({
-        ...props }, serviceLocator, gridRef, dataState, isInitialBeforePaint,
+        ...props,  enableRtl: (props.enableRtl ?? baseProvider.dir === 'rtl') || false
+    }, serviceLocator, gridRef, dataState, isInitialBeforePaint,
                                                 currentViewData, uiColumns.current);
     useMemo(() => {
         uiColumns.current = noTypeUiColumns;
     }, [noTypeUiColumns]);
+    const filterModules: GridModules<T> | undefined = props?.modules?.GridAllModules ?? props?.modules;
+    const advancedFilterModule: AdvancedFilterModuleType | undefined =
+        filterModules?.AdvancedFilterModule ?? filterModules?.InlineFilterModule?.AdvancedFilterModule;
+    const advancedFilter: UseAdvancedFilterResult | undefined = advancedFilterModule?.useAdvancedFilter({
+        props: props as GridProps,
+        columns: (uiColumns.current?.length ? uiColumns.current : preparedColumns) as ColumnProps[]
+    });
+
+    // The dialog and inline suggestions use their own hidden-field settings.
+    const effectiveShowHiddenFields: boolean = props.advancedFilterShowHiddenFields === true;
+
+    const query: Query = useMemo(() => {
+        const baseQuery: Query = props.query instanceof Query ? props.query.clone() : new Query();
+        if (advancedFilter?.advancedPredicate instanceof Predicate) {
+            baseQuery.where(advancedFilter.advancedPredicate);
+        }
+        return baseQuery;
+    }, [props.query, advancedFilter?.advancedPredicate]);
+    // Initialize adaptive settings based on props or use default values.
+    const adaptiveSettings: AdaptiveSettings = useMemo(() => ({
+        enabled: props.adaptiveSettings?.enabled || false,
+        rowRenderingMode: props.adaptiveSettings?.rowRenderingMode || RowRenderingMode.Horizontal,
+        hiddenToolbarItems: props.adaptiveSettings?.hiddenToolbarItems,
+        dialogTarget: props.adaptiveSettings?.dialogTarget
+    }), [props.adaptiveSettings?.enabled, props.adaptiveSettings?.rowRenderingMode,
+        props.adaptiveSettings?.hiddenToolbarItems, props.adaptiveSettings?.dialogTarget]);
+
     // Initialize search settings based on props or use default values
     const defaultSearchSettings: SearchSettings = {
         enabled: props.searchSettings?.enabled || false,
@@ -464,11 +574,23 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         value: props.searchSettings?.value || '',
         operator: props.searchSettings?.operator  || 'contains',
         caseSensitive: props.searchSettings?.caseSensitive ?? true,
-        ignoreAccent: props.searchSettings?.ignoreAccent || false
+        ignoreAccent: props.searchSettings?.ignoreAccent || false,
+        mode: props.searchSettings?.mode || 'OnEnter',
+        immediateModeDelay: props.searchSettings?.immediateModeDelay ?? 1500
     };
 
     const searchSettings: SearchSettings = useMemo(() =>
         defaultSearchSettings, [props.searchSettings]);
+
+    const defaultFindSettings: FindSettings = {
+        enabled: props.findSettings?.enabled ?? true,
+        caseSensitive: props.findSettings?.caseSensitive ?? false,
+        currentPageOnly: props.findSettings?.currentPageOnly ?? false,
+        searchDetail: props.findSettings?.searchDetail ?? true
+    };
+
+    const findSettings: FindSettings = useMemo(() =>
+        defaultFindSettings, [props.findSettings]);
 
     // Initialize filter settings based on props or use default values
     const defaultFilterSettings: FilterSettings = {
@@ -490,7 +612,18 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
             defaultFilterSettings.columns = [];
         }
         return defaultFilterSettings;
-    }, [props.filterSettings?.enabled, props.filterSettings]);
+    }, [
+        props.filterSettings?.enabled,
+        props.filterSettings?.enableFilterBarOperator,
+        props.filterSettings?.columns,
+        props.filterSettings?.type,
+        props.filterSettings?.mode,
+        props.filterSettings?.loadingIndicator,
+        props.filterSettings?.immediateModeDelay,
+        props.filterSettings?.ignoreAccent,
+        props.filterSettings?.operators,
+        props.filterSettings?.caseSensitive
+    ]);
 
     const contextMenuSettings: ContextMenuSettings = useMemo(() => {
         return {
@@ -654,11 +787,12 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         return virtualizationSettings.scrollMode;
     }, [virtualizationSettings]);
 
+
     const virtualSettings: VirtualSettings = useMemo(() => {
         return {
             enableRow: virtualizationSettings.enabled && virtualizationSettings.type !== VirtualDomType.Column,
-            enableColumn: isAutoHeightEnabled || props.isMasterDetail ? false : (virtualizationSettings.enabled &&
-                virtualizationSettings.type !== VirtualDomType.Row),
+            enableColumn: isAutoHeightEnabled || props.isMasterDetail || (isSpannedColumns && rightPinnedColumns.size > 0) ? false :
+                (virtualizationSettings.enabled && virtualizationSettings.type !== VirtualDomType.Row),
             rowBuffer: virtualizationSettings.viewPortBuffer.rows,
             columnBuffer: virtualizationSettings.viewPortBuffer.columns,
             preventMaxRenderedRows: virtualizationSettings.preventMaxRenderedRows,
@@ -697,22 +831,24 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
 
     const sortSettings: SortSettings = useMemo(() => {
         const combinedSortColumn: SortDescriptor[] = [];
+        const configuredSortColumns: SortDescriptor[] = props.sortSettings?.columns ??
+            (props.sortSettings?.enabled ? gridRef?.current?.sortSettings?.columns : undefined) ?? [];
         if (groupModule?.groupSettings.enabled && groupModule?.groupSettings?.columns?.length && groupModule?.groupSettings.autoSort) {
             for (let groupFieldIndex: number = 0; groupFieldIndex < groupModule?.groupSettings.columns?.length; groupFieldIndex++) {
                 const field: string = groupModule?.groupSettings.columns[parseInt(groupFieldIndex.toString(), 10)];
                 combinedSortColumn.push({
                     field,
-                    direction: props.sortSettings?.columns?.find((column: SortDescriptor) => column.field === field)?.direction ??
+                    direction: configuredSortColumns.find((column: SortDescriptor) => column.field === field)?.direction ??
                         'Ascending'
                 });
             }
         }
-        if (props.sortSettings?.columns) {
+        if (configuredSortColumns.length) {
             if (props?.sortSettings?.enabled) {
-                for (let i: number = 0; i < props.sortSettings?.columns?.length; i++) {
+                for (let i: number = 0; i < configuredSortColumns.length; i++) {
                     if (!groupModule?.groupSettings?.enabled ||
-                        !groupModule?.groupSettings.columns.includes(props.sortSettings?.columns[parseInt(i.toString(), 10)].field)) {
-                        combinedSortColumn.push(props.sortSettings?.columns[parseInt(i.toString(), 10)]);
+                        !groupModule?.groupSettings.columns.includes(configuredSortColumns[parseInt(i.toString(), 10)].field)) {
+                        combinedSortColumn.push(configuredSortColumns[parseInt(i.toString(), 10)]);
                     }
                 }
             }
@@ -771,6 +907,7 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         template: props.pageSettings?.template || null,
         totalRecordsCount: totalRecordsCount,
         estimatedTotalRecordsCount: props.pageSettings?.estimatedTotalRecordsCount || 0,
+        enableCache: props.pageSettings?.enableCache ?? false,
         pageSizeMode: props.pageSettings?.pageSizeMode || PageSizeMode.All
     };
     const stableRest: RefObject<Partial<IGridBase<T>>> = useRef(props);
@@ -783,6 +920,10 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
     const clipMode: ClipMode | string = useMemo(() => {
         return props.clipMode;
     }, [props.clipMode]);
+
+    const clipModeSettings: ClipModeSettings = useMemo(() => {
+        return props.clipModeSettings;
+    }, [props.clipModeSettings]);
 
     const enableGridChart: boolean = useMemo(() => {
         return props.enableGridChart ?? false;
@@ -833,6 +974,8 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         props.emptyRecordTemplate || null, [props.emptyRecordTemplate]);
     const rowTemplate: string | Function | ReactElement = useMemo(() =>
         props.rowTemplate || null, [props.rowTemplate]);
+    const fullWidthRow: ((args: FullWidthRowArgs<T>) => ReactNode) | null = useMemo(() =>
+        props.fullWidthRow || null, [props.fullWidthRow]);
 
     const detailRowTemplate: DetailRowTemplate<T> | ReactElement | string = useMemo(() =>
         props.detailRowTemplate || null, [props.detailRowTemplate]);
@@ -868,7 +1011,12 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         columns,
         props.onColumnResizeStart,
         props.onColumnResizeEnd,
-        uiColumns.current,
+        // Pass the ref, not the snapshot. `uiColumns.current` is `[]` on the
+        // first render before `useColumns` populates it; capturing that
+        // snapshot inside the AutoFitModule closure made `autoFitColumns`
+        // throw a TypeError on the first invocation. Reading through the
+        // ref guarantees the live column list is used on every call.
+        uiColumns,
         columnWidthInfo,
         setColumnWidthState
     );
@@ -890,7 +1038,8 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         reorderState,
         isStackedHeader,
         stackedFlattedColumnProps,
-        allStackedColumnProps
+        allStackedColumnProps,
+        isTreeMode
     });
 
     const expansion: Map<number, boolean> = new Map();
@@ -962,6 +1111,10 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
             baseClasses.push(CSS_CLASS_NAMES.MIN_HEIGHT);
         }
 
+        if (adaptiveSettings.enabled) {
+            baseClasses.push('sf-device');
+        }
+
         if (cssClass) {
             baseClasses.push(...cssClass.split(' '));
         }
@@ -969,7 +1122,7 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         return baseClasses.join(' ');
     }, [enableRtl, enableHover, rowHeight, gridLines, cssClass,
         filterSettings?.enabled, selectionSettings, textWrapSettings?.enabled, textWrapSettings,
-        enableHtmlSanitizer, enableStickyHeader, isStackedHeader]);
+        enableHtmlSanitizer, enableStickyHeader, isStackedHeader, adaptiveSettings.enabled]);
 
     /**
      * Compute CSS styles for the grid container
@@ -1138,6 +1291,8 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
                 dispatchGridCancelBegin(gridRef, 'RowDataUpdate');
                 return;
             }
+            const previousRowData: T | GroupedData<T> = { ...selectedRow.data };
+            const rowObjectData: T = { ...selectedRow.data, ...data };
             const saveArgs: { requestType: string; action: string; data: T; previousData: T | GroupedData<T> } = {
                 requestType: 'save',
                 action: 'Edit',
@@ -1152,12 +1307,56 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
                 if (isDataSourceChangeRequired) {
                     await dataOperations.getData(customBinding ? { ...saveArgs } : {
                         requestType: 'update',
-                        data: data
+                        data: rowObjectData
                     });
                 }
                 if (!isNullOrUndefined(selectedRow) && selectRowEle.length) {
-                    const rowObjectData: T = { ...selectedRow.data, ...data };
+                    const changedCells: {
+                        field: string;
+                        previousValue: unknown;
+                        currentValue: unknown;
+                        cellIndex: number;
+                    }[] = [];
+                    selectedRow.cells?.forEach((cell: ICell<ColumnProps<T>>, cellIndex: number) => {
+                        const column: ColumnProps<T> | undefined = cell.column as ColumnProps<T> | undefined;
+                        const field: string | undefined = column?.field;
+                        if (!field || !column?.enableCellChangeHighlight) {
+                            return;
+                        }
+                        const previousValue: unknown = getValue(field, previousRowData);
+                        const currentValue: unknown = getValue(field, rowObjectData);
+                        if (!Object.is(previousValue, currentValue)) {
+                            changedCells.push({ field, previousValue, currentValue, cellIndex });
+                        }
+                    });
                     selectedRow.setRowObject({ ...selectedRow, data: rowObjectData });
+                    requestAnimationFrame(() => {
+                        requestAnimationFrame(() => {
+                            if (!gridRef.current || !changedCells.length) {
+                                return;
+                            }
+                            const rowElement: Element | null | undefined = gridRef.current.element?.querySelector(
+                                `[data-uid="${selectedRow[`${rowuID}`]}"]`
+                            );
+                            changedCells.forEach((changedCell: {
+                                field: string;
+                                previousValue: unknown;
+                                currentValue: unknown;
+                                cellIndex: number;
+                            }) => {
+                                const { field, previousValue, currentValue, cellIndex } = changedCell;
+                                const cellElement: HTMLElement | null | undefined = rowElement?.querySelector(
+                                    `td[data-colindex="${cellIndex + 1}"]`
+                                );
+                                if (cellElement) {
+                                    scheduleCellHighlight(key, field, previousValue, currentValue, rowObjectData,
+                                                          props.changeHighlightSettings, props.onCellChangeHighlightStart,
+                                                          props.onCellChangeHighlightComplete, cellElement
+                                    );
+                                }
+                            });
+                        });
+                    });
                 } else {
                     return; // if updated cell not inside the current view
                 }
@@ -1167,7 +1366,8 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
                 gridRef.current?.onError(error as Error);
                 return;
             }
-        }, [gridRef.current]);
+        }, [gridRef.current, scheduleCellHighlight, props.changeHighlightSettings, props.onCellChangeHighlightStart,
+            props.onCellChangeHighlightComplete]);
 
     /**
      * Updates particular cell value based on the given primary key value.
@@ -1179,12 +1379,36 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
      *
      * @returns {void}
      */
+    // Forward ref so the editing module and the cell value API can read the latest
+    // tree module at call time.
+    //
+    // The tree module is mounted before the editing module, so a forward ref avoids
+    // any sibling-hook initialization order problem. The ref holds the tree module
+    // only in tree mode, so a normal grid keeps the existing editing pipeline.
+    const treeModuleRef: RefObject<ITreeDataResult | undefined> = useRef<ITreeDataResult | undefined>(undefined);
+
     const setCellValue: (key: string | number, field: string, value: ValueType | null,
         isDataSourceChangeRequired?: boolean) => void =
         useCallback(async (key: string | number, field: string, value: ValueType | null,
                            isDataSourceChangeRequired?: boolean) => {
             const rowuID: string = 'uid';
             const pkName: string = gridRef.current?.getPrimaryKeyFieldNames()[0];
+            // A TreeGrid resolves the record through the authoritative hierarchical
+            // source, because the flat data manager only knows the flat root array
+            // and cannot reach a nested child. The tree branch also works for a
+            // record that is not currently rendered, which the flat branch skips.
+            const treeStrategy: TreeCellEditStrategy | undefined = treeModuleRef.current?.cellEditStrategy;
+            if (treeStrategy) {
+                try {
+                    const updated: boolean = await treeStrategy.setCellValue(key, field, value);
+                    if (!updated) {
+                        dispatchGridCancelBegin(gridRef, 'CellValueUpdate');
+                    }
+                } catch (error) {
+                    gridRef.current?.onError(error as Error);
+                }
+                return;
+            }
             const selectedRow: IRow<ColumnProps<T>> = gridRef.current?.getRowsObject().filter((r: IRow<{}>) =>
                 getValue(pkName, r.data) === key)[0] as IRow<ColumnProps<T>>;
             if (selectedRow === undefined || selectedRow === null) {
@@ -1193,7 +1417,16 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
             }
             const selectRowEle: Element[] = selectedRow ? [].slice.call(
                 gridRef.current?.element.querySelectorAll('[data-uid=' + selectedRow[`${rowuID}`] + ']')) : undefined;
+            const previousCellValue: unknown = getValue(field, selectedRow.data);
             const changedRowData: T = DataUtil.setValue(field, value, { ...selectedRow.data }) as T;
+            const currentCellValue: unknown = getValue(field, changedRowData);
+            const highlightColumn: ColumnProps = gridRef.current?.getColumnByField(field);
+            const highlightCellIndex: number = highlightColumn?.enableCellChangeHighlight
+                ? selectedRow.cells?.findIndex(
+                    (cell: ICell<ColumnProps<T>>) => (cell.column as ColumnProps<T> | undefined)?.field === field) ?? -1
+                : -1;
+            const shouldHighlight: boolean = highlightCellIndex >= 0 &&
+                !Object.is(previousCellValue, currentCellValue);
             try {
                 if (isDataSourceChangeRequired) {
                     await dataOperations.getData({
@@ -1204,6 +1437,26 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
                 if (!isNullOrUndefined(selectedRow) && selectRowEle.length) {
                     const rowObjectData: T = { ...selectedRow.data, ...changedRowData };
                     selectedRow.setRowObject({ ...selectedRow, data: rowObjectData });
+                    if (shouldHighlight) {
+                        const rowUid: string = selectedRow[`${rowuID}`];
+                        requestAnimationFrame(() => {
+                            requestAnimationFrame(() => {
+                                const gridElement: HTMLDivElement | undefined = gridRef.current?.element;
+                                const rowElement: Element | null | undefined = gridElement?.querySelector(
+                                    `[data-uid="${rowUid}"]`
+                                );
+                                const cellElement: HTMLElement | null | undefined = rowElement?.querySelector(
+                                    `td[data-colindex="${highlightCellIndex + 1}"]`
+                                );
+                                if (cellElement instanceof HTMLElement) {
+                                    scheduleCellHighlight(key, field, previousCellValue, currentCellValue, rowObjectData,
+                                                          props.changeHighlightSettings, props.onCellChangeHighlightStart,
+                                                          props.onCellChangeHighlightComplete, cellElement
+                                    );
+                                }
+                            });
+                        });
+                    }
                 } else {
                     return; // if updated cell not inside the current view
                 }
@@ -1213,7 +1466,8 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
                 gridRef.current?.onError(error as Error);
                 return;
             }
-        }, [gridRef.current]);
+        }, [gridRef.current, scheduleCellHighlight, props.changeHighlightSettings, props.onCellChangeHighlightStart,
+            props.onCellChangeHighlightComplete]);
 
     /**
      * Updates one or more fields across multiple records in bulk.
@@ -1340,10 +1594,62 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
     const filterModule: filterModule = (props?.modules?.GridAllModules ??
         props?.modules)?.FilterModule?.(gridRef, filterSettings, setGridAction, serviceLocator, setCurrentPage, virtualSettings,
                                         scrollMode);
+    const inlineFilterOperators: CustomOperators = useMemo((): CustomOperators => ({
+        ...filterModule?.customOperators,
+        stringOperator: filterModule?.customOperators?.stringOperator ?? getBuiltInStringOperators(localeObj)
+    }), [filterModule?.customOperators, localeObj]);
+
+    const inlineAdvancedFilterModule: InlineFilterModuleType | undefined = filterModules?.InlineFilterModule;
+    const inlineAdvancedFilter: UseInlineAdvancedFilterResult | undefined = inlineAdvancedFilterModule?.useInlineAdvancedFilter({
+        enabled: props.inlineFilterSettings?.enabled === true,
+        showHiddenFields: props.inlineFilterSettings?.showHiddenFields === true,
+        columns: preparedColumns as ColumnProps[],
+        customOperators: inlineFilterOperators,
+        committedRule: advancedFilter?.advancedFilterRule ?? null,
+        applyRule: advancedFilter?.api.applyRule ?? (() => false),
+        resetRule: advancedFilter?.api.resetRule ?? (() => false)
+    });
 
     const searchModule: searchModule = (props?.modules?.GridAllModules ??
         props?.modules)?.SearchModule?.(gridRef, searchSettings,
                                         setGridAction, setCurrentPage, virtualSettings, scrollMode);
+
+    const localFindModule: FindAPI = (props?.modules?.GridAllModules ??
+        props?.modules)?.FindModule?.(gridRef, findSettings, currentViewData, props.dataSource as DataManager | DataResult | T[],
+                                      visibleColumns, currentPage, pageSettings);
+    const findModule: FindAPI = detailTemplateContext?.findModule ?? localFindModule;
+
+    useEffect(() => {
+        const inheritedFindModule: FindAPI | undefined = detailTemplateContext?.findModule;
+        if (!inheritedFindModule || inheritedFindModule !== findModule || !gridRef) {
+            return;
+        }
+        const detailGridId: string = `${detailTemplateContext.templateId}:${id}`;
+        if (!inheritedFindModule.findSettings.searchDetail) {
+            inheritedFindModule.unregisterDetailGrid(detailGridId);
+            return;
+        }
+        const detailRecords: T[] = currentViewData.filter((record: GroupedData<T> | T): record is T =>
+            record !== null && typeof record === 'object' && !('items' in record));
+        inheritedFindModule.registerDetailGrid({
+            id: detailGridId,
+            parentRecord: detailTemplateContext.parentRecord,
+            records: detailRecords,
+            columns: visibleColumns,
+            gridRef: gridRef as RefObject<GridRef<unknown>>,
+            pageSettings
+        });
+    }, [detailTemplateContext?.findModule, detailTemplateContext?.templateId,
+        detailTemplateContext?.parentRecord, detailTemplateContext?.findModule?.findSettings.searchDetail,
+        findModule, gridRef, id, currentViewData, visibleColumns, pageSettings]);
+    useEffect(() => {
+        const inheritedFindModule: FindAPI | undefined = detailTemplateContext?.findModule;
+        if (!inheritedFindModule || inheritedFindModule !== findModule || !gridRef) {
+            return undefined;
+        }
+        const detailGridId: string = `${detailTemplateContext.templateId}:${id}`;
+        return () => inheritedFindModule.unregisterDetailGrid(detailGridId);
+    }, [detailTemplateContext?.findModule, detailTemplateContext?.templateId, findModule, gridRef, id]);
 
     const sortModule: SortModule = useSort(gridRef, sortSettings, setGridAction, groupModule, isInitialLoad);
 
@@ -1351,7 +1657,11 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
     const treeModule: ITreeDataResult = (props?.modules?.GridAllModules ?? props?.modules)?.TreeDataModule?.(
         gridRef,
         setCurrentViewData as Dispatch<SetStateAction<(TreeGridRow[] | T[])>>,
-        Array.isArray(props.dataSource) ? props.dataSource as T[] : [],
+        // Seed normalization from the grid's authoritative source collection. The
+        // `DataManager`'s `json` is preferred over the raw prop because a row
+        // drag-and-drop commit replaces that array, and normalization must follow the
+        // collection the grid actually renders.
+        resolveTreeSourceArray<T>(dataSource) ?? (Array.isArray(props.dataSource) ? props.dataSource as T[] : []),
         treeDataSettings,
         pageSettings,
         filterModule?.filterSettings,
@@ -1361,6 +1671,11 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         currentPage as number,
         isOffline
     );
+
+    // The forward ref holds the tree module only in tree mode, so a normal grid
+    // keeps the existing editing pipeline.
+    treeModuleRef.current = treeDataSettings?.enabled ? treeModule : undefined;
+
     useMemo(() => {
         const sortedColumns: SortDescriptor[] = sortModule.sortSettings.columns;
         if (sortedColumns.length) {
@@ -1495,6 +1810,9 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
     );
 
     const keyDownHandler: (e: React.KeyboardEvent | KeyboardEvent) => void = useCallback((e: React.KeyboardEvent | KeyboardEvent) => {
+        if (document.querySelector('.sf-advanced-filter-dialog')) {
+            return;
+        }
         // Handle undo/redo shortcuts - only when not in edit mode
         if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
             if (editModule?.isEdit && editSettings?.allowBatchSave !== true) {
@@ -1516,7 +1834,11 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
             return;
         }
         if (e.altKey) {
-            if (e.keyCode === KEY_CODES.ALT_J) {
+            // The listener is on document.body and is registered by every Grid instance.
+            // When the event originates inside a Grid, only that Grid handles Alt+J / Alt+W.
+            const eventGridElement: Element | null = (e.target as HTMLElement)?.closest?.('.sf-grid');
+            const isFromAnotherGrid: boolean = !!eventGridElement && eventGridElement !== gridRef.current?.element;
+            if (e.keyCode === KEY_CODES.ALT_J && !isFromAnotherGrid) {
                 const currentInfo: FocusedCellInfo = focusModule?.getFocusInfo();
                 if (currentInfo && currentInfo.element) {
                     removeClass([currentInfo.element, currentInfo.elementToFocus],
@@ -1525,7 +1847,7 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
                 }
                 gridRef.current?.element.focus();
             }
-            if (e.keyCode === KEY_CODES.ALT_W) {
+            if (e.keyCode === KEY_CODES.ALT_W && !isFromAnotherGrid) {
                 // First ensure we're in content mode
                 focusModule.setActiveMatrix('Content');
 
@@ -1632,6 +1954,15 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
     const restoreRowDataForUndo: (key: string | number, data: T, _rowIndex?: number) => Promise<void> = useCallback(async (
         key: string | number, data: T
     ): Promise<void> => {
+        // A TreeGrid restores the recorded authoritative source snapshot through
+        // the tree commit strategy, because the flat data manager only knows the
+        // flat root array and cannot reach a nested child. The undo recording in
+        // `useUndoRedo.ts` stays unchanged.
+        const treeStrategy: TreeCellEditStrategy | undefined = treeModuleRef.current?.cellEditStrategy;
+        if (treeStrategy) {
+            await treeStrategy.restoreRow(data as unknown as Record<string, unknown>);
+            return;
+        }
         const primaryKeyField: string = gridRef.current?.getPrimaryKeyFieldNames?.()?.[0];
         const selectedRow: IRow<ColumnProps<T>> | undefined = gridRef.current?.getRowsObject?.()
             ?.find((row: IRow<ColumnProps<T>>) => getValue(primaryKeyField, row.data) === key);
@@ -1754,7 +2085,8 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         virtualSettings,
         pinningModule,
         batchEditStagedRowsRef,
-        undoRedoModule
+        undoRedoModule,
+        treeModuleRef
     );
     batchEditModuleRef.current = editModule?.batchEditModule;
 
@@ -1823,14 +2155,16 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         dataOperations,
         fieldOrderMap,
         columnMap,
-        undoRedoModule
+        undoRedoModule,
+        treeModuleRef
     });
 
     const columnChooserModule: columnChooserModule = (props?.modules?.GridAllModules ?? props?.modules)?.ColumnChooserModule?.();
     // Initialize toolbar module if toolbar is configured
     // Pass modules directly to avoid context provider issues during initial rendering
     const toolbarModule: ToolbarAPI | null = (props?.modules?.GridAllModules?.ToolbarModule ?? props?.modules?.ToolbarModule ??
-        editModule?.ToolbarModule ?? searchModule?.ToolbarModule ?? columnChooserModule?.ToolbarModule)?.(
+        editModule?.ToolbarModule ?? advancedFilterModule?.ToolbarModule ?? searchModule?.ToolbarModule ?? findModule?.ToolbarModule ??
+        columnChooserModule?.ToolbarModule)?.(
         {
             toolbar: props.toolbar,
             gridId: id,
@@ -1850,6 +2184,13 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
     );
     const pagerModule: pagerModule = (props?.modules?.GridAllModules ?? props?.modules)?.PagerModule?.();
     const contextMenuModule: contextMenuModule = (props?.modules?.GridAllModules ?? props?.modules)?.ContextMenuModule?.();
+    const adaptiveModule: AdaptiveModuleType | undefined =
+        (props?.modules?.GridAllModules ?? props?.modules)?.AdaptiveModule;
+    const statusBarModule: StatusBarModuleResult<T> | undefined = (props?.modules?.GridAllModules ?? props?.modules)?.StatusBarModule?.(
+        gridRef,
+        props.statusBarSettings,
+        props
+    );
 
     /**
      * Toggle expansion state for a specific row
@@ -1858,28 +2199,29 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
      * @param {T} [rowData] - Optional: the row data object
      */
     const onExpandStateChange: (rowIndex: number, rowData?: T) => void = useCallback((rowIndex: number, rowData?: T): void => {
+        const shouldExpand: boolean = !expansionState.has(rowIndex) || !expansionState.get(rowIndex);
+        const expandCollapseArgs: RowExpandEvent<T> | RowCollapseEvent<T> = { rowIndex, data: rowData as T };
+        if (shouldExpand) {
+            props.onRowExpand?.(expandCollapseArgs);
+        } else {
+            props.onRowCollapse?.(expandCollapseArgs);
+        }
+        if (expandCollapseArgs.cancel) {
+            return;
+        }
+        if (!shouldExpand && rowData !== undefined) {
+            findModule?.unregisterDetailGridsForParent(rowData);
+        }
         setExpansionState((prevState: Map<number, boolean>) => {
             const newState: Map<number, boolean> = new Map(prevState);
-            const shouldExpand: boolean = !prevState.has(rowIndex) || !prevState.get(rowIndex);
-            const expandCollapseArgs: RowExpandEvent<T> | RowCollapseEvent<T> = { rowIndex: rowIndex, data: rowData as T };
             if (shouldExpand) {
-                if (props.onRowExpand) {
-                    props.onRowExpand(expandCollapseArgs);
-                }
-                if (!expandCollapseArgs.cancel){
-                    newState.set(rowIndex, shouldExpand);
-                }
+                newState.set(rowIndex, true);
             } else {
-                if (props.onRowCollapse) {
-                    props.onRowCollapse(expandCollapseArgs);
-                }
-                if (!expandCollapseArgs.cancel) {
-                    newState.delete(rowIndex);
-                }
+                newState.delete(rowIndex);
             }
             return newState;
         });
-    }, [props.onRowExpand, props.onRowCollapse]);
+    }, [expansionState, findModule, props.onRowExpand, props.onRowCollapse]);
 
     const isChildGrid:
     (e: MouseEvent<HTMLDivElement> | React.KeyboardEvent<HTMLDivElement> | FocusEvent<HTMLDivElement> | MouseEvent) => boolean =
@@ -1907,6 +2249,7 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
             && target?.closest('.sf-toolbar')?.parentElement === gridRef.current.element;
         const isGroupDropAreaAction: boolean = !!(groupModule && groupSettings.enabled && target?.closest('.sf-group-drop-area'));
         const datePicker: boolean = target?.closest('.sf-datepicker')?.classList.contains('sf-popup-open');
+        const dateRangePicker: boolean = target?.closest('.sf-daterangepicker')?.classList.contains('sf-popup-open');
         const dropDown: boolean = target?.closest('.sf-ddl')?.classList.contains('sf-popup-open');
         const checkbox: boolean = target?.tagName === 'INPUT' && (e.target as HTMLElement)?.classList.contains('sf-grid-checkselect');
         const isHeaderCellClick: boolean = !!target?.closest('.sf-grid-header-row .sf-cell');
@@ -1919,7 +2262,8 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         }
         // Ensure grid is fully initialized before handling clicks
         // This fixes the initial rendering click issue
-        if (isInitialLoad || !gridRef.current?.element || !currentViewData?.length || toolbarAction || datePicker || isGroupDropAreaAction
+        if (isInitialLoad || !gridRef.current?.element || !currentViewData?.length || toolbarAction || datePicker ||
+            dateRangePicker || isGroupDropAreaAction
             || editModule?.isDialogOpen || editModule?.isDeleteDialogOpen || checkbox || dropDown || (selectionSettings?.checkboxOnly && !isHeaderCellClick) || (e.target as Element).closest('.sf-column-chooser-dialog')) {
             if (toolbarAction || isGroupDropAreaAction) {
                 if (isGroupDropAreaAction) {
@@ -2044,73 +2388,6 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
     }, [clipMode, uiColumns.current, columns]);
 
     /**
-     * To create table for ellipsiswithtooltip
-     *
-     * @param {Element} table - Defines the table
-     * @param {string} tag - Defines the tag
-     * @param {string} type - Defines the type
-     * @returns {HTMLDivElement} Returns the HTML div ELement
-     * @private
-     */
-    const createTable: (table: Element, tag: string, type: string) => HTMLDivElement =
-        useCallback((table: Element, tag: string, type: string) => {
-            const myTableDiv: HTMLDivElement = createElement('div') as HTMLDivElement;
-            myTableDiv.className = gridRef.current?.element.className;
-            myTableDiv.style.cssText = 'display: inline-block;visibility:hidden;position:absolute';
-            const mySubDiv: HTMLDivElement = createElement('div') as HTMLDivElement;
-            mySubDiv.className = tag;
-            const myTable: HTMLTableElement = createElement('table') as HTMLTableElement;
-            myTable.className = table.className;
-            myTable.style.cssText = 'table-layout: auto;width: auto';
-            const ele: string = (type === 'Header') ? 'th' : 'td';
-            const myTr: HTMLTableRowElement = createElement('tr', {
-                attrs: { role: 'row' },
-                className: type === 'Header' ? 'sf-grid-header-row' : 'sf-grid-content-row'
-            }) as HTMLTableRowElement;
-            const mytd: HTMLElement = createElement(ele) as HTMLElement;
-            myTr.appendChild(mytd);
-            myTable.appendChild(myTr);
-            mySubDiv.appendChild(myTable);
-            myTableDiv.appendChild(mySubDiv);
-            document.body.appendChild(myTableDiv);
-            return myTableDiv;
-        }, []);
-
-    const ellipsisTooltipEvaluateInfo: {
-        htable: HTMLDivElement, ctable: HTMLDivElement,
-        create: () => void;
-        destroy: () => void
-    } = useMemo(() => {
-        let htable: HTMLDivElement;
-        let ctable: HTMLDivElement;
-        const create: () => void = () => {
-            const headerTable: Element = gridRef.current?.getHeaderTable?.() ??
-                gridRef.current?.element?.querySelector('.sf-grid-header-container table');
-            const headerDivTag: string = 'sf-grid-header-container';
-            const contentTable: Element = gridRef.current?.getContentTable?.() ??
-                gridRef.current?.element?.querySelector('.sf-grid-content-container table');
-            const contentDivTag: string = 'sf-grid-content-container';
-            if (headerTable && !ellipsisTooltipEvaluateInfo?.htable) {
-                ellipsisTooltipEvaluateInfo.htable = createTable(headerTable, headerDivTag, 'Header');
-            }
-            if (contentTable && !ellipsisTooltipEvaluateInfo?.ctable) {
-                ellipsisTooltipEvaluateInfo.ctable = createTable(contentTable, contentDivTag, 'Content');
-            }
-        };
-        const destroy: () => void = () => {
-            if (document.body.contains(ellipsisTooltipEvaluateInfo.htable)) {
-                document.body.removeChild(ellipsisTooltipEvaluateInfo.htable);
-                ellipsisTooltipEvaluateInfo.htable = null;
-            }
-            if (document.body.contains(ellipsisTooltipEvaluateInfo.ctable)) {
-                document.body.removeChild(ellipsisTooltipEvaluateInfo.ctable);
-                ellipsisTooltipEvaluateInfo.ctable = null;
-            }
-        };
-        return { htable, ctable, create, destroy };
-    }, [currentViewData, editModule?.isEdit, clipMode, uiColumns.current]);
-
-    /**
      * To evaluate sf-ellipsistooltip class required or not
      *
      * @param {HTMLElement} element - Defines the original cell reference element
@@ -2119,28 +2396,22 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
      */
     const evaluateTooltipStatus: (element: HTMLElement) => boolean =
         useCallback((element: HTMLElement): boolean => {
-            if (!ellipsisTooltipEvaluateInfo.htable) {
-                ellipsisTooltipEvaluateInfo.create();
-            }
-            const header: boolean = element?.parentElement?.classList?.contains?.('sf-grid-header-row');
-            const table: HTMLDivElement = header ? ellipsisTooltipEvaluateInfo.htable :
-                ellipsisTooltipEvaluateInfo.ctable;
-            if (!table || !element) {
+            if (!element) {
                 return false;
             }
-            const ele: string = header ? 'th' : 'td';
-            table.querySelector(ele).className = element?.className;
-            const targetElement: HTMLElement = table.querySelector(ele);
-            targetElement.innerHTML = '';
-            Array.from(element?.childNodes).forEach((child: ChildNode) => {
-                targetElement.appendChild(child.cloneNode(true));
-            });
-            const width: number = table.querySelector(ele).getBoundingClientRect().width;
-            if (width > element?.getBoundingClientRect?.()?.width) {
+            const clientWidth: number = element.clientWidth;
+            const scrollWidth: number = element.scrollWidth;
+            if (scrollWidth > clientWidth) {
                 return true;
             }
+            const textElements: NodeListOf<HTMLElement> = element.querySelectorAll('.sf-grid-header-text, span');
+            for (let i: number = 0; i < textElements.length; i++) {
+                if (textElements[i as number].scrollWidth > textElements[i as number].clientWidth) {
+                    return true;
+                }
+            }
             return false;
-        }, [ellipsisTooltipEvaluateInfo]);
+        }, []);
 
     const getEllipsisTooltipContent: () => string = useCallback(() => {
         return tooltipContent.current;
@@ -2226,8 +2497,13 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
     }, [focusModule, filterModule, cellSelectionModule, selectionSettings, isStopPropagationPreventDefault]);
 
     const handleGridFocus: (e: FocusEvent) => void = useCallback((e: FocusEvent<HTMLDivElement>) => {
+        if (document.querySelector('.sf-advanced-filter-dialog, .sf-adaptive-dialog')) {
+            return;
+        }
         if (isChildGrid(e) || e.target.closest('.sf-excel-filter') || e.target.closest('.sf-datetimepicker')
-            || e.target.closest('.sf-excel-filter-dropdown') || e.target.closest('.sf-column-chooser-dialog')) {
+            || e.target.closest('.sf-daterangepicker')
+            || e.target.closest('.sf-excel-filter-dropdown') || e.target.closest('.sf-column-chooser-dialog')
+            || e.target.closest('.sf-grid-tool-panel-host')) {
             return;
         }
         props?.onFocus?.(e);
@@ -2254,6 +2530,14 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         if (isGridInEditMode || commandEditForm) {
             // Just set grid focus state but don't move focus around
             if (focusModule && !focusModule.isGridFocused) {
+                focusModule.setGridFocus(true);
+            }
+            return;
+        }
+        if (e.target.closest('.sf-inline-advanced-filter input')) {
+            focusModule.clearIndicator();
+            focusModule.focusByClick = false;
+            if (!focusModule.isGridFocused) {
                 focusModule.setGridFocus(true);
             }
             return;
@@ -2340,6 +2624,9 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
     }, [focusModule, editModule, headerRowCount, aggregateRowCount, contentRowCount, groupModule]);
 
     const handleGridBlur: (e: FocusEvent) => void = useCallback((e: FocusEvent<HTMLDivElement>) => {
+        if (document.querySelector('.sf-advanced-filter-dialog, .sf-adaptive-dialog')) {
+            return;
+        }
         if (isChildGrid(e)) {
             return;
         }
@@ -2424,11 +2711,55 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
     }, [filterModule]);
 
     const handleGridKeyDown: (e: React.KeyboardEvent) => void = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+        if (document.querySelector('.sf-advanced-filter-dialog')) {
+            return;
+        }
         if (isChildGrid(e)) {
             return;
         }
         props?.onKeyDown?.(e);
         const target: Element = e.target as Element;
+        const inlineFilterHost: Element | null = target.closest('.sf-inline-advanced-filter');
+        if (inlineFilterHost) {
+            const inlineFocusableControls: NodeListOf<HTMLElement> = inlineFilterHost.querySelectorAll<HTMLElement>(
+                'input:not(:disabled), .sf-inline-advanced-filter-actions button:not(:disabled)'
+            );
+            const lastInlineControl: HTMLElement | undefined =
+                inlineFocusableControls[inlineFocusableControls.length - 1];
+            const isShiftTabFromInlineInput: boolean = e.key === 'Tab'
+                && e.shiftKey
+                && !!target.closest('input');
+            if (isShiftTabFromInlineInput) {
+                const lastFocusableHeaderCellIndex: number[] = focusModule.lastFocusableHeaderCellIndex;
+                const lastHeaderRowIndex: number = lastFocusableHeaderCellIndex?.[0] ?? -1;
+                const lastHeaderColumnIndex: number = lastFocusableHeaderCellIndex?.[1] ?? -1;
+                if (allowKeyboard && headerRowCount > 0 && lastHeaderRowIndex >= 0 && lastHeaderColumnIndex >= 0) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    focusModule.clearIndicator();
+                    focusModule.removeFocus();
+                    focusModule.navigateToCell(lastHeaderRowIndex, lastHeaderColumnIndex, 'Header');
+                }
+                return;
+            }
+            const isTabbingOutOfInlineFilter: boolean = e.key === 'Tab'
+                && !e.shiftKey
+                && target.closest('input, button') === lastInlineControl;
+            if (isTabbingOutOfInlineFilter) {
+                const firstFocusableContentCellIndex: number[] = focusModule.firstFocusableContentCellIndex;
+                const firstFocusableRowIndex: number = firstFocusableContentCellIndex?.[0] ?? -1;
+                const firstFocusableColumnIndex: number = firstFocusableContentCellIndex?.[1] ?? -1;
+                if (allowKeyboard && contentRowCount > 0
+                    && firstFocusableRowIndex >= 0 && firstFocusableColumnIndex >= 0) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    focusModule.clearIndicator();
+                    focusModule.removeFocus();
+                    focusModule.navigateToCell(firstFocusableRowIndex, firstFocusableColumnIndex, 'Content');
+                }
+            }
+            return;
+        }
         const expansionIcon: Element = target.closest('.sf-detail-toggle-icon') || target.querySelector('.sf-detail-toggle-icon');
         if (isMasterDetail && (e.altKey || e.ctrlKey) && (e.code === 'ArrowDown' || e.code === 'ArrowUp') && expansionIcon) {
             const expandCell: HTMLTableCellElement = target.closest('td[role="gridcell"]') as HTMLTableCellElement;
@@ -2647,6 +2978,23 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
             focusedCell.rowIndex === focusModule.lastFocusableAggregateCellIndex?.[0] &&
             focusedCell.colIndex === focusModule.lastFocusableAggregateCellIndex?.[1];
         const isTab: boolean = e.key === 'Tab' && !e.shiftKey;
+        const isLastFocusableHeaderCell: boolean = focusedCell.isHeader
+            && focusedCell.rowIndex === focusModule.lastFocusableHeaderCellIndex?.[0]
+            && focusedCell.colIndex === focusModule.lastFocusableHeaderCellIndex?.[1];
+        if (isTab && isLastFocusableHeaderCell && !inlineFilterHost && !target.closest('.sf-grid-filterbar')) {
+            const gridInlineFilterHost: HTMLElement | null =
+                gridRef.current?.element?.querySelector<HTMLElement>('.sf-inline-advanced-filter') ?? null;
+            const firstInlineControl: HTMLElement | null =
+                gridInlineFilterHost?.querySelector<HTMLElement>(
+                    'button.sf-inline-advanced-filter-builder, input[id^="sf-inline-advanced-filter-stage-"]'
+                ) ?? null;
+            if (firstInlineControl) {
+                e.preventDefault();
+                e.stopPropagation();
+                firstInlineControl.focus({ preventScroll: true });
+                return;
+            }
+        }
 
         // If we're on the first header cell and pressing Shift+Tab, or
         // on the last content cell and pressing Tab, let the default behavior happen
@@ -2844,7 +3192,13 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
                 return;
             }
             clearTimeout(resizeStopTimer);
+            if (disableResizeObserver.current) {
+                return;
+            }
             resizeStopTimer = window.setTimeout(() => {
+                if (disableResizeObserver.current) {
+                    return;
+                }
                 if (columnWidthInfo.current.hasDynamicWidth && !columnWidthInfo.current.resizeTableWidth) {
                     columnWidthInfo.current.renderInitialWidth = true;
                     setColumnWidthState({});
@@ -2976,6 +3330,7 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
     const gridInternal: GridResult<T>['gridInternal'] = useMemo(() => ({
         styles,
         isEllipsisTooltip,
+        clipModeSettings,
         setCurrentViewData,
         setInitialLoad,
         handleGridClick,
@@ -3006,6 +3361,390 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
             autoFillModule?.removeFillHandle?.();
         }
     }, [selectedCellCount, selectionSettings?.type, selectionSettings?.enabled]);
+
+    const highlightDataCells: (options: HighlightDataCellsOptions) => void = useCallback(
+        (options: HighlightDataCellsOptions): void => {
+            if (!options?.rowKeys?.length && !options?.columns?.length) {
+                return;
+            }
+
+            const gridInstance: GridRef<T> | null | undefined = gridRef?.current;
+            const gridElement: HTMLDivElement | null | undefined = gridInstance?.element;
+            if (!gridInstance || !gridElement) {
+                return;
+            }
+
+            const settings: ChangeHighlightSettings = {
+                flashDuration: options.flashDuration ?? props.changeHighlightSettings?.flashDuration,
+                fadeDuration: options.fadeDuration ?? props.changeHighlightSettings?.fadeDuration
+            };
+            if (!changeHighlightService.validateSettings(settings)) {
+                console.error('Invalid highlightDataCells duration: flashDuration and fadeDuration must be finite, non-negative numbers.');
+                return;
+            }
+
+            const requestedRows: Set<string | number> | undefined = options.rowKeys === undefined
+                ? undefined : new Set(options.rowKeys);
+            const requestedColumns: Set<string> | undefined = options.columns === undefined
+                ? undefined : new Set(options.columns);
+            const primaryKeyField: string | undefined = gridInstance.getPrimaryKeyFieldNames?.()?.[0];
+            if (requestedRows?.size && !primaryKeyField) {
+                console.error('highlightDataCells rowKeys require a configured primaryKey column.');
+                return;
+            }
+            const columnsByUid: Map<string, ColumnProps<T>> = new Map();
+            (gridInstance.getVisibleColumns?.() ?? []).forEach((column: ColumnProps<T>) => {
+                if (column.uid && column.field) {
+                    columnsByUid.set(column.uid, column);
+                }
+            });
+            const rowsByUid: Map<string, IRow<ColumnProps<T>>> = new Map();
+            (gridInstance.getRowsObject?.() ?? []).forEach((row: IRow<ColumnProps<T>>) => {
+                if (row.uid) {
+                    rowsByUid.set(row.uid, row);
+                }
+            });
+            const renderedRows: NodeListOf<HTMLTableRowElement> =
+                gridElement.querySelectorAll<HTMLTableRowElement>('.sf-grid-content-row[data-uid]');
+
+            renderedRows.forEach((rowElement: HTMLTableRowElement) => {
+                if (rowElement.closest('.sf-grid') !== gridElement) {
+                    return;
+                }
+                const rowUid: string | null = rowElement.getAttribute('data-uid');
+                const rowObject: IRow<ColumnProps<T>> | undefined = rowUid ? rowsByUid.get(rowUid) : undefined;
+                if (!rowObject || rowObject.isDetailRow || rowObject.isCaptionRow || rowObject.isAggregateRow) {
+                    return;
+                }
+
+                const rowData: T = rowObject.data as T;
+                const primaryKeyValue: unknown = primaryKeyField
+                    ? getValue(primaryKeyField, rowData)
+                    : rowObject.uid ?? rowObject.rowIndex;
+                if (typeof primaryKeyValue !== 'string' && typeof primaryKeyValue !== 'number') {
+                    return;
+                }
+                if (requestedRows && !requestedRows.has(primaryKeyValue)) {
+                    return;
+                }
+
+                rowElement.querySelectorAll<HTMLElement>('.sf-cell[data-mappinguid]').forEach(
+                    (cellElement: HTMLElement) => {
+                        const columnUid: string | null = cellElement.getAttribute('data-mappinguid');
+                        const column: ColumnProps<T> | undefined = columnUid ? columnsByUid.get(columnUid) : undefined;
+                        const field: string | undefined = column?.field;
+                        if (!field || (requestedColumns && !requestedColumns.has(field))) {
+                            return;
+                        }
+
+                        const currentValue: unknown = getValue(field, rowData);
+                        scheduleCellHighlight(primaryKeyValue, field, currentValue, currentValue, rowData,
+                                              settings, props.onCellChangeHighlightStart,
+                                              props.onCellChangeHighlightComplete, cellElement
+                        );
+                    }
+                );
+            });
+        },
+        [gridRef, changeHighlightService, scheduleCellHighlight, props.changeHighlightSettings, props.onCellChangeHighlightStart,
+            props.onCellChangeHighlightComplete]
+    );
+    const highlightAggregateCell: ChangeHighlightModule<T>['highlightAggregateCell'] = useCallback(
+        (rowIndex: number, field: string, previousValue: unknown, currentValue: unknown, rowData: T,
+         cellElement: HTMLElement): void => {
+            const gridId: string = gridRef?.current?.element?.id ?? '';
+            changeHighlightService.scheduleHighlight(
+                `aggregate:${gridId}:${rowIndex}`,
+                field,
+                previousValue,
+                currentValue,
+                rowData,
+                props.changeHighlightSettings,
+                props.onCellChangeHighlightStart,
+                props.onCellChangeHighlightComplete,
+                cellElement
+            );
+        },
+        [gridRef, changeHighlightService, props.changeHighlightSettings, props.onCellChangeHighlightStart,
+            props.onCellChangeHighlightComplete]
+    );
+    const applyPendingHighlightToCell: ChangeHighlightModule<T>['applyPendingHighlightToCell'] = useCallback(
+        (rowIndex: number, field: string, cellElement: HTMLElement): void => {
+            const gridId: string = gridRef?.current?.element?.id ?? '';
+            changeHighlightService.applyPendingHighlightToCell(`aggregate:${gridId}:${rowIndex}`, field, cellElement);
+        },
+        [gridRef, changeHighlightService]
+    );
+    const changeHighlightModule: ChangeHighlightModule<T> = useMemo(
+        () => ({ highlightDataCells, highlightAggregateCell, applyPendingHighlightToCell }),
+        [highlightDataCells, highlightAggregateCell, applyPendingHighlightToCell]
+    );
+
+    const dataSourceHighlightSnapshot: RefObject<DataSourceHighlightSnapshot<T,
+    Partial<IGridBase<T>>['dataSource']> | null> = useRef(null);
+
+    useLayoutEffect(() => {
+        const gridInstance: GridRef<T> | null | undefined = gridRef?.current;
+        const gridElement: HTMLDivElement | null | undefined = gridInstance?.element;
+        if (!gridInstance || !gridElement) {
+            return;
+        }
+
+        const primaryKeyField: string | undefined = gridInstance.getPrimaryKeyFieldNames?.()?.[0];
+        const highlightColumnsByUid: Map<string, ColumnProps<T>> = new Map();
+        (gridInstance.getVisibleColumns?.() ?? []).forEach((column: ColumnProps<T>) => {
+            if (column.uid && column.field && (column.enableCellChangeHighlight || column.template)) {
+                highlightColumnsByUid.set(column.uid, column);
+            }
+        });
+
+        const renderedRows: NodeListOf<HTMLTableRowElement> =
+            gridElement.querySelectorAll<HTMLTableRowElement>('.sf-grid-content-row[data-uid]');
+        const rowObjectsByUid: Map<string, IRow<ColumnProps<T>>> = new Map();
+        (gridInstance.getRowsObject?.() ?? []).forEach((rowObject: IRow<ColumnProps<T>>) => {
+            if (rowObject.uid) {
+                rowObjectsByUid.set(rowObject.uid, rowObject);
+            }
+        });
+        const currentValues: DataSourceHighlightValues = new Map();
+        renderedRows.forEach((rowElement: HTMLTableRowElement) => {
+            if (rowElement.closest('.sf-grid') !== gridElement) {
+                return;
+            }
+            const rowUid: string | null = rowElement.getAttribute('data-uid');
+            const rowObject: IRow<ColumnProps<T>> | undefined = rowUid ? rowObjectsByUid.get(rowUid) : undefined;
+            if (!rowObject || rowObject.isDetailRow || rowObject.isCaptionRow || rowObject.isAggregateRow) {
+                return;
+            }
+
+            const rowData: T = rowObject.data as T;
+            const rowKey: unknown = primaryKeyField ? getValue(primaryKeyField, rowData) : undefined;
+            if (typeof rowKey !== 'string' && typeof rowKey !== 'number') {
+                return;
+            }
+
+            const rowValues: Map<string, unknown> = new Map();
+            rowElement.querySelectorAll<HTMLElement>('.sf-cell[data-mappinguid]').forEach((cellElement: HTMLElement) => {
+                const columnUid: string | null = cellElement.getAttribute('data-mappinguid');
+                const column: ColumnProps<T> | undefined = columnUid ? highlightColumnsByUid.get(columnUid) : undefined;
+                const field: string | undefined = column?.field;
+                if (field) {
+                    rowValues.set(field, getValue(field, rowData));
+                }
+            });
+            if (rowValues.size) {
+                currentValues.set(rowKey, rowValues);
+            }
+        });
+
+        const previousSnapshot: DataSourceHighlightSnapshot<T, Partial<IGridBase<T>>['dataSource']> | null =
+            dataSourceHighlightSnapshot.current;
+        let pending: PendingDataSourceHighlight<T> | null = previousSnapshot?.pending ?? null;
+        const dataSourceArrayReplaced: boolean = !!previousSnapshot &&
+            previousSnapshot.dataSource !== props.dataSource &&
+            Array.isArray(previousSnapshot.dataSource) && Array.isArray(props.dataSource);
+        if (dataSourceArrayReplaced && previousSnapshot) {
+            pending = {
+                viewData: previousSnapshot.viewData,
+                values: previousSnapshot.pending?.values ??
+                    (previousSnapshot.viewData === currentViewData && currentValues.size > 0
+                        ? currentValues : previousSnapshot.values)
+            };
+        }
+
+        if (pending && pending.viewData !== currentViewData && primaryKeyField) {
+            renderedRows.forEach((rowElement: HTMLTableRowElement) => {
+                if (rowElement.closest('.sf-grid') !== gridElement) {
+                    return;
+                }
+                const rowUid: string | null = rowElement.getAttribute('data-uid');
+                const rowObject: IRow<ColumnProps<T>> | undefined = rowUid ? rowObjectsByUid.get(rowUid) : undefined;
+                if (!rowObject || rowObject.isDetailRow || rowObject.isCaptionRow || rowObject.isAggregateRow) {
+                    return;
+                }
+
+                const rowData: T = rowObject.data as T;
+                const rowKey: unknown = getValue(primaryKeyField, rowData);
+                if (typeof rowKey !== 'string' && typeof rowKey !== 'number') {
+                    return;
+                }
+                const previousRowValues: Map<string, unknown> | undefined = pending?.values.get(rowKey);
+                const currentRowValues: Map<string, unknown> | undefined = currentValues.get(rowKey);
+                if (!previousRowValues || !currentRowValues) {
+                    return;
+                }
+
+                rowElement.querySelectorAll<HTMLElement>('.sf-cell[data-mappinguid]').forEach((cellElement: HTMLElement) => {
+                    const columnUid: string | null = cellElement.getAttribute('data-mappinguid');
+                    const column: ColumnProps<T> | undefined = columnUid ? highlightColumnsByUid.get(columnUid) : undefined;
+                    const field: string | undefined = column?.field;
+                    if (!field || !previousRowValues.has(field) || !currentRowValues.has(field)) {
+                        return;
+                    }
+
+                    const previousValue: unknown = previousRowValues.get(field);
+                    const currentValue: unknown = currentRowValues.get(field);
+                    if (Object.is(previousValue, currentValue)) {
+                        return;
+                    }
+                    if (column?.template) {
+                        ChangeHighlightService.rememberTemplatePreviousValue(
+                            gridElement.id, rowKey, field, previousValue
+                        );
+                    }
+                    if (column?.enableCellChangeHighlight) {
+                        scheduleCellHighlight(rowKey, field, previousValue, currentValue, rowData,
+                                              props.changeHighlightSettings, props.onCellChangeHighlightStart,
+                                              props.onCellChangeHighlightComplete, cellElement
+                        );
+                    }
+                });
+            });
+            pending = null;
+        }
+
+        dataSourceHighlightSnapshot.current = {
+            dataSource: props.dataSource,
+            viewData: currentViewData,
+            values: currentValues,
+            pending
+        };
+    }, [props.dataSource, currentViewData, gridRef, props.changeHighlightSettings,
+        props.onCellChangeHighlightStart, props.onCellChangeHighlightComplete, scheduleCellHighlight]);
+
+    const filteredHighlightSnapshot: RefObject<{
+        contextKey: string; viewData: T[]; rowKeys: Set<string | number>; suppressNextDataChange: boolean;
+    } | null> = useRef(null);
+
+    useEffect(() => {
+        const gridInstance: GridRef<T> | null | undefined = gridRef?.current;
+        const gridElement: HTMLDivElement | null | undefined = gridInstance?.element;
+        if (!gridInstance || !gridElement) {
+            return;
+        }
+
+        const filterSettings: FilterSettings | undefined = filterModule?.filterSettings;
+        const filterColumns: FilterPredicates[] = filterSettings?.enabled ? filterSettings.columns ?? [] : [];
+        const sortColumns: SortDescriptor[] = sortModule?.sortSettings?.columns ?? [];
+        const contextKey: string = JSON.stringify({
+            filters: filterColumns.map((filter: FilterPredicates) =>
+                [filter.field, filter.operator, filter.value, filter.predicate]),
+            sort: sortColumns.map((sort: SortDescriptor) => [sort.field, sort.direction]),
+            page: currentPage,
+            pageSize: pageSettings.pageSize
+        });
+        const previousSnapshot: {
+            contextKey: string; viewData: T[]; rowKeys: Set<string | number>; suppressNextDataChange: boolean;
+        } | null = filteredHighlightSnapshot.current;
+        const viewDataChanged: boolean = !!previousSnapshot && previousSnapshot.viewData !== currentViewData;
+        const primaryKeyField: string | undefined = gridInstance.getPrimaryKeyFieldNames?.()?.[0];
+        const rowObjectsByUid: Map<string, IRow<ColumnProps<T>>> = new Map();
+        (gridInstance.getRowsObject?.() ?? []).forEach((rowObject: IRow<ColumnProps<T>>) => {
+            if (rowObject.uid) {
+                rowObjectsByUid.set(rowObject.uid, rowObject);
+            }
+        });
+
+        const renderedRows: NodeListOf<HTMLTableRowElement> =
+            gridElement.querySelectorAll<HTMLTableRowElement>('.sf-grid-content-row[data-uid]');
+        const currentRowKeys: Set<string | number> = new Set();
+        renderedRows.forEach((rowElement: HTMLTableRowElement) => {
+            if (rowElement.closest('.sf-grid') !== gridElement) {
+                return;
+            }
+            const rowUid: string | null = rowElement.getAttribute('data-uid');
+            const rowObject: IRow<ColumnProps<T>> | undefined = rowUid ? rowObjectsByUid.get(rowUid) : undefined;
+            if (!rowObject || rowObject.isDetailRow || rowObject.isCaptionRow || rowObject.isAggregateRow) {
+                return;
+            }
+            const rowData: T = rowObject.data as T;
+            const rowKey: unknown = primaryKeyField ? getValue(primaryKeyField, rowData) : undefined;
+            if (typeof rowKey === 'string' || typeof rowKey === 'number') {
+                currentRowKeys.add(rowKey);
+            }
+        });
+
+        const snapshot: {
+            contextKey: string; viewData: T[]; rowKeys: Set<string | number>; suppressNextDataChange: boolean;
+        } = {
+            contextKey, viewData: currentViewData, rowKeys: currentRowKeys, suppressNextDataChange: false
+        };
+
+        if (!previousSnapshot) {
+            filteredHighlightSnapshot.current = snapshot;
+            return;
+        }
+
+        if (previousSnapshot.contextKey !== contextKey) {
+            snapshot.suppressNextDataChange = !viewDataChanged;
+            filteredHighlightSnapshot.current = snapshot;
+            return;
+        }
+
+        if (previousSnapshot.suppressNextDataChange && viewDataChanged) {
+            filteredHighlightSnapshot.current = snapshot;
+            return;
+        }
+
+        if (previousSnapshot.suppressNextDataChange) {
+            snapshot.suppressNextDataChange = true;
+            filteredHighlightSnapshot.current = snapshot;
+            return;
+        }
+
+        if (isInitialLoad || !viewDataChanged || !props.changeHighlightSettings?.allowFilteredChangeHighlight ||
+            filterColumns.length === 0) {
+            filteredHighlightSnapshot.current = snapshot;
+            return;
+        }
+
+        const filterFields: Set<string> = new Set(filterColumns
+            .map((filter: FilterPredicates) => filter.field)
+            .filter((field: string | undefined): field is string => !!field));
+        const highlightedRowKeys: Set<string | number> = new Set();
+        const visibleColumnsByUid: Map<string, ColumnProps<T>> = new Map();
+        (gridInstance.getVisibleColumns?.() ?? []).forEach((column: ColumnProps<T>) => {
+            if (column.uid && column.field && column.enableCellChangeHighlight) {
+                visibleColumnsByUid.set(column.uid, column);
+            }
+        });
+
+        renderedRows.forEach((rowElement: HTMLTableRowElement) => {
+            if (rowElement.closest('.sf-grid') !== gridElement) {
+                return;
+            }
+            const rowUid: string | null = rowElement.getAttribute('data-uid');
+            const rowObject: IRow<ColumnProps<T>> | undefined = rowUid ? rowObjectsByUid.get(rowUid) : undefined;
+            if (!rowObject || rowObject.isDetailRow || rowObject.isCaptionRow || rowObject.isAggregateRow) {
+                return;
+            }
+            const rowData: T = rowObject.data as T;
+            const rowKey: unknown = primaryKeyField ? getValue(primaryKeyField, rowData) : undefined;
+            if ((typeof rowKey !== 'string' && typeof rowKey !== 'number') ||
+                previousSnapshot.rowKeys.has(rowKey) || highlightedRowKeys.has(rowKey)) {
+                return;
+            }
+            highlightedRowKeys.add(rowKey);
+
+            rowElement.querySelectorAll<HTMLElement>('.sf-cell[data-mappinguid]').forEach((cellElement: HTMLElement) => {
+                const columnUid: string | null = cellElement.getAttribute('data-mappinguid');
+                const column: ColumnProps<T> | undefined = columnUid ? visibleColumnsByUid.get(columnUid) : undefined;
+                const field: string | undefined = column?.field;
+                if (!field || !filterFields.has(field)) {
+                    return;
+                }
+                const currentValue: unknown = getValue(field, rowData);
+                scheduleCellHighlight(rowKey, field, undefined, currentValue, rowData,
+                                      props.changeHighlightSettings, props.onCellChangeHighlightStart,
+                                      props.onCellChangeHighlightComplete, cellElement
+                );
+            });
+        });
+
+        filteredHighlightSnapshot.current = snapshot;
+    }, [currentViewData, filterModule?.filterSettings, sortModule?.sortSettings, currentPage, pageSettings.pageSize, isInitialLoad,
+        gridRef, props.changeHighlightSettings, props.onCellChangeHighlightStart, props.onCellChangeHighlightComplete,
+        scheduleCellHighlight]);
 
 
     /**
@@ -3040,6 +3779,9 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         copyToClipboard: clipboardModule?.copyToClipboard,
         pasteFromClipboard: clipboardModule?.pasteFromClipboard,
         cutToClipboard: clipboardModule?.cutToClipboard,
+        copyTreeRowToClipboard: clipboardModule?.copyTreeRowToClipboard,
+        cutTreeRowToClipboard: clipboardModule?.cutTreeRowToClipboard,
+        getLastCopyText: clipboardModule?.getLastCopyText,
         applyFill: autoFillModule?.applyFill,
         autoFillModule,
         serviceLocator,
@@ -3061,6 +3803,8 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         autoFit: autoFitModule?.autoFit ?? autoFit,
         sortSettings: sortModule?.sortSettings,
         searchSettings: searchModule?.searchSettings ?? searchSettings,
+        adaptiveSettings,
+        findSettings: findModule?.findSettings ?? findSettings,
         detailGridModule,
         pageSettings,
         textWrapSettings,
@@ -3075,6 +3819,7 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         query,
         emptyRecordTemplate,
         rowTemplate,
+        fullWidthRow,
         detailRowTemplate,
         isMasterDetail,
         detailRowHeight,
@@ -3095,7 +3840,8 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         redo: undoRedoModule?.redo,
         getUndoActionsCount: undoRedoModule?.getUndoActionsCount,
         getRedoActionsCount: undoRedoModule?.getRedoActionsCount,
-        clearUndoRedoHistory: undoRedoModule?.clearHistory
+        clearUndoRedoHistory: undoRedoModule?.clearHistory,
+        enableCellTextSelection: props.enableCellTextSelection
     } as IGrid<T>), [
         getVisibleColumns,
         stackedHeaderColumns,
@@ -3137,6 +3883,8 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         autoFitModule?.autoFit,
         sortModule?.sortSettings,
         searchModule?.searchSettings,
+        adaptiveSettings,
+        findModule?.findSettings,
         detailGridModule,
         pageSettings,
         textWrapSettings,
@@ -3150,6 +3898,7 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         query,
         emptyRecordTemplate,
         rowTemplate,
+        fullWidthRow,
         detailRowTemplate,
         isMasterDetail,
         detailRowHeight,
@@ -3187,6 +3936,7 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         evaluateTooltipStatus,
         sortModule,
         searchModule,
+        findModule,
         filterModule,
         groupModule,
         pinningModule,
@@ -3241,18 +3991,30 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
         treeModule,
         isOffline,
         treeDataSettings,
-        isChildrenGrid
-    }), [currentViewData, virtualCachedViewData, columnsDirective, headerRowDepth, colElements, isInitialLoad, focusModule, groupModule,
-        selectionModule, cellSelectionModule, getParentElement, sortModule, searchModule, filterModule, editModule, sortSettings,
-        searchSettings, evaluateTooltipStatus, uiColumns.current, setVirtualCachedViewData, currentPage, totalRecordsCount, gridAction,
+        isChildrenGrid,
+        changeHighlightModule,
+        statusBarModule,
+        adaptiveModule,
+        clipboardModule
+    }), [
+        currentViewData, virtualCachedViewData, columnsDirective, headerRowDepth, colElements,
+        isInitialLoad, focusModule, groupModule,
+        selectionModule, cellSelectionModule, getParentElement, sortModule, searchModule, findModule,
+        filterModule, editModule, sortSettings,
+        searchSettings, evaluateTooltipStatus, uiColumns.current, setVirtualCachedViewData, currentPage,
+        totalRecordsCount, gridAction,
         isInitialBeforePaint, cssClass, responseData, setResponseData, dataModule, offsetX, offsetY, setOffsetX, setOffsetY,
         totalVirtualColumnWidth, commandColumnModule, columnOffsets, virtualSettings, scrollMode, setColumnChooserState, isCheckBoxColumn,
         aggregateSelection, infiniteScrollState, expansionState, expandedGroupCountRef, singleGroupColumn, groupCaptionAggregateType,
-        loadedPageWiseGroupExpandedCountRef, pageWiseGroupResponseViewData, setPageWiseGroupResponseViewData, aggregateModule,
+        loadedPageWiseGroupExpandedCountRef, pageWiseGroupResponseViewData, setPageWiseGroupResponseViewData,
+        aggregateModule,
         loadedPageWiseVirtualGroupStartEndRowIndexes, fieldOrderMap, uidOrderMap, columnMap, columnUidMap,
         leftPinnedColumns, rightPinnedColumns, resizeModule,
         autoFitModule, columnWidthInfo, setColumnWidthState, pagerModule, contextMenuModule, columnChooserModule, reorderModule,
-        pinningModule, formulaModule, treeModule, isOffline, treeDataSettings, isChildrenGrid
+        pinningModule, formulaModule, treeModule, isOffline, treeDataSettings, isChildrenGrid, changeHighlightModule,
+        clipboardModule,
+        statusBarModule,
+        adaptiveModule
     ]);
 
     useEffect(() => {
@@ -3261,10 +4023,23 @@ export const useGridComputedProps: <T, >(props: Partial<IGridBase<T>>, gridRef?:
             ...gridAPI,
             // Ensure currentViewData is always up-to-date in gridRef
             currentViewData: currentViewData,
-            getGroupCaptionAggregateType
+            // Tree drag-and-drop commits structural changes to the datasource in place and
+            // then re-normalizes it. The gridRef object literal in Grid.tsx is only built
+            // once, so refresh these tree views here or gridRef would keep exposing the
+            // pre-drop hierarchy after the rendered rows have already moved.
+            treeNormalizedData: treeModule?.normalizedData,
+            treeExpandedKeys: treeModule?.expandedKeys,
+            treeCanReparentRow: treeModule?.canReparentRow,
+            treeReparentRow: treeModule?.reparentRow,
+            getGroupCaptionAggregateType,
+            // The action lifecycle events are read from the grid reference by the
+            // editing modules, so the props are published here. Without this the
+            // `onActionBegin` and `onActionComplete` callbacks never reach the
+            // caller, because the modules never see the props directly.
+            onDataChangeStart: props.onDataChangeStart,
+            onDataChangeComplete: props.onDataChangeComplete
         };
-        ellipsisTooltipEvaluateInfo.destroy();
-    }, [gridAPI, currentViewData, ellipsisTooltipEvaluateInfo]);
+    }, [gridAPI, currentViewData, treeModule, props.onDataChangeStart, props.onDataChangeComplete]);
 
-    return { gridInternal, gridAPI, gridScoped };
+    return { gridInternal, gridAPI, gridScoped, advancedFilter, inlineAdvancedFilter, effectiveShowHiddenFields };
 };

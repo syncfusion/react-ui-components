@@ -1,5 +1,5 @@
 import { ChartBorderProps, ChartMultiLevelLabelProps } from '../../base/interfaces';
-import { valueToCoefficient } from '../../utils/helper';
+import { valueToCoefficient, isCategorySlotAxis } from '../../utils/helper';
 import { AxisModel, Chart, PathOptions, Rect } from '../../chart-area/chart-interfaces';
 import { shouldAllocateScrollbarSpace } from '../Zooming/scrollbarUtils';
 import { hasValidMultiLevelLabels } from './ChartMultiLevelLabelRender';
@@ -71,7 +71,7 @@ export function drawXAxisBorder(axis: AxisModel, axisRect: Rect, chart: Chart): 
             borderEndY = Math.max(borderEndY, minAllowedY + halfStroke);
         }
     }
-    const betweenTicksLabelOffset: number = (axis.valueType === 'Category' && axis.labelStyle.placement === 'BetweenTicks') ? -0.5 : 0;
+    const betweenTicksLabelOffset: number = (isCategorySlotAxis(axis) && axis.labelStyle.placement === 'BetweenTicks') ? -0.5 : 0;
     const labelSlotWidth: number = (axisRect.width / axis.visibleRange.delta) * (axis.valueType === 'DateTime' ? axis.dateTimeInterval : axis.visibleRange.interval);
     let borderStartX: number;
     let borderEndX: number;
@@ -79,7 +79,7 @@ export function drawXAxisBorder(axis: AxisModel, axisRect: Rect, chart: Chart): 
     for (let labelIndex: number = 0, labelIndexlength: number = axis.visibleLabels.length; labelIndex < labelIndexlength; labelIndex++) {
         labelPixelX = valueToCoefficient(axis.visibleLabels[labelIndex as number].value + betweenTicksLabelOffset, axis);
         labelPixelX = (axis.isAxisInverse ? (1 - labelPixelX) : labelPixelX) * axisRect.width;
-        if (axis.valueType === 'Category' && axis.labelStyle.placement === 'BetweenTicks') {
+        if (isCategorySlotAxis(axis) && axis.labelStyle.placement === 'BetweenTicks') {
             borderStartX = labelPixelX + axisRect.x;
             borderEndX = labelPixelX + labelSlotWidth + axisRect.x;
         } else {
@@ -158,13 +158,13 @@ export function drawYAxisBorder(axis: AxisModel, rect: Rect, chart: Chart): stri
     let borderStartY: number;
     let labelPixelY: number;
     let borderEndY: number;
-    const betweenTicksLabelOffset: number = (axis.valueType === 'Category' && axis.labelStyle.placement === 'BetweenTicks') ? -0.5 : 0;
+    const betweenTicksLabelOffset: number = (isCategorySlotAxis(axis) && axis.labelStyle.placement === 'BetweenTicks') ? -0.5 : 0;
     const labelSlotWidth: number = (rect.height / axis.visibleRange.delta) *
         (axis.valueType === 'DateTime' ? axis.dateTimeInterval : axis.visibleRange.interval);
     for (let labelIndex: number = 0, labelIndexlength: number = axis.visibleLabels.length; labelIndex < labelIndexlength; labelIndex++) {
         labelPixelY = valueToCoefficient(axis.visibleLabels[labelIndex as number].value + betweenTicksLabelOffset, axis);
         labelPixelY = (axis.isAxisInverse ? (1 - labelPixelY) : labelPixelY) * rect.height;
-        if (axis.valueType === 'Category' && axis.labelStyle.placement === 'BetweenTicks') {
+        if (isCategorySlotAxis(axis) && axis.labelStyle.placement === 'BetweenTicks') {
             borderStartY = (labelPixelY * -1) + (rect.y + rect.height);
             borderEndY = (labelPixelY * -1) - labelSlotWidth + (rect.y + rect.height);
         } else {

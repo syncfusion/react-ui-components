@@ -4,7 +4,7 @@
 import { Dispatch, NamedExoticComponent, RefObject, SetStateAction } from 'react';
 import { ValueType } from './interfaces';
 import { GroupSummaryPosition, GroupType, SortDirection } from './enum';
-import { AggregateData } from './aggregate.interfaces';
+import type { AggregateData } from './aggregate.interfaces';
 import { RowInfo } from './grid.interfaces';
 import { ColumnProps } from './column.interfaces';
 

@@ -780,9 +780,16 @@ export const DateRangePicker: React.ForwardRefExoticComponent<IDateRangePickerPr
             if (!(start instanceof Date) || isNaN(start.getTime()) || !(end instanceof Date) || isNaN(end.getTime())) {
                 return l10n.getConstant('selectedDays');
             }
-            const days: number = getDaySpan(start, end);
+            const rangeStart: Date = isMonthRangePicker ? calendarSystem.startOfMonth(start)
+                : isYearRangePicker ? calendarSystem.startOfYear(start) : start;
+            const rangeEnd: Date = isMonthRangePicker ? calendarSystem.endOfMonth(end)
+                : isYearRangePicker ? calendarSystem.endOfYear(end) : end;
+            const countStart: Date = isMonthOrYearRangePicker ? clampDate(rangeStart, minDate, maxDate) : rangeStart;
+            const countEnd: Date = isMonthOrYearRangePicker ? clampDate(rangeEnd, minDate, maxDate) : rangeEnd;
+            const days: number = getDaySpan(countStart, countEnd);
             return `${days} Days`;
-        }, [draft[0], draft[1]]);
+        }, [draft[0], draft[1], isMonthRangePicker, isYearRangePicker, isMonthOrYearRangePicker,
+            calendarSystem, minDate, maxDate]);
 
         const formatValueForHook: () => string = useCallback(
             () => formatRangeText(currentValue, fmtDate, separator),
@@ -875,7 +882,7 @@ export const DateRangePicker: React.ForwardRefExoticComponent<IDateRangePickerPr
         }), [publicAPI]);
 
         useEffect(() => {
-            if (!isOpen) {
+            if (!isOpen || isPresetMenu) {
                 setIsPresetMenu(presets.length > 0);
                 return;
             }
@@ -928,7 +935,7 @@ export const DateRangePicker: React.ForwardRefExoticComponent<IDateRangePickerPr
             }
         }, [isOpen, currentValue[0]?.getTime(), currentValue[1]?.getTime(), startOfMonth, start,
             calendarSystem, clampMonthToRange, separator, parseInput, canApplyRange,
-            getNextCalendarBaseDate, isMonthRangePicker, isYearRangePicker]);
+            getNextCalendarBaseDate, isMonthRangePicker, isYearRangePicker, isPresetMenu]);
 
         const openPopup: () => void = useCallback((): void => {
             leftCalRef.current?.focusGrid?.();
@@ -1089,9 +1096,9 @@ export const DateRangePicker: React.ForwardRefExoticComponent<IDateRangePickerPr
                                         onOpen={openPopup}
                                         relateTo={document.body}
                                         style={{ top: '0px', left: '0px', position: 'relative' }}
-                                        position={{ X: 'center', Y: 'center' }}
+                                        popupAlign={{horizontal: 'center', vertical: 'center'}}
+                                        anchorAlign={{horizontal: 'center', vertical: 'center'}}
                                         onKeyDown={handleKeyDown}
-                                        collision={{ X: CollisionType.Fit, Y: CollisionType.Fit }}
                                         {...resolvedPopupSettings}
                                     >
                                         {isPresetMenu ? (
@@ -1152,14 +1159,15 @@ export const DateRangePicker: React.ForwardRefExoticComponent<IDateRangePickerPr
                                     open={!!isOpen}
                                     onOpen={openPopup}
                                     relateTo={containerRef.current as HTMLElement}
-                                    position={{ X: 'left', Y: 'bottom' }}
+                                    popupAlign={{ horizontal: 'left', vertical: 'top' }}
+                                    anchorAlign={{ horizontal: 'left', vertical: 'bottom' }}
                                     offsetY={4}
                                     onKeyDown={handleKeyDown}
                                     collision={{ X: CollisionType.Flip, Y: CollisionType.Flip }}
                                     {...resolvedPopupSettings}
                                 >
                                     {isPresetMenu ? (
-                                        <div className="sf-daterangepicker-preset">
+                                        <div className="sf-daterangepicker-preset sf-overflow-auto">
                                             {renderPresets(presets ?? [])}
                                         </div>
                                     ) : (

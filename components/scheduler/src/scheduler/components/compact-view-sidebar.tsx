@@ -9,6 +9,8 @@ import { ResourceTreeView } from './resource-tree-view';
  * scheduler content in SidebarMain.
  *
  * @private
+ * @param {Object} root0 - Component props.
+ * @param {ReactNode} [root0.children] - Sidebar content.
  * @returns {ReactNode} The rendered compact sidebar or its children.
  */
 export const CompactViewSidebar: FC<PropsWithChildren> = ({ children }: PropsWithChildren): ReactNode => {

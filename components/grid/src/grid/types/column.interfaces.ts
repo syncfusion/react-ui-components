@@ -10,6 +10,7 @@ import { GroupedData } from './grouping.interfaces';
 import { CommandColumnProps } from './command.interfaces';
 import { DateFormatOptions, NumberFormatOptions } from '@syncfusion/react-base/src/internationalization';
 import { DatePickerProps } from '@syncfusion/react-calendars/src/datepicker/types';
+import { DateRangePickerProps, DateRangePreset } from '@syncfusion/react-calendars/src/daterangepicker/types';
 import { DropDownListProps } from '@syncfusion/react-dropdowns/src/drop-down-list/types';
 import { FormValueType, ValidationRule } from '@syncfusion/react-inputs/src/form-validator/index';
 import { TextBoxProps } from '@syncfusion/react-inputs/src/textbox/index';
@@ -700,6 +701,15 @@ export interface ColumnProps<T = unknown> extends CommandColumnProps {
     allowReorder?: boolean;
 
     /**
+     * Enables background highlighting with fade animation when a cell's displayed value changes.
+     * When true, a changed displayed value triggers a background highlight followed by a fade.
+     * The highlight appearance is controlled by `changeHighlightSettings` on the Grid.
+     *
+     * @default false
+     */
+    enableCellChangeHighlight?: boolean;
+
+    /**
      * Stores the presentation position created by a column reorder operation.
      *
      * @private
@@ -777,6 +787,28 @@ export interface ColumnTemplateProps<T = unknown> {
      * @default -
      */
     rowIndex: number;
+
+    /**
+     * Internal Grid context used by built-in change templates.
+     *
+     * @private
+     */
+    changeHighlightContext?: {
+        gridId: string;
+        rowKey?: string | number;
+        fadeDuration: number;
+        /**
+         * Aggregate transition values for built-in change templates.
+         *
+         * @private
+         */
+        aggregateChange?: {
+            previousValue: unknown;
+            currentValue: unknown;
+            previousDisplayValue: unknown;
+            currentDisplayValue: unknown;
+        };
+    };
 }
 
 /**
@@ -1091,13 +1123,28 @@ export interface ColumnFilterParams {
     filterOperators?: string[];
 
     /**
+     * Specifies whether date-range preset shortcuts are displayed for the column.
+     *
+     * @default false
+     */
+    enablePreset?: boolean;
+
+    /**
      * Specifies configuration parameters for the filter component, such as text box, numeric input, or dropdown properties.
      * Allows customization of the filter UI components, like placeholders or value ranges.
      * Enhances the filtering experience with tailored input controls.
      *
      * @default {}
      */
-    params?: Partial<TextBoxProps & NumericTextBoxProps & DatePickerProps & DropDownListProps>;
+    params?: Partial<TextBoxProps & NumericTextBoxProps & DatePickerProps & DateRangePickerProps & DropDownListProps> & {
+        /**
+         * Selects built-in, caller-provided, or combined DateRangePicker presets.
+         *
+         * @default 'Default'
+         */
+        presetMode?: 'Default' | 'Custom' | 'Both';
+        presets?: DateRangePreset[];
+    };
 
     /**
      * Specifies whether the search box in the Excel/CheckBox filter dialog is hidden.
@@ -1107,6 +1154,7 @@ export interface ColumnFilterParams {
      * @default false
      */
     hideSearchbox?: boolean;
+
 }
 
 /**

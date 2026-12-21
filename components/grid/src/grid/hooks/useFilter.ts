@@ -7,7 +7,9 @@ import { IColumnBase, ColumnProps } from '../types/column.interfaces';
 import { closest, matches } from '@syncfusion/react-base/src/dom';
 import { extend, isNullOrUndefined } from '@syncfusion/react-base/src/util';
 import { IL10n } from '@syncfusion/react-base/src/l10n';
-import { getActualPropFromColl, iterateArrayOrObject, executeGridAsyncAction, dispatchGridCancelBegin } from '../utils/utils';
+import {
+    getActualPropFromColl, iterateArrayOrObject, executeGridAsyncAction, dispatchGridCancelBegin, getBuiltInStringOperators
+} from '../utils/utils';
 import { ServiceLocator, IValueFormatter, ValueType } from '../types/interfaces';
 import { FilterBase } from '../views/FilterBar';
 import { ExcelFilter } from '../views/common/Excel-CheckBox-filter';
@@ -104,19 +106,7 @@ const useFilter: (gridRef?: RefObject<GridRef>, filterSetting?: FilterSettings,
     }), []);
 
     const customOperators: CustomOperators = useMemo(() => ({
-        stringOperator: [
-            { value: 'startsWith', text: localization?.getConstant('startsWith') },
-            { value: 'endsWith', text: localization?.getConstant('endsWith') },
-            { value: 'contains', text: localization?.getConstant('contains') },
-            { value: 'equal', text: localization?.getConstant('equal') },
-            { value: 'isEmpty', text: localization?.getConstant('isEmpty') },
-            { value: 'doesNotStartWith', text: localization?.getConstant('doesNotStartWith') },
-            { value: 'doesNotEndWith', text: localization?.getConstant('doesNotEndWith') },
-            { value: 'doesNotContain', text: localization?.getConstant('doesNotContain') },
-            { value: 'notEqual', text: localization?.getConstant('notEqual') },
-            { value: 'isNotEmpty', text: localization?.getConstant('isNotEmpty') },
-            { value: 'like', text: localization?.getConstant('like') }
-        ],
+        stringOperator: getBuiltInStringOperators(localization),
         numberOperator: [
             { value: 'equal', text: localization?.getConstant('equal') },
             { value: 'greaterThan', text: localization?.getConstant('greaterThan') },
@@ -129,6 +119,7 @@ const useFilter: (gridRef?: RefObject<GridRef>, filterSetting?: FilterSettings,
         ],
         dateOperator: [
             { value: 'equal', text: localization?.getConstant('equal') },
+            { value: 'between', text: localization?.getConstant('between') },
             { value: 'greaterThan', text: localization?.getConstant('greaterThan') },
             { value: 'greaterThanOrEqual', text: localization?.getConstant('greaterThanOrEqual') },
             { value: 'lessThan', text: localization?.getConstant('lessThan') },
@@ -149,6 +140,7 @@ const useFilter: (gridRef?: RefObject<GridRef>, filterSetting?: FilterSettings,
         ],
         dateonlyOperator: [
             { value: 'equal', text: localization?.getConstant('equal') },
+            { value: 'between', text: localization?.getConstant('between') },
             { value: 'greaterThan', text: localization?.getConstant('greaterThan') },
             { value: 'greaterThanOrEqual', text: localization?.getConstant('greaterThanOrEqual') },
             { value: 'lessThan', text: localization?.getConstant('lessThan') },
@@ -179,6 +171,14 @@ const useFilter: (gridRef?: RefObject<GridRef>, filterSetting?: FilterSettings,
     };
 
     const checkUnsavedEditsBeforeFilter: () => Promise<boolean> = useCallback(async (): Promise<boolean> => {
+        // An active Cell Edit is always committed before the filter runs, so the
+        // cell editor does not survive the data operation. This runs even when
+        // the unsaved-changes confirmation is skipped, for example in virtual
+        // scroll mode.
+        const isCellEditClosed: boolean = await gridRef.current?.editModule?.closeActiveCellEdit?.() ?? true;
+        if (!isCellEditClosed) {
+            return false;
+        }
         if (!shouldSkipConfirmOnEdit()) {
             const confirmResult: boolean = await gridRef.current?.editModule?.checkUnsavedChanges?.() ?? true;
             if (!isNullOrUndefined(confirmResult) && !confirmResult) {
@@ -294,11 +294,19 @@ const useFilter: (gridRef?: RefObject<GridRef>, filterSetting?: FilterSettings,
     const keyUpHandler: (event: React.KeyboardEvent) => void = useCallback((event: React.KeyboardEvent): void => {
         const target: HTMLInputElement = event.target as HTMLInputElement;
         if (target && matches(target, FILTER_SELECTORS.FILTER_INPUT)) {
-            const closeHeaderEle: Element = closest(target, `${FILTER_SELECTORS.FILTER_ROW} ${FILTER_SELECTORS.HEADER_TH}${FILTER_SELECTORS.SF_CELL}`);
+            const closeHeaderEle: Element | null = closest(target, `${FILTER_SELECTORS.FILTER_ROW} ${FILTER_SELECTORS.HEADER_TH}${FILTER_SELECTORS.SF_CELL}`);
             const columnsDetails: ColumnProps[] = gridRef.current.isStackedHeader ? gridRef.current.stackedFlattedColumnProps
                 : gridRef.current.columns;
-            getFilterProperties.column = columnsDetails.find((col: ColumnProps) => col.uid === closeHeaderEle.getAttribute('data-mappinguid'));
-            if (filterSettings?.mode === 'Immediate' || (event.keyCode === 13 && !(getFilterProperties.column && getFilterProperties.column.filterTemplate))) {
+            const filterBarField: string = target.id.endsWith(FILTER_IDENTIFIERS.FILTER_BARCELL_SUFFIX) ?
+                target.id.slice(0, -FILTER_IDENTIFIERS.FILTER_BARCELL_SUFFIX.length) : '';
+            const mappingUid: string | null | undefined = closeHeaderEle?.getAttribute('data-mappinguid');
+            getFilterProperties.column = (filterBarField ?
+                columnsDetails.find((col: ColumnProps) => col.field === filterBarField) : undefined) ??
+                columnsDetails.find((col: ColumnProps) => col.uid === mappingUid) ??
+                (gridRef.current.isStackedHeader || !filterBarField ? undefined :
+                    gridRef.current.getColumns().find((col: ColumnProps) => col.field === filterBarField));
+            if (getFilterProperties.column && (filterSettings?.mode === 'Immediate' ||
+                (event.keyCode === 13 && !getFilterProperties.column.filterTemplate))) {
                 getFilterProperties.value = target.value.trim();
                 processFilter(event, target);
             }
@@ -363,11 +371,11 @@ const useFilter: (gridRef?: RefObject<GridRef>, filterSetting?: FilterSettings,
             cols[parseInt(i.toString(), 10)].uid = cols[parseInt(i.toString(), 10)].uid;
             const column: ColumnProps = grabColumnByUidFromAllCols(
                 filteredColsUid[parseInt(i.toString(), 10)], filteredColsFeild[parseInt(i.toString(), 10)]);
-            if (column.field === field) {
+            if (!isNullOrUndefined(column?.field) && column.field === field) {
                 const currentPred: FilterPredicates = gridRef.current.filterSettings?.columns?.filter?.((e: FilterPredicates) => {
                     return e.uid === column.uid;
                 })[0];
-                if (gridRef.current.filterSettings?.type === FILTER_TYPES.FILTER_BAR && !isClearFilterBar && getFilterProperties.refresh) {
+                if (gridRef.current.filterSettings?.type === FILTER_TYPES.FILTER_BAR && !isClearFilterBar) {
                     const filterBarCellSelector: string = `[id='${column.field}_filterBarcell']`;
                     fCell = gridRef.current.headerPanelRef.querySelector(filterBarCellSelector) as HTMLInputElement;
                 }
@@ -408,7 +416,8 @@ const useFilter: (gridRef?: RefObject<GridRef>, filterSetting?: FilterSettings,
                     }
                 }
                 if (fCell) {
-                    fCell?.setAttribute('value', '');
+                    fCell.value = '';
+                    fCell.setAttribute('value', '');
                     delete getFilterProperties?.value;
                 }
                 delete getFilterProperties.values[`${field}`];
@@ -422,14 +431,22 @@ const useFilter: (gridRef?: RefObject<GridRef>, filterSetting?: FilterSettings,
     const onTimerTick: (target: HTMLInputElement) => Promise<void> = async (target: HTMLInputElement): Promise<void> => {
         const filterElement: HTMLInputElement = target;
         const filterValue: string = JSON.parse(JSON.stringify(filterElement.value));
-        getFilterProperties.cellText[getFilterProperties.column?.field] = filterElement.value;
+        const columnField: string | undefined = getFilterProperties.column?.field;
         stopTimer();
+        if (isNullOrUndefined(columnField)) {
+            return;
+        }
+        // eslint-disable-next-line security/detect-object-injection
+        getFilterProperties.cellText[columnField] = filterElement.value;
         if (isNullOrUndefined(getFilterProperties.value) || getFilterProperties.value === '') {
-            await removeFilteredColsByField(getFilterProperties.column?.field);
+            await removeFilteredColsByField(columnField);
             return;
         }
         getFilterProperties.filterByMethod = false;
-        validateFilterValue(getFilterProperties.value as string);
+        if (!validateFilterValue(getFilterProperties.value as string)) {
+            getFilterProperties.filterByMethod = true;
+            return;
+        }
         filterByColumn(
             getFilterProperties.column.field, getFilterProperties.operator, getFilterProperties.value, getFilterProperties.predicate,
             gridRef.current.filterSettings.caseSensitive, null);
@@ -437,14 +454,21 @@ const useFilter: (gridRef?: RefObject<GridRef>, filterSetting?: FilterSettings,
         filterElement.value = filterValue;
     };
 
-    const validateFilterValue: (value: string) => void = (value: string): void => {
+    const validateFilterValue: (value: string) => boolean = (value: string): boolean => {
         let skipInput: string[];
         let index: number;
         getFilterProperties.caseSensitive = gridRef.current.filterSettings?.caseSensitive;
+        const columnField: string | undefined = getFilterProperties.column?.field;
+        if (isNullOrUndefined(columnField)) {
+            return false;
+        }
         const columnsDetails: ColumnProps[] = gridRef.current.isStackedHeader ? gridRef.current.stackedFlattedColumnProps
             : gridRef.current.getColumns();
-        getFilterProperties.column = columnsDetails.find(
-            (col: ColumnProps) => col.field === getFilterProperties.column?.field);
+        const column: ColumnProps = columnsDetails.find((col: ColumnProps) => col.field === columnField);
+        if (!column) {
+            return false;
+        }
+        getFilterProperties.column = column;
         switch (getFilterProperties.column.type) {
         case 'number':
             if (getFilterProperties.column.filter.operator) {
@@ -527,6 +551,7 @@ const useFilter: (gridRef?: RefObject<GridRef>, filterSetting?: FilterSettings,
                 getFilterProperties.operator = filterOperators.equal;
             }
         }
+        return true;
     };
 
     const getOperator: (value: string) => void = (value: string): void => {
@@ -668,6 +693,34 @@ const useFilter: (gridRef?: RefObject<GridRef>, filterSetting?: FilterSettings,
         updateModel();
     };
 
+    /**
+     * Applies a date range filter to a `date` or `dateonly` column.
+     *
+     * @param {string} fieldName - Defines the column field
+     * @param {Date | null} start - Defines the inclusive start date
+     * @param {Date | null} end - Defines the inclusive end date
+     * @param {string} columnType - Defines the column type
+     * @returns {void}
+     */
+    const filterByDateRange: (fieldName: string, start: Date | null, end: Date | null,
+        columnType?: 'date' | 'dateonly') => void = (fieldName: string, start: Date | null, end: Date | null,
+                                                     columnType: 'date' | 'dateonly' = 'date'): void => {
+        if ((!start && !end) || (start && end && end.getTime() < start.getTime())) {
+            return;
+        }
+        const column: ColumnProps = gridRef.current.getColumnByField(fieldName);
+        if (!column || !column.allowFilter || gridRef.current?.filterSettings?.enabled === false) {
+            return;
+        }
+        const others: FilterPredicates[] = (gridRef.current.filterSettings?.columns || [])
+            .filter((c: FilterPredicates) => c.field !== fieldName);
+        const rangePredicate: FilterPredicates = {
+            field: fieldName, uid: column.uid, predicate: 'and', operator: 'greaterThanOrEqual', value: start ?? end,
+            isRangeFilter: true, rangeValue: { start: start, end: end }, columnType: columnType, type: columnType
+        };
+        filterHandler([rangePredicate].concat(others), FILTER_ACTIONS.FILTER, fieldName);
+    };
+
     const checkForSkipInput: (column: ColumnProps, value: string) => boolean = useCallback(
         (column: ColumnProps, value: string): boolean => {
             let isSkip: boolean;
@@ -804,10 +857,13 @@ const useFilter: (gridRef?: RefObject<GridRef>, filterSetting?: FilterSettings,
 
     const refreshFilterSettings: () => void = (): void => {
         if (gridRef.current.filterSettings?.type === FILTER_TYPES.FILTER_BAR) {
-            const filterColumn: FilterPredicates[] = filterSettings?.columns ?? gridRef.current.filterSettings?.columns;
+            const filterColumn: FilterPredicates[] = gridRef.current.filterSettings?.columns ?? filterSettings?.columns ?? [];
             for (let i: number = 0; i < filterColumn?.length; i++) {
                 getFilterProperties.column = grabColumnByUidFromAllCols(
                     filterColumn[parseInt(i.toString(), 10)].uid, filterColumn[parseInt(i.toString(), 10)].field);
+                if (isNullOrUndefined(getFilterProperties.column)) {
+                    continue;
+                }
                 let filterValue: ValueType | ValueType[] =
                     filterColumn[parseInt(i.toString(), 10)].value;
                 filterValue = !isNullOrUndefined(filterValue) && filterValue.toString();
@@ -821,19 +877,39 @@ const useFilter: (gridRef?: RefObject<GridRef>, filterSetting?: FilterSettings,
         }
     };
 
+    const formatRangeFilterMessage: (column: ColumnProps, range: { start?: Date | null, end?: Date | null }) => string = (
+        column: ColumnProps, range: { start?: Date | null, end?: Date | null }): string => {
+        const toText: (date: Date | null | undefined) => string = (date: Date | null | undefined): string => {
+            if (isNullOrUndefined(date)) {
+                return '(open)';
+            }
+            return !isNullOrUndefined(column.format) ?
+                formatter.toView(date, (column as IColumnBase).formatFn).toString() : date.toLocaleDateString();
+        };
+        return toText(range?.start) + ' to ' + toText(range?.end);
+    };
+
     const updateFilterMsg: () => void = (): void => {
         if (gridRef.current.filterSettings?.type === FILTER_TYPES.FILTER_BAR) {
             const gObj: GridRef  = gridRef.current;
             let getFormatFlValue: string;
-            const columns: FilterPredicates[] = filterSettings?.columns ?? gObj.filterSettings?.columns;
+            const columns: FilterPredicates[] = gObj.filterSettings?.columns ?? filterSettings?.columns ?? [];
             let column: ColumnProps;
             if (columns.length > 0 && getFilterProperties.filterStatusMsg !== localization?.getConstant('invalidFilterMessage')) {
                 getFilterProperties.filterStatusMsg = '';
                 for (let index: number = 0; index < columns.length; index++) {
                     column = grabColumnByUidFromAllCols(
                         columns[parseInt(index.toString(), 10)].uid, columns[parseInt(index.toString(), 10)].field);
+                    if (isNullOrUndefined(column)) {
+                        continue;
+                    }
                     if (index) {
                         getFilterProperties.filterStatusMsg += ' && ';
+                    }
+                    if (columns[parseInt(index.toString(), 10)].isRangeFilter) {
+                        getFilterProperties.filterStatusMsg += column.headerText + ': ' +
+                            formatRangeFilterMessage(column, columns[parseInt(index.toString(), 10)].rangeValue);
+                        continue;
                     }
                     if (!isNullOrUndefined(column.format) && !isNullOrUndefined(column.type)) {
                         const flValue: Date | number = (column.type === 'date' || column.type === 'datetime' || column.type === 'dateonly') ?
@@ -891,7 +967,7 @@ const useFilter: (gridRef?: RefObject<GridRef>, filterSetting?: FilterSettings,
      */
     const clearFilter: (fields: string[]) => Promise<void> = async (fields: string[]): Promise<void> => {
         const cols: FilterPredicates[] = getActualPropFromColl(gridRef.current.filterSettings?.columns);
-        if (!isNullOrUndefined(fields)) {
+        if (!isNullOrUndefined(fields) && fields.length > 0) {
             getFilterProperties.refresh = false;
             const isSaved: boolean = await checkUnsavedEditsBeforeFilter();
             if (!isSaved) {
@@ -930,18 +1006,55 @@ const useFilter: (gridRef?: RefObject<GridRef>, filterSetting?: FilterSettings,
         for (let i: number = 0; i < cols.length; i++) {
             cols[parseInt(i.toString(), 10)].uid = cols[parseInt(i.toString(), 10)].uid;
         }
-        const colUid: string[] = cols.map((f: ColumnProps) => f.uid);
-        const filteredcols: string[] = colUid.filter((item: string, pos: number) => colUid.indexOf(item) === pos);
+        const fieldsToClear: string[] = cols.reduce((fields: string[], predicate: FilterPredicates): string[] => {
+            let field: string = predicate.field;
+            if (isNullOrUndefined(field) && !isNullOrUndefined(predicate.uid)) {
+                field = getColumnByUid(predicate.uid)?.field;
+            }
+            if (!isNullOrUndefined(field) && fields.indexOf(field) === -1) {
+                fields.push(field);
+            }
+            return fields;
+        }, []);
+        const hasUnresolvedFilterColumn: boolean = cols.some((predicate: FilterPredicates): boolean => {
+            let field: string = predicate.field;
+            if (isNullOrUndefined(field) && !isNullOrUndefined(predicate.uid)) {
+                field = getColumnByUid(predicate.uid)?.field;
+            }
+            return isNullOrUndefined(field);
+        });
         getFilterProperties.refresh = false;
         const isSaved: boolean = await checkUnsavedEditsBeforeFilter();
         if (!isSaved) {
             return;
         }
-        for (let i: number = 0, len: number = filteredcols.length; i < len; i++) {
-            await removeFilteredColsByField(getColumnByUid(filteredcols[parseInt(i.toString(), 10)]).field);
+        if (hasUnresolvedFilterColumn) {
+            gridRef.current?.onRefreshStart?.({
+                requestType: 'Refresh', name: 'onActionBegin'
+            });
+            setFilterSettings((prevSettings: FilterSettings) => {
+                return { ...prevSettings, columns: [] };
+            });
+            setGridAction({
+                requestType: 'Refresh', name: 'onActionComplete'
+            });
+            gridRef.current.headerPanelRef?.querySelectorAll<HTMLInputElement>('.sf-filter-row input').forEach(
+                (input: HTMLInputElement): void => {
+                    input.value = '';
+                    input.setAttribute('value', '');
+                });
+            getFilterProperties.values = {};
+            getFilterProperties.cellText = {};
+            getFilterProperties.filterStatusMsg = '';
+            resetVirtualCacheViewCurrentPage();
+            getFilterProperties.refresh = true;
+            return;
+        }
+        for (let i: number = 0, len: number = fieldsToClear.length; i < len; i++) {
+            await removeFilteredColsByField(fieldsToClear[parseInt(i.toString(), 10)]);
         }
         getFilterProperties.refresh = true;
-        if (filteredcols.length) {
+        if (fieldsToClear.length) {
             gridRef.current?.onRefreshStart?.({
                 requestType: 'Refresh', name: 'onActionBegin'
             });
@@ -969,6 +1082,7 @@ const useFilter: (gridRef?: RefObject<GridRef>, filterSetting?: FilterSettings,
 
     return {
         filterByColumn,
+        filterByDateRange,
         clearFilter,
         removeFilteredColsByField,
         keyUpHandler,

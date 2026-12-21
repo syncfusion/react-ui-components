@@ -1,6 +1,6 @@
 import { JSX, useEffect, useState, useMemo } from 'react';
 import { ChartLocationProps, ChartZoomSettingsProps, ToolbarPosition } from '../../base/interfaces';
-import { useLayout } from '../../layout/LayoutContext';
+import { useLayout, useChartIdGetter } from '../../layout/LayoutContext';
 import { applyZoomToolkit, reset, togglePan, zoomIn, zoomOut } from './zooming';
 import { useZoomToolkitVisibility, useRegisterZoomToolkitVisibility } from '../../hooks/useClipRect';
 import { measureText } from '../../utils/helper';
@@ -93,6 +93,18 @@ export const zoomTooltipStates: {[chartId: string]: ZoomTooltipState} = {};
 export const zoomTooltipListeners: {[chartId: string]: ((state: ZoomTooltipState) => void)[]} = {};
 
 /**
+ * Removes the zoom tooltip state stored for a chart that has been removed from the page.
+ *
+ * @param {string} chartId - The id of the removed chart element.
+ * @returns {void}
+ * @private
+ */
+export function releaseZoomTooltipState(chartId: string): void {
+    delete zoomTooltipStates[chartId as string];
+    delete zoomTooltipListeners[chartId as string];
+}
+
+/**
  * Creates and returns a function to update zoom tooltip state for a specific chart
  *
  * @returns {Function} A function that takes ZoomTooltipState and optional chartId to update the tooltip state
@@ -175,7 +187,8 @@ export const useZoomTooltipState: (chartId?: string) => ZoomTooltipState = (char
 export const ZoomToolkit: React.FC<ChartZoomSettingsProps> = (props: ChartZoomSettingsProps) => {
     const { layoutRef, phase } = useLayout();
     const [toolkitVisible, setToolkitVisible] = useState(false);
-    const toolkitVersion: number = useZoomToolkitVisibility();
+    const getChartId: () => string | undefined = useChartIdGetter();
+    const toolkitVersion: number = useZoomToolkitVisibility(getChartId);
     let chart: Chart = layoutRef.current.chart as Chart;
     const zoom: BaseZoom = layoutRef.current?.chartZoom as BaseZoom;
     const chartId: string = chart?.element?.id;
@@ -746,7 +759,7 @@ function handleToolbarClick(action: ToolbarItems, chart: Chart, zoom: BaseZoom):
         e.preventDefault();
         e.stopPropagation();
 
-        const setToolkitVisible: (visible: boolean) => void = useRegisterZoomToolkitVisibility();
+        const setToolkitVisible: (chartId?: string) => void = useRegisterZoomToolkitVisibility();
 
         switch (action) {
         case 'Pan':
@@ -763,8 +776,8 @@ function handleToolbarClick(action: ToolbarItems, chart: Chart, zoom: BaseZoom):
             break;
         }
 
-        const shouldShowToolkit: boolean = applyZoomToolkit(chart, chart.axisCollection, zoom);
-        setToolkitVisible(shouldShowToolkit);
+        applyZoomToolkit(chart, chart.axisCollection, zoom);
+        setToolkitVisible(chart.element.id);
     };
 }
 

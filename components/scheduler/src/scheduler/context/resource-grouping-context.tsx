@@ -66,6 +66,16 @@ export interface ResourceGroupingContextType {
     allResourceTree: ResourceLevel[];
 
     /**
+     * Lookup map from `groupOrder.join('|')` to the corresponding
+     * `ResourceLevel`. Lets `ResourceHeaderTooltip` resolve a hovered cell's
+     * template context from the cell's `data-resource-key` attribute without
+     * a DOM-keyed store.
+     *
+     * @private
+     */
+    resourceByGroupOrder: Map<string, ResourceLevel>;
+
+    /**
      * Unfiltered, mode-agnostic counterpart of `columnLevels`. Mirrors
      * `allLeafResources` for column-level consumers that need the full
      * hierarchy (e.g. quick-info popups, the editor popup).
@@ -293,7 +303,11 @@ export const ResourceGroupingProvider: FC<ResourceGroupingProviderProps> = ({
     children
 }: ResourceGroupingProviderProps) => {
     const { renderDates } = useSchedulerRenderDatesContext();
-    const { resources, group, workDays, viewType, onResourceChange } = useSchedulerPropsContext();
+    const {
+        resources, group: groupProp, workDays, viewType, onResourceChange, allowVirtualScrolling, enableLazyLoading
+    } = useSchedulerPropsContext();
+    const group: typeof groupProp = useMemo(() => viewType === 'Agenda' && (allowVirtualScrolling || enableLazyLoading) && groupProp && !groupProp.byDate
+        ? { ...groupProp, byDate: true } : groupProp, [groupProp, viewType, allowVirtualScrolling, enableLazyLoading]);
     const isTimeline: boolean = !!(viewType && viewType.startsWith('Timeline'));
 
     const baseGroupingValue: BaseGroupingFields = useMemo<BaseGroupingFields>(() => {
@@ -349,11 +363,29 @@ export const ResourceGroupingProvider: FC<ResourceGroupingProviderProps> = ({
         };
     }, [resources, group, renderDates, workDays]);
 
+    const resourceByGroupOrder: Map<string, ResourceLevel> = useMemo<Map<string, ResourceLevel>>(() => {
+        const map: Map<string, ResourceLevel> = new Map<string, ResourceLevel>();
+        const walk: (node: ResourceLevel) => void = (node: ResourceLevel): void => {
+            if (node.groupOrder && node.groupOrder.length > 0) {
+                const key: string = node.groupOrder.join('|');
+                if (!map.has(key)) {
+                    map.set(key, node);
+                }
+            }
+            node.children.forEach(walk);
+        };
+        baseGroupingValue.resourceTree.forEach(walk);
+        return map;
+    }, [baseGroupingValue.resourceTree]);
+
     const isCompact: boolean = useMemo<boolean>(() => {
-        return baseGroupingValue.groupConfig?.enableCompactView === true
+        // Year draws one aggregate marker per date: no compact resource header or sidebar, while the resources stay populated.
+        return viewType !== 'Year'
+            && baseGroupingValue.groupConfig?.enableCompactView === true
             && baseGroupingValue.isGroupingEnabled
             && baseGroupingValue.leafResources.length > 0;
     }, [
+        viewType,
         baseGroupingValue.groupConfig?.enableCompactView,
         baseGroupingValue.isGroupingEnabled,
         baseGroupingValue.leafResources
@@ -559,6 +591,7 @@ export const ResourceGroupingProvider: FC<ResourceGroupingProviderProps> = ({
         allLeafResources: baseGroupingValue.leafResources,
         allResourceTree: baseGroupingValue.resourceTree,
         allColumnLevels: baseGroupingValue.columnLevels,
+        resourceByGroupOrder,
         timelineResourceHeaders,
         visibleResourceHeaders,
         expandedState,
@@ -576,7 +609,7 @@ export const ResourceGroupingProvider: FC<ResourceGroupingProviderProps> = ({
         selectedTreeIds,
         defaultExpandedTreeIds
     }), [baseGroupingValue, modeAwareFields,
-        timelineResourceHeaders, visibleResourceHeaders, expandedState, toggleExpanded,
+        resourceByGroupOrder, timelineResourceHeaders, visibleResourceHeaders, expandedState, toggleExpanded,
         resourceRowHeights, updateResourceRowHeight, isCompact, selectedGroupIndex,
         treeVisible, toggleTree, selectResource, selectedLeaf, selectedResourcePath,
         resourceTreeData, selectedTreeIds, defaultExpandedTreeIds]);
@@ -618,3 +651,4 @@ export function useResourceGroupingContext(): ResourceGroupingContextType | null
 }
 
 export default ResourceGroupingContext;
+

@@ -16,9 +16,10 @@ import {
     useState
 } from 'react';
 import { HeaderPanelBase } from './HeaderPanel';
+import { AdaptiveTouchSortPopup } from './AdaptiveTouchSortPopup';
 import { ContentPanelBase } from './ContentPanel';
 import { RenderRef, IRenderBase, HeaderPanelRef, ContentPanelRef, FooterPanelRef, IRow } from '../types/interfaces';
-import { ScrollMode, LoadingIndicatorType, ActionType, WrapMode } from '../types/enum';
+import { ScrollMode, LoadingIndicatorType, ActionType, WrapMode, RowRenderingMode } from '../types/enum';
 import { InlineEditFormRef } from '../types/edit.interfaces';
 import { ColumnProps } from '../types/column.interfaces';
 import { SortDescriptor } from '../types/sort.interfaces';
@@ -106,24 +107,34 @@ const RenderBase: <T>(_props: Partial<IRenderBase> & RefAttributes<RenderRef<T>>
         const headerPanelRef: RefObject<HeaderPanelRef> = useRef<HeaderPanelRef>(null);
         const contentPanelRef: RefObject<ContentPanelRef<T>> = useRef<ContentPanelRef<T>>(null);
         const footerPanelRef: RefObject<FooterPanelRef> = useRef<FooterPanelRef>(null);
+        const statusBarPanelRef: RefObject<HTMLDivElement> = useRef<HTMLDivElement>(null);
         const pagerObjectRef:  RefObject<PagerRef> = useRef<PagerRef>(null);
         const popupEditFormRef: RefObject<InlineEditFormRef<T>> = useRef<InlineEditFormRef<T>>(null);
+        const hasRequestedContentRefresh: RefObject<boolean> = useRef<boolean>(false);
 
         const { privateRenderAPI, protectedRenderAPI } = useRender<T>();
-        const { onColumnChooserOpenChange } = _props;
+        const { onColumnChooserOpenChange, inlineAdvancedFilter, inlineAdvancedFilterHostRef: inlineFilterHostRef } = _props;
         const { privateScrollAPI, protectedScrollAPI, setHeaderScrollElement, setContentScrollElement, setFooterScrollElement } =
             useScroll<T>(contentPanelRef.current);
         const { setPadding } = protectedScrollAPI;
         const [isContentHeightUpdateRequired, setContentHeightUpdateRequired] = useState<Object>({});
+        const setStatusBarPanelRef: (element: HTMLDivElement | null) => void =
+            useCallback((element: HTMLDivElement | null): void => {
+                statusBarPanelRef.current = element;
+                if (element) {
+                    setContentHeightUpdateRequired({});
+                }
+            }, []);
         const { headerContentBorder, headerPadding, onContentScroll, onVirtualRowContentScroll, onVirtualColumnContentScroll,
             onHeaderScroll, onFooterScroll, getCssProperties } = privateScrollAPI;
         const { textWrapSettings, pageSettings, aggregates, toolbar, id, columns, dataSource, editSettings, height,
             loadingIndicatorSettings, getColumns, isStackedHeader, stackedFlattedColumnProps, columnChooserSettings, showColumnChooser,
-            contextMenuSettings, element, groupSettings, sortSettings } = useGridComputedProvider<T>();
+            contextMenuSettings, element, groupSettings, sortSettings, adaptiveSettings,
+            enableCellTextSelection } = useGridComputedProvider<T>();
         const  { indicatorType, params } = loadingIndicatorSettings;
         const { columnsDirective, currentViewData, totalRecordsCount, cssClass, toolbarModule, editModule, scrollMode,
             virtualSettings, infiniteScrollState, expandedGroupCountRef, groupModule, pagerModule, contextMenuModule,
-            columnChooserModule, aggregateModule } = useGridMutableProvider<T>();
+            columnChooserModule, aggregateModule, statusBarModule } = useGridMutableProvider<T>();
 
         // Column Chooser state management - moved from useGrid
         const [isColumnChooserOpen, setIsColumnChooserOpen] = useState<boolean>(false);
@@ -280,6 +291,9 @@ const RenderBase: <T>(_props: Partial<IRenderBase> & RefAttributes<RenderRef<T>>
                 && Array.isArray(currentViewData) && currentViewData?.length > 0;
         }, [columns, dataSource, currentViewData]);
 
+        const isVerticalRendering: boolean = !!adaptiveSettings?.enabled &&
+            adaptiveSettings?.rowRenderingMode === RowRenderingMode.Vertical;
+
         // Memoize header panel to prevent unnecessary re-renders
         const headerPanel: JSX.Element = useMemo(() => {
             return (<HeaderPanelBase
@@ -290,8 +304,8 @@ const RenderBase: <T>(_props: Partial<IRenderBase> & RefAttributes<RenderRef<T>>
                     }
                 }}
                 panelAttributes={{
-                    style: { ...headerPadding },
-                    className: CSS_CLASS_NAMES.GRID_HEADER
+                    style: { ...headerPadding, ...(isVerticalRendering ? { display: 'none' } : {}) },
+                    className: `${CSS_CLASS_NAMES.GRID_HEADER}${enableCellTextSelection ? '' : ' sf-disableuserselect'}`
                 }}
                 scrollContentAttributes={{
                     style: headerContentBorder,
@@ -300,7 +314,7 @@ const RenderBase: <T>(_props: Partial<IRenderBase> & RefAttributes<RenderRef<T>>
                 }}
             />
             );
-        }, [headerPadding, headerContentBorder, onHeaderScroll, isNoColumnRemoteData]);
+        }, [headerPadding, headerContentBorder, onHeaderScroll, isNoColumnRemoteData, isVerticalRendering, enableCellTextSelection]);
 
         useMemo(() => {
             if (scrollMode === ScrollMode.Infinite && !protectedScrollAPI.isDataOperationPreventVirtualCache.current) {
@@ -331,21 +345,45 @@ const RenderBase: <T>(_props: Partial<IRenderBase> & RefAttributes<RenderRef<T>>
                     scrollMode === ScrollMode.Infinite ? totalRecordsCount : currentViewData?.length)) ?? 0;
         }, [currentViewData, totalRecordsCount, expandedGroupCountRef.current]);
 
-        // Memoize content panel to prevent unnecessary re-renders
-        const contentPanel: JSX.Element = useMemo(() => {
+        const statusBarHeight: number = statusBarPanelRef.current?.getBoundingClientRect().height ?? 0;
+
+        // Heights (px) of the non-scrolling grid regions that share the container with the content viewport.
+        const measureChromeHeights: () => number[] = (): number[] => {
             const groupDropAreaHeight: number = groupModule?.groupDropAreaRef.current?.getBoundingClientRect().height ?? 0;
             const toolbarHeight: number = toolbarModule?.getToolbar()?.getBoundingClientRect().height ?? 0;
             const headerHeight: number = headerPanelRef.current?.headerPanelRef?.getBoundingClientRect().height ?? 0;
             const footerHeight: number = footerPanelRef.current?.footerPanelRef?.getBoundingClientRect().height ?? 0;
             const pagerHeight: number = pagerObjectRef.current?.element?.getBoundingClientRect().height ?? 0;
+            // Account for the inline Advanced Filter region when it is rendered
+            // inside the Grid layout so the content viewport stays correct.
+            // A host moved to an external parent is outside the Grid layout and must not be subtracted.
+            const inlineFilterHost: HTMLDivElement | null | undefined = inlineFilterHostRef?.current;
+            const inlineFilterHeight: number = inlineFilterHost && element?.contains(inlineFilterHost) ?
+                inlineFilterHost.getBoundingClientRect().height : 0;
+            return [groupDropAreaHeight, toolbarHeight, headerHeight, footerHeight, statusBarHeight, pagerHeight, inlineFilterHeight];
+        };
+        const lastChromeHeights: RefObject<string> = useRef<string>('');
 
-            const totalHeight: string = `calc(${privateRenderAPI.contentStyles.height} - ${groupDropAreaHeight}px - ${toolbarHeight}px - ${headerHeight + 2}px - ${footerHeight}px - ${pagerHeight}px)`;
+        // Memoize content panel to prevent unnecessary re-renders
+        const contentPanel: JSX.Element = useMemo(() => {
+            const chromeHeights: number[] = measureChromeHeights();
+            lastChromeHeights.current = chromeHeights.join(',');
+            const [groupDropAreaHeight, toolbarHeight, headerHeight, footerHeight, , pagerHeight, inlineFilterHeight] = chromeHeights;
+            // A pixel/viewport height sizes the grid's border box, so its own vertical borders must be
+            // reserved; a percentage height already resolves against the content box.
+            const gridElement: Element | null = headerPanelRef.current?.headerPanelRef?.closest('.sf-grid') ?? null;
+            const gridStyle: CSSStyleDeclaration | null = gridElement ? getComputedStyle(gridElement) : null;
+            const gridBorderHeight: number = !gridStyle || String(privateRenderAPI.contentStyles.height).trim().endsWith('%') ? 0 :
+                (parseFloat(gridStyle.borderTopWidth) || 0) + (parseFloat(gridStyle.borderBottomWidth) || 0);
+
+            const totalHeight: string = `calc(${privateRenderAPI.contentStyles.height} - ${groupDropAreaHeight}px - ${toolbarHeight}px - ${headerHeight + gridBorderHeight}px - ${footerHeight}px - ${statusBarHeight}px - ${pagerHeight}px - ${inlineFilterHeight}px)`;
 
             return (<ContentPanelBase<T>
                 ref={(panelRef: ContentPanelRef<T>) => {
                     contentPanelRef.current = panelRef;
-                    if (privateRenderAPI.isContentBusy && columns.length && panelRef &&
+                    if (privateRenderAPI.isContentBusy && !hasRequestedContentRefresh.current && columns.length && panelRef &&
                         panelRef.contentSectionRef?.clientHeight < panelRef.contentPanelRef?.clientHeight) {
+                        hasRequestedContentRefresh.current = true;
                         refreshContentUI();
                     }
                     if (height !== 'auto' && (panelRef?.contentPanelRef?.firstElementChild as HTMLElement)?.offsetHeight >
@@ -378,7 +416,8 @@ const RenderBase: <T>(_props: Partial<IRenderBase> & RefAttributes<RenderRef<T>>
                 }}
             />
             );
-        }, [setPadding, privateRenderAPI.contentStyles, privateRenderAPI.isContentBusy, onContentScroll, isContentHeightUpdateRequired]);
+        }, [setPadding, privateRenderAPI.contentStyles, privateRenderAPI.isContentBusy, onContentScroll, isContentHeightUpdateRequired,
+            statusBarHeight]);
 
         const footerPanel: JSX.Element = useMemo(() => {
             if (!aggregateModule || !columnsDirective || !currentViewData || currentViewData.length === 0) {
@@ -400,6 +439,73 @@ const RenderBase: <T>(_props: Partial<IRenderBase> & RefAttributes<RenderRef<T>>
                 tableScrollerPadding={tableScrollerPadding}
             />);
         }, [headerPadding, getCssProperties, columnsDirective, currentViewData, onFooterScroll, aggregateModule?.FooterPanelBase]);
+
+        const { statusBarSettings } = useGridComputedProvider<T>();
+        const statusBarPanel: JSX.Element = useMemo(() => {
+            if (!statusBarModule || !statusBarModule.View || !statusBarSettings?.enabled) {
+                return null;
+            }
+            const { View: StatusBarView } = statusBarModule;
+            return (
+                <div
+                    ref={setStatusBarPanelRef}
+                    className="sf-grid-status-bar-container"
+                    style={headerPadding}
+                >
+                    <StatusBarView
+                        gridRef={statusBarModule.gridRef}
+                        statusBarSettings={statusBarSettings}
+                        gridProps={statusBarModule.gridProps}
+                    />
+                </div>
+            );
+        }, [statusBarModule, statusBarSettings?.enabled, statusBarSettings?.items, headerPadding, setStatusBarPanelRef]);
+
+        useEffect(() => {
+            const statusBarElement: HTMLDivElement | null = statusBarPanelRef.current;
+            if (!statusBarElement || typeof ResizeObserver === 'undefined') {
+                return undefined;
+            }
+            const observer: ResizeObserver = new ResizeObserver(() => {
+                setContentHeightUpdateRequired({});
+            });
+            observer.observe(statusBarElement);
+            return () => observer.disconnect();
+        }, [statusBarSettings?.enabled]);
+
+        // Chrome regions can be measured before the theme stylesheet or fonts apply; re-run the content
+        // height calculation whenever their rendered size changes afterwards.
+        useEffect(() => {
+            if (typeof ResizeObserver === 'undefined') {
+                return undefined;
+            }
+            const observer: ResizeObserver = new ResizeObserver(() => {
+                if (measureChromeHeights().join(',') !== lastChromeHeights.current) {
+                    setContentHeightUpdateRequired({});
+                }
+            });
+            [groupModule?.groupDropAreaRef.current, toolbarModule?.getToolbar(), headerPanelRef.current?.headerPanelRef,
+                footerPanelRef.current?.footerPanelRef, pagerObjectRef.current?.element]
+                .forEach((chromeElement: Element | null | undefined) => chromeElement && observer.observe(chromeElement));
+            return () => observer.disconnect();
+        });
+
+        useEffect(() => {
+            const inlineFilterElement: HTMLDivElement | null | undefined = inlineFilterHostRef?.current;
+            if (!inlineFilterElement) {
+                return undefined;
+            }
+            // The host mounts after the content panel is first measured, so re-measure once it exists.
+            setContentHeightUpdateRequired({});
+            if (typeof ResizeObserver === 'undefined') {
+                return undefined;
+            }
+            const observer: ResizeObserver = new ResizeObserver(() => {
+                setContentHeightUpdateRequired({});
+            });
+            observer.observe(inlineFilterElement);
+            return () => observer.disconnect();
+        }, [inlineAdvancedFilter]);
 
         const popupEditPanel: JSX.Element = useMemo(() => {
             if ((editModule?.editSettings.mode === 'Popup' || editModule?.editSettings.mode === 'PopupTemplate') && editModule?.isEdit) {
@@ -447,7 +553,8 @@ const RenderBase: <T>(_props: Partial<IRenderBase> & RefAttributes<RenderRef<T>>
                 <Spinner visible={privateRenderAPI.isContentBusy && ((!infiniteScrollState?.isVirtualScrollRequest &&
                     scrollMode === ScrollMode.Infinite) || indicatorType === LoadingIndicatorType.Spinner)}
                 className={cssClass} overlay={true} {...loadingSpinnerProps} />
-                {groupModule && groupSettings?.enabled && groupSettings?.showDropArea && (() => {
+                {groupModule && groupSettings?.enabled && groupSettings?.showDropArea &&
+                    !(adaptiveSettings?.enabled && adaptiveSettings?.rowRenderingMode === RowRenderingMode.Vertical) && (() => {
                     const { GroupDropArea } = groupModule;
                     return(<GroupDropArea
                         cssClass={cssClass}
@@ -485,11 +592,14 @@ const RenderBase: <T>(_props: Partial<IRenderBase> & RefAttributes<RenderRef<T>>
                     />);
                 })()}
                 {headerPanel}
+                {inlineAdvancedFilter}
                 {contentPanel}
                 {aggregates?.length ? footerPanel : null}
+                {statusBarPanel}
                 {pageSettings?.enabled && pagerPanel}
                 {popupEditPanel}
                 {contextMenuPanel}
+                {adaptiveSettings?.enabled ? <AdaptiveTouchSortPopup /> : null}
             </>
         );
     })

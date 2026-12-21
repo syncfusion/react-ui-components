@@ -4,6 +4,7 @@ export const ACCORDION_CLASSES: Record<string, string> = {
     HEADER: 'sf-accordion-header sf-pos-relative',
     TRIGGER: 'sf-accordion-trigger',
     CONTENT: 'sf-accordion-content',
+    CONTENT_OUTER: 'sf-accordion-content-outer',
     INDICATOR: 'sf-accordion-indicator',
     OPEN: 'sf-accordion-open',
     DEFAULT_OPEN: 'sf-accordion-default-open',

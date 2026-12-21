@@ -9,6 +9,14 @@ import { ChartMarkerShape, ChartSeriesType } from '../base/enum';
 import { getClosestX, getCommonXValues } from '../utils/helper';
 import { ChartContext } from '../layout/ChartProvider';
 import { getPolarColumnPoint } from '../utils/polarRadarHelper';
+import {
+    EMPTY_SPLIT_COLLECTION,
+    renderSplitTooltip as renderSplitTooltipCollection
+} from './SplitTooltipRenderer';
+
+import type {
+    SplitTooltipCollection
+} from './SplitTooltipRenderer';
 
 /**
  * Represents data for a specific point in a chart series.
@@ -31,6 +39,7 @@ export interface PointData {
     /** Optional coordinates specifying the position of the point on the chart. */
     location?: { x: number, y: number };
 }
+
 
 /**
  * Checks if the provided coordinates are within the bounds of the rectangle.
@@ -71,6 +80,7 @@ export const TooltipRenderer: React.FC<ChartTooltipProps> = (props: ChartTooltip
     const [shapes, setShapes] = useState<ChartMarkerShape[]>([]);
     const [palette, setPalette] = useState<string[]>([]);
     const [currentPoints, setCurrentPoints] = useState<PointData[]>([]);
+    const [splitCollection, setSplitCollection] = useState<SplitTooltipCollection>(EMPTY_SPLIT_COLLECTION);
 
     // Use refs for values that shouldn't trigger re-renders
     const previousPointsRef: React.RefObject<PointData[]> = useRef<PointData[]>([]);
@@ -78,6 +88,10 @@ export const TooltipRenderer: React.FC<ChartTooltipProps> = (props: ChartTooltip
     const hideTooltipTimeoutRef: React.RefObject<NodeJS.Timeout | null> = useRef<NodeJS.Timeout | null>(null);
     const lastUpdateTimeRef: React.RefObject<number> = useRef(0);
     const touchTimeoutRef: React.RefObject<NodeJS.Timeout | null> = useRef<NodeJS.Timeout | null>(null);
+    const hasFixedLocation: boolean = props.location?.x !== undefined || props.location?.y !== undefined;
+    const shouldRenderSplitTooltip: boolean = !!props.split && !hasFixedLocation;
+    const shouldUseSharedTooltip: boolean = !shouldRenderSplitTooltip && (!!props.shared || (!!props.split && hasFixedLocation));
+    const hasWarnedSplitLocationRef: React.RefObject<boolean> = useRef<boolean>(false);
 
     useEffect(() => {
         if (phase === 'rendering' && layoutRef.current.chart) {
@@ -117,7 +131,21 @@ export const TooltipRenderer: React.FC<ChartTooltipProps> = (props: ChartTooltip
             };
         }
         return;
-    }, [phase, layoutRef.current.chart, props.shared, props.followPointer]);
+    }, [phase, layoutRef.current.chart, shouldUseSharedTooltip, shouldRenderSplitTooltip, props.followPointer]);
+
+    useEffect(() => {
+        if (
+            props.enable &&
+            props.split &&
+            hasFixedLocation &&
+            !hasWarnedSplitLocationRef.current
+        ) {
+            hasWarnedSplitLocationRef.current = true;
+            console.warn(
+                'Split tooltip does not support a fixed location. Falling back to the shared tooltip.'
+            );
+        }
+    }, [props.enable, props.split, hasFixedLocation]);
 
     useEffect(() => {
         return () => {
@@ -150,7 +178,9 @@ export const TooltipRenderer: React.FC<ChartTooltipProps> = (props: ChartTooltip
 
             if (withInBounds(chart.mouseX, chart.mouseY, chart.chartAxislayout.seriesClipRect) &&
                 !chart.zoomRedraw && !chart.startPanning) {
-                if (props.shared) {
+                if (shouldRenderSplitTooltip) {
+                    renderSplitTooltip(chart);
+                } else if (shouldUseSharedTooltip) {
                     renderGroupedTooltip(chart);
                 } else {
                     renderSeriesTooltip();
@@ -175,10 +205,12 @@ export const TooltipRenderer: React.FC<ChartTooltipProps> = (props: ChartTooltip
                 hideTooltipTimeoutRef.current = null;
             }
             // Handle tooltip display based on shared setting
-            if (!props.shared) {
-                renderSeriesTooltip();
-            } else {
+            if (shouldRenderSplitTooltip) {
+                renderSplitTooltip(chart);
+            } else if (shouldUseSharedTooltip) {
                 renderGroupedTooltip(chart);
+            } else {
+                renderSeriesTooltip();
             }
         } else {
             // Hide tooltip if mouse is outside chart area
@@ -380,7 +412,7 @@ export const TooltipRenderer: React.FC<ChartTooltipProps> = (props: ChartTooltip
      */
     function findHeader(data: PointData): string {
         const headerTemplate: string = props.headerText === null || props.headerText === undefined ?
-            (props.shared ? '${point.x}' : '${series.name}') :
+            (shouldUseSharedTooltip ? '${point.x}' : '${series.name}') :
             props.headerText!;
         // Parse template
         let header: string = headerTemplate;
@@ -444,7 +476,7 @@ export const TooltipRenderer: React.FC<ChartTooltipProps> = (props: ChartTooltip
                     'Close : <b>${point.close}</b>';
                 break;
             default:
-                format = !props.shared ? textX : '${series.name}';
+                format = !shouldUseSharedTooltip ? textX : '${series.name}';
                 format += ': ' + ('<b>${point.y}</b>');
                 break;
             }
@@ -499,7 +531,7 @@ export const TooltipRenderer: React.FC<ChartTooltipProps> = (props: ChartTooltip
         });
         // Only append stacked total for stacking series that are not 100% stacked
         // and not step-style stacking (StackingStepArea), which should not show totals.
-        if (data.series && data.series.type?.includes('Stacking') && !data.series.type.includes('100') && !props.format && !data.series.tooltipFormat && (!props.shared || isLast)) {
+        if (data.series && data.series.type?.includes('Stacking') && !data.series.type.includes('100') && !props.format && !data.series.tooltipFormat && (!shouldUseSharedTooltip || isLast)) {
             const chart: Chart = data.series.chart;
             const stackingGroup: string = data.series.stackingGroup ?? 'undefined';
             if (chart && typeof data.point.index === 'number') {
@@ -912,11 +944,45 @@ export const TooltipRenderer: React.FC<ChartTooltipProps> = (props: ChartTooltip
     }
 
     /**
-     * Renders a grouped tooltip for shared tooltip mode, handling multiple data points.
+     * Renders the split-tooltip collection.
      *
-     * @param {Chart} chart - The chart object containing layout and data details.
-     * @returns {void} This function does not return a value.[/SUFFIX]
+     * Split point collection and payload creation are handled by
+     * SplitTooltipRenderer.
+     *
+     * @param {Chart} chart - Chart instance.
+     * @returns {void}
+     *
+     * @private
      */
+    function renderSplitTooltip(
+        chart: Chart
+    ): void {
+        renderSplitTooltipCollection(
+            chart,
+            props,
+            {
+                getTooltipText,
+                getSymbolLocation,
+                getShapeForSeries,
+                findColor,
+                formatPointValue,
+                applyTooltipContentCallback,
+
+                fadeOut: () => {
+                    tooltipRef.current?.fadeOut();
+                },
+
+                fadeIn: () => {
+                    tooltipRef.current?.fadeIn();
+                },
+
+                setSplitCollection,
+                setCurrentPoints,
+                setTooltipVisible
+            }
+        );
+    }
+
     function renderGroupedTooltip(chart: Chart): void {
         // shared tooltip + single series → normal tooltip
         const visibleSeries: SeriesProperties[] = chart.visibleSeries.filter(
@@ -1138,7 +1204,7 @@ export const TooltipRenderer: React.FC<ChartTooltipProps> = (props: ChartTooltip
     function findMarkerHeight(pointData: PointData): number {
         let markerHeight: number = 0;
         const series: SeriesProperties = pointData.series;
-        markerHeight = (((series.marker?.visible) || ((props.shared || props.showNearestTooltip) &&
+        markerHeight = (((series.marker?.visible) || ((shouldUseSharedTooltip || props.showNearestTooltip) &&
             (!series.isRectSeries || series.marker?.visible)) || series.type === 'Scatter') && series.marker?.shape !== 'Image' && series?.marker?.highlightable) ?
             ((series.marker?.height as number) + 2) / 2 + (2 * (series.marker?.border?.width || 0)) : 0;
         return markerHeight;
@@ -1161,6 +1227,44 @@ export const TooltipRenderer: React.FC<ChartTooltipProps> = (props: ChartTooltip
     const isFollowingPointer: boolean = (props.followPointer ?? false) && !props.location;
     const shouldDisableAnimation: boolean = chartCrosshair.enable || isFollowingPointer;
     const tooltipOffset: number = isFollowingPointer ? 0 : (currentPoints[0] ? findMarkerHeight(currentPoints[0]) : 0);
+
+    if (shouldRenderSplitTooltip) {
+        return (
+            <Tooltip
+                ref={tooltipRef}
+                split={true}
+                location={{ x: chart.mouseX, y: chart.mouseY }}
+                header=""
+                content={splitCollection.content}
+                template={props.template}
+                data={splitCollection.data}
+                splitLocations={splitCollection.locations}
+                splitClipBounds={splitCollection.clipBounds}
+                seriesTypes={splitCollection.seriesTypes}
+                enableShadow={false}
+                showHeaderLine={false}
+                shapes={props.showMarker ? splitCollection.shapes : []}
+                palette={splitCollection.palette}
+                shared={false}
+                arrowPadding={7}
+                offset={0}
+                areaBounds={chart.chartAxislayout.seriesClipRect}
+                availableSize={chart.availableSize}
+                controlName="Chart"
+                enableAnimation={shouldDisableAnimation ? false : props.enableAnimation}
+                textStyle={props.textStyle as ChartFontProps}
+                duration={props.duration}
+                opacity={props.opacity}
+                fill={props.fill}
+                border={props.border}
+                inverted={chart.requireInvertedAxis}
+                theme={chart?.theme}
+                enableRTL={chart?.locale === 'ar' ? false : chart?.enableRtl}
+                markerSize={7}
+            />
+        );
+    }
+
     return (
         <Tooltip
             ref={tooltipRef}
@@ -1173,7 +1277,7 @@ export const TooltipRenderer: React.FC<ChartTooltipProps> = (props: ChartTooltip
             showHeaderLine={props.showHeaderLine}
             shapes={props.showMarker ? shapes : []}
             palette={palette}
-            shared={props.shared}
+            shared={shouldUseSharedTooltip}
             arrowPadding={currentPoints.length > 1 ||
                 (props.location && (props.location.x !== undefined || props.location.y !== undefined)) ||
                 isFollowingPointer ? 0 : 7}

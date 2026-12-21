@@ -4,6 +4,7 @@ import { measureText, valueToCoefficient } from '../../utils/helper';
 import { calculateDoubleAxis } from './AxisTypeRenderer/DoubleAxisRenderer';
 import { calculateCategoryAxis } from './AxisTypeRenderer/CategoryAxisRenderer';
 import { calculateDateTimeAxis } from './AxisTypeRenderer/DateTimeAxisRenderer';
+import { calculateDateTimeCategoryAxis } from './AxisTypeRenderer/DateTimeCategoryAxisRenderer';
 import { calculateLogarithmicAxis } from './AxisTypeRenderer/LogarithmicAxisRenderer';
 import { ChartAxisLabelProps } from '../../chart-axis/base';
 import { ChartLocationProps } from '../../base/interfaces';
@@ -130,6 +131,9 @@ export function measureDefinition(definition: RowProps | ColumnProps, chart: Cha
             break;
         case 'Category':
             calculateCategoryAxis(size, axis, chart);
+            break;
+        case 'DateTimeCategory':
+            calculateDateTimeCategoryAxis(size, axis, chart);
             break;
         case 'Logarithmic':
             calculateLogarithmicAxis(size, axis, chart);

@@ -2,7 +2,7 @@ import * as React from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { SanitizeHtmlHelper } from '@syncfusion/react-base';
 import { Rect, Chart, SeriesProperties, Points } from '../../pie-chart/base/internal-interfaces';
-import { useLayout } from '../layout/LayoutContext';
+import { useLayout, useChartIdGetter } from '../layout/LayoutContext';
 import { stringToNumber, measureText } from '../utils/helper';
 import { PieChartSizeProps, PieChartAnnotationProps, PieChartLocationProps, PieChartFontProps } from '../base/interfaces';
 import { AnnotationRendererResults, isHtmlContent, setAlignmentValue } from '../../common/annotation';
@@ -47,8 +47,9 @@ function setAnnotationPixelValue(
  *
  * @param {string} html - The HTML markup to measure.
  * @returns {PieChartSizeProps} The measured size in pixels.
+ * @private
  */
-function measureHtmlSize(html: string): PieChartSizeProps {
+export function measureHtmlSize(html: string): PieChartSizeProps {
     const container: HTMLElement = document.createElement('div');
     container.style.position = 'absolute';
     container.style.visibility = 'hidden';
@@ -304,8 +305,9 @@ export function renderPieChartAnnotations(
  */
 export const PieAnnotationRenderer: React.FC<PieChartAnnotationProps[]> = (props: PieChartAnnotationProps[] ): React.JSX.Element | null => {
     const { layoutRef, phase, isSeriesAnimated } = useLayout();
-    const legendClickedInfo: { version: number; id: string } = useSeriesRenderVersion();
-    const pieAnnoInfo: { version: number; id: string } = usePieAnnotationRenderVersion();
+    const getChartId: () => string | undefined = useChartIdGetter();
+    const legendClickedInfo: { version: number; id: string } = useSeriesRenderVersion(getChartId);
+    const pieAnnoInfo: { version: number; id: string } = usePieAnnotationRenderVersion(getChartId);
     const annotations: PieChartAnnotationProps[] = useMemo((): PieChartAnnotationProps[] => {
         return Object.keys(props)
             .filter((keyStr: string): boolean => !isNaN(Number(keyStr)))

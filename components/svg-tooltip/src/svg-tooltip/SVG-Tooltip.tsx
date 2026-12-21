@@ -12,9 +12,14 @@ import {
 } from './helper';
 import { TextAnchor, TooltipPlacement } from './enum';
 import { TextStyle, MarkerShape, TextSpanElement, TooltipProps, ITooltipThemeStyle, RenderOption, PathOption, Rect, Size, TooltipLocation } from './models';
+import { SplitTooltip } from './SplitTooltip';
 
 const defaultProps: Partial<TooltipProps> = {
     shared: false,
+    split: false,
+    splitLocations: [],
+    splitClipBounds: [],
+    seriesTypes: [],
     crosshair: false,
     enableShadow: false,
     header: '',
@@ -58,6 +63,7 @@ export interface TooltipRefHandle {
     /** Fades in the tooltip, setting its opacity to 1. */
     fadeIn: () => void;
 }
+
 // Define state types for grouped state
 type TextData = {
     textSpans: TextSpanElement[];
@@ -1343,6 +1349,18 @@ forwardRef<TooltipRefHandle, TooltipProps>((props: TooltipProps, ref: React.Forw
             </tspan>
         ));
     }, [state.textData.textSpans, mergedProps.textStyle?.color, mergedProps.enableRTL, themeStyle.tooltipLightLabel]);
+
+
+    if (mergedProps.split && !mergedProps.template) {
+        return (
+            <SplitTooltip
+                tooltipId={tooltipId}
+                tooltipProps={mergedProps}
+                themeStyle={themeStyle}
+                opacity={state.tooltipOpacity}
+            />
+        );
+    }
 
     // Final component render
     return (

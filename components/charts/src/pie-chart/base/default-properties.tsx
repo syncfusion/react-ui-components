@@ -115,6 +115,8 @@ export const defaultChartConfigs: ChartConfig = {
         inversed: false,
         reverse: false,
         fixedWidth: false,
+        layout: 'Auto',
+        maximumColumns: undefined,
         accessibility: { tabIndex: 0, focusable: true },
         maxItemHeight: 0,
         rowHeights: [],

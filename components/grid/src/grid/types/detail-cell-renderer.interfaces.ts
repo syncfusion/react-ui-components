@@ -1,5 +1,6 @@
 import { DataManager, DataResult } from '@syncfusion/react-data';
 import {  ColumnProps, GridProps } from '.';
+import { FindAPI } from './find.interfaces';
 
 /**
  * @fileOverview DetailCellRenderer types - Master-Detail pattern
@@ -394,6 +395,11 @@ export interface DetailCellRendererProps<T = unknown> {
     params: DetailCellRendererParams<T>;
 
     /**
+     * Parent Find state shared with this expanded detail grid.
+     */
+    findModule?: FindAPI;
+
+    /**
      * Current nesting depth in grid hierarchy.
      * Used to prevent exceeding maxNestingDepth limit.
      * Level 1: Master grid, Level 2: First detail, etc.
@@ -474,4 +480,3 @@ export interface DetailGridCacheEntry<TData = unknown> {
      */
     createdAt: number;
 }
-

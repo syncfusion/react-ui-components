@@ -23,7 +23,9 @@ import {
     GetDetailRowDataParams,
     DetailGridOptions, DetailGridCacheEntry
 } from '../types/detail-cell-renderer.interfaces';
-import { GridRef } from '../types/grid.interfaces';
+import { GridModules, GridRef } from '../types/grid.interfaces';
+import { detailGridModule } from '../types/detail-grid.interfaces';
+import { FindAPI } from '../types/find.interfaces';
 import { DetailDataBindingService } from '../services/detail-data-binding';
 import { DetailGridCache } from '../services/detail-grid-cache';
 import { Grid } from './Grid';
@@ -35,6 +37,48 @@ import { Grid } from './Grid';
  * or virtualisation.
  */
 const sharedDetailGridCache: DetailGridCache = new DetailGridCache();
+
+/**
+ * Inherits Find and recursive detail support in detail grids.
+ *
+ * @param {GridModules<unknown>} [modules] - Detail-grid feature modules.
+ * @param {FindAPI} [findModule] - Find API inherited from the parent grid.
+ * @param {boolean} includeDetailGridModule - Whether recursive detail rendering is configured.
+ * @returns {GridModules<unknown> | undefined} Feature modules with inherited capabilities.
+ */
+const getDetailGridModules: (
+    modules?: GridModules<unknown>,
+    findModule?: FindAPI,
+    includeDetailGridModule?: boolean
+) => GridModules<unknown> | undefined = (
+    modules?: GridModules<unknown>,
+    findModule?: FindAPI,
+    includeDetailGridModule: boolean = false
+): GridModules<unknown> | undefined => {
+    if (!findModule && !includeDetailGridModule) {
+        return modules;
+    }
+    const gridAllModules: GridModules<unknown>['GridAllModules'] = modules?.GridAllModules;
+    const findModuleFactory: GridModules<unknown>['FindModule'] | undefined =
+        findModule ? (): FindAPI => findModule : undefined;
+    const detailModuleFactory: GridModules<unknown>['DetailGridModule'] | undefined =
+        includeDetailGridModule
+            ? modules?.GridAllModules?.DetailGridModule ?? modules?.DetailGridModule ??
+                ((): detailGridModule => ({ DetailCellRenderer }))
+            : undefined;
+    return {
+        ...modules,
+        ...(findModuleFactory ? { FindModule: findModuleFactory } : {}),
+        ...(detailModuleFactory ? { DetailGridModule: detailModuleFactory } : {}),
+        ...(gridAllModules ? {
+            GridAllModules: {
+                ...gridAllModules,
+                ...(findModuleFactory ? { FindModule: findModuleFactory } : {}),
+                ...(detailModuleFactory ? { DetailGridModule: detailModuleFactory } : {})
+            }
+        } : {})
+    };
+};
 
 /**
  * DetailCellRenderer - Renders nested Grid component with data binding lifecycle.
@@ -57,6 +101,7 @@ DetailCellRendererProps
         {
             data,
             params,
+            findModule,
             nestingDepth = 1,
             maxNestingDepth = 3,
             className = 'detail-cell-renderer'
@@ -200,6 +245,38 @@ DetailCellRendererProps
             handleDataSuccess,
             handleDataError,
             persistToCache
+        ]);
+
+        const searchDetailEnabled: boolean = findModule?.findSettings.searchDetail ?? false;
+        const registerDetailGrid: FindAPI['registerDetailGrid'] | undefined = findModule?.registerDetailGrid;
+        const unregisterDetailGrid: FindAPI['unregisterDetailGrid'] | undefined = findModule?.unregisterDetailGrid;
+
+        useEffect(() => {
+            if (!registerDetailGrid || !unregisterDetailGrid || !searchDetailEnabled ||
+                isLoading || error || !hasLoadedRef.current) {
+                unregisterDetailGrid?.(cacheKey);
+                return undefined;
+            }
+            registerDetailGrid({
+                id: cacheKey,
+                parentRecord: data,
+                records: childData,
+                columns: params.detailGridOptions.columns,
+                gridRef,
+                pageSettings: params.detailGridOptions.pageSettings
+            });
+            return undefined;
+        }, [
+            cacheKey,
+            childData,
+            data,
+            error,
+            isLoading,
+            params.detailGridOptions.columns,
+            params.detailGridOptions.pageSettings,
+            registerDetailGrid,
+            searchDetailEnabled,
+            unregisterDetailGrid
         ]);
 
         /**
@@ -351,7 +428,12 @@ DetailCellRendererProps
         const persistedGridProps: Record<string, unknown> = JSON.parse(
             window.localStorage.getItem(cacheKey) ?? '{}'
         ) as Record<string, unknown>;
-        const gridProps: DetailGridOptions = { ...params.detailGridOptions, ...persistedGridProps };
+        const gridProps: DetailGridOptions = { ...gridConfig, ...persistedGridProps };
+        const detailGridModules: GridModules<unknown> | undefined = getDetailGridModules(
+            gridProps.modules,
+            findModule,
+            Boolean(gridConfig.detailCellRendererParams)
+        );
 
         // Render detail grid with child data
         return (
@@ -372,7 +454,9 @@ DetailCellRendererProps
                     id={cacheKey}
                     isChildrenGrid={true}
                     dataSource={childData}
-                    {...(hasLoadedRef.current ? gridProps : params.detailGridOptions)}
+                    {...gridProps}
+                    isMasterDetail={gridProps.isMasterDetail ?? Boolean(gridConfig.detailCellRendererParams)}
+                    modules={detailGridModules}
                 />
             </div>
         );

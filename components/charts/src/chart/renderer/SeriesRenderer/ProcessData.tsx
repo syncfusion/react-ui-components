@@ -1,10 +1,10 @@
 import { DataManager, DataUtil, Query } from '@syncfusion/react-data';
 import { useData } from '../../common/data';
-import { isNullOrUndefined, extend } from '@syncfusion/react-base';
+import { isNullOrUndefined, extend, getDateParser, getDateFormat, DateFormatOptions } from '@syncfusion/react-base';
 import { ChartSeriesType, EmptyPointMode, IndicatorsType } from '../../base/enum';
 import { findSeriesCollection, firstToLowerCase, isRectangularSeriesType, setRange, calculateVisiblePoints } from '../../utils/helper';
 import { refreshAxisLabel } from '../AxesRenderer/AxisRender';
-import { Chart, ChartIndicatorSettings, ChartTrendlineModel, Points, SeriesProperties } from '../../chart-area/chart-interfaces';
+import { AxisModel, Chart, ChartIndicatorSettings, ChartTrendlineModel, Points, SeriesProperties } from '../../chart-area/chart-interfaces';
 import { initDataSource } from './TrendlinesRenderer';
 import HistogramSeriesRenderer from './HistogramSeriesRenderer';
 import { performCumulativeCalculation } from './ParetoSeriesRenderer';
@@ -142,12 +142,14 @@ export const processJsonData: (series: SeriesProperties, rangeColor?: ChartRange
     }
 
     // Process points based on axis type
+    // `DateTimeCategory` uses the category-shaped slot layout - one slot per data point,
+    // keyed by array index - and only differs in how the slot label is formatted.
     if (series.xAxis.valueType === 'Category') {
         while (i < len) {
             pushCategoryPoint(series, point, i, xName, textMappingName, rangeColor, visibleSeries);
             i++;
         }
-    } else if (series.xAxis.valueType === 'DateTime') {
+    } else if (series.xAxis.valueType === 'DateTime' || series.xAxis.valueType === 'DateTimeCategory') {
         while (i < len) {
             pushDateTimePoint(series, point, i, xName, textMappingName, rangeColor, visibleSeries);
             i++;
@@ -472,6 +474,14 @@ SeriesProperties[] = (chartSeries: SeriesProperties[]
 
 
     processData();
+    const refreshedDateTimeCategoryAxes: AxisModel[] = [];
+    for (const series of visibleSeries) {
+        const xAxis: AxisModel | undefined = series.xAxis;
+        if (xAxis?.valueType === 'DateTimeCategory' && !refreshedDateTimeCategoryAxes.includes(xAxis)) {
+            refreshAxisLabel(series);
+            refreshedDateTimeCategoryAxes.push(xAxis);
+        }
+    }
     return visibleSeries;
 };
 
@@ -573,7 +583,17 @@ export const pushDateTimePoint: (series: SeriesProperties, point: Points, index:
         point.x = new Date(
             (DataUtil.parse as Required<typeof DataUtil.parse>).parseJson({ val: point.x }).val
         );
-        point.xValue = Date.parse(point.x.toString());
+        if (series.xAxis.valueType === 'DateTime') {
+            point.xValue = Date.parse(point.x.toString());
+        } else {
+            const option: DateFormatOptions = {
+                skeleton: 'full',
+                type: 'dateTime'
+            };
+            const dateParser: Function = getDateParser(option);
+            const dateFormatter: Function = getDateFormat(option);
+            pushCategoryData(point, Date.parse(dateParser(dateFormatter(point.x))).toString(), series, index);
+        }
         pushData(point, index, series);
         setEmptyPoint(point, series, index);
         rangeColorsInterior(point, series, rangeColor, visibleSeries as SeriesProperties[]);

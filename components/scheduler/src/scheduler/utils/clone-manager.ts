@@ -58,20 +58,25 @@ export class CloneBase {
         return Math.max(1, parsed || 1);
     }
 
-    public performAutoScrolling(e: MouseEvent | TouchEvent, elementEl: HTMLElement): void {
+    public performAutoScrolling(e: MouseEvent | TouchEvent, elementEl?: HTMLElement | null): void {
+        const targetEl: HTMLElement | null = (e?.target as HTMLElement | null) || null;
+        const resolvedElement: HTMLElement | null = elementEl ??
+            targetEl?.closest(`.${CSS_CLASSES.MAIN_SCROLL_CONTAINER}`) ??
+            targetEl?.closest(`.${CSS_CLASSES.SCHEDULER}`)?.querySelector(`.${CSS_CLASSES.MAIN_SCROLL_CONTAINER}`) ??
+            this.currentCell ?? null;
         const { clientX, clientY } = this.getPointerCoordinates(e);
-        if (clientX == null || clientY == null || !elementEl) { return; }
+        if (clientX == null || clientY == null || !resolvedElement) { return; }
 
-        const nearestContentWrap: HTMLElement = elementEl?.closest(
+        const schedulerRoot: HTMLElement | null = (resolvedElement || targetEl)?.closest(`.${CSS_CLASSES.SCHEDULER}`) || null;
+        const nearestContentWrap: HTMLElement = resolvedElement.closest(
             `.${CSS_CLASSES.CONTENT_WRAP}, .${CSS_CLASSES.CONTENT_TABLE}, .${CSS_CLASSES.WORK_CELLS_CONTAINER}`);
-        const mainContainer: HTMLElement = elementEl?.closest(`.${CSS_CLASSES.SCHEDULER}`)?.querySelector(
-            `.${CSS_CLASSES.MAIN_SCROLL_CONTAINER}`);
+        const mainContainer: HTMLElement = schedulerRoot?.querySelector(`.${CSS_CLASSES.MAIN_SCROLL_CONTAINER}`) || null;
         const directScrollEl: HTMLElement | null =
-            !nearestContentWrap && elementEl &&
-            (elementEl.classList.contains(CSS_CLASSES.MAIN_SCROLL_CONTAINER) ||
-             elementEl.scrollWidth > elementEl.clientWidth ||
-             elementEl.scrollHeight > elementEl.clientHeight)
-                ? elementEl : null;
+            !nearestContentWrap && resolvedElement &&
+            (resolvedElement.classList.contains(CSS_CLASSES.MAIN_SCROLL_CONTAINER) ||
+             resolvedElement.scrollWidth > resolvedElement.clientWidth ||
+             resolvedElement.scrollHeight > resolvedElement.clientHeight)
+                ? resolvedElement : null;
         const candidates: HTMLElement[] = [nearestContentWrap, mainContainer, directScrollEl].filter(Boolean);
         if (candidates.length === 0) { return; }
 
@@ -80,12 +85,29 @@ export class CloneBase {
         if (!verticalArea && !horizontalArea) { return; }
 
         const scheduleRoot: HTMLElement | null = (verticalArea || horizontalArea)?.closest(`.${CSS_CLASSES.SCHEDULER}`) ||
-            elementEl?.closest(`.${CSS_CLASSES.SCHEDULER}`);
+            schedulerRoot;
         const headerEl: HTMLElement | null = scheduleRoot?.querySelector(
             `.${CSS_CLASSES.STICKY_HEADER}, .${CSS_CLASSES.HEADER_SECTION}, .${CSS_CLASSES.HEADER_ROW}`
         );
+        const stickyLeftEl: HTMLElement | null = scheduleRoot?.querySelector(
+            `.${CSS_CLASSES.RESOURCE_LEFT_INDENT}, .${CSS_CLASSES.TIMELINE_RESOURCE_COLUMN_WRAPPER}, .${CSS_CLASSES.LEFT_INDENT}, ` +
+            `.${CSS_CLASSES.TIMELINE_YEAR_CORNER}`
+        ) || null;
         const vRect: DOMRect | null = verticalArea ? verticalArea.getBoundingClientRect() : null;
         const hRect: DOMRect | null = horizontalArea ? horizontalArea.getBoundingClientRect() : null;
+        const stickyLeftRect: DOMRect | null = stickyLeftEl?.getBoundingClientRect() || null;
+        const isRtl: boolean = this.direction === 'rtl';
+        const stickyBoundaryX: number | null = stickyLeftRect
+            ? (isRtl ? stickyLeftRect.left : stickyLeftRect.right) : null;
+        // The boundary that matters for autoscroll is the edge of the sticky column that
+        // faces the scrollable content. In RTL, that is the left edge of the right-side
+        // sticky column; in LTR, it is the right edge of the left-side sticky column.
+        const horizontalLeftBoundary: number = isRtl
+            ? (hRect?.left ?? 0)
+            : (stickyBoundaryX != null ? stickyBoundaryX : (hRect?.left ?? 0));
+        const horizontalRightBoundary: number = isRtl
+            ? (stickyBoundaryX != null ? stickyBoundaryX : (hRect?.right ?? 0))
+            : (hRect?.right ?? 0);
         const topThresholdY: number = headerEl?.getBoundingClientRect().bottom ?? (vRect ? vRect.top : (hRect ? hRect.top : 0));
 
         if (this.scrollInterval != null) {
@@ -126,10 +148,11 @@ export class CloneBase {
         const getHorizontalSpeed: () => number = (): number => {
             let horizontalSpeed: number = 0;
             if (horizontalArea && hRect) {
-                const isRtl: boolean = this.direction === 'rtl';
                 const maxScrollLeft: number = Math.max(0, horizontalArea.scrollWidth - horizontalArea.clientWidth);
-                const distanceLeft: number = Math.max(0, clientX - hRect.left);
-                const distanceRight: number = Math.max(0, hRect.right - clientX);
+                const distanceLeft: number = Math.max(0, clientX - horizontalLeftBoundary);
+                const distanceRight: number = isRtl
+                    ? Math.max(0, horizontalRightBoundary - clientX)
+                    : Math.max(0, hRect.right - clientX);
                 const normalizedScrollLeft: number = isRtl
                     ? Math.abs(horizontalArea.scrollLeft)
                     : horizontalArea.scrollLeft;
@@ -154,7 +177,7 @@ export class CloneBase {
         if (verticalSpeed !== 0 || horizontalSpeed !== 0) {
             const tick: () => void = (): void => {
                 let canScroll: boolean = false;
-                if (!this.currentCell && CloneBase.currentActionName !== 'resize') { return; }
+                if (!this.currentCell && !(this.isTimelineView || CloneBase.currentActionName === 'resize')) { return; }
                 if (!this.isAllDaySource || this.isTimelineView) {
                     if (verticalArea && verticalSpeed !== 0) {
                         const maxScrollTop: number = Math.max(0, verticalArea.scrollHeight - verticalArea.clientHeight);
@@ -232,7 +255,19 @@ export class CloneBase {
     }
 
     private getCell(clientX: number, clientY: number, isPointer: boolean, nativeEvent?: MouseEvent | TouchEvent): HTMLElement | null {
-        const elements: Element[] = document?.elementsFromPoint(clientX, clientY);
+        let elements: Element[] = document?.elementsFromPoint(clientX, clientY) || [];
+
+        if (elements.length > 0) {
+            const shadowHost: Element | undefined = elements.find(
+                (el: Element) => (el as HTMLElement).shadowRoot
+            );
+            if (shadowHost) {
+                const shadowElements: Element[] | undefined = shadowHost.shadowRoot?.elementsFromPoint(clientX, clientY);
+                if (shadowElements && shadowElements.length > 0) {
+                    elements = shadowElements;
+                }
+            }
+        }
         for (const element of elements) {
             const cell: HTMLElement = element.classList.contains(`${CSS_CLASSES.WORK_CELLS}`) ||
                 element.classList.contains(`${CSS_CLASSES.ALL_DAY_CELL}`) ? element as HTMLElement : null;
@@ -316,15 +351,16 @@ export class CloneBase {
 
     public setCursorClass(cursorType: 'move' | 'notAllowed' | 'default') : void {
         if (!document?.body) { return; }
-        document.body.classList.remove(CSS_CLASSES.SCHEDULER_CURSOR_MOVE,
-                                       CSS_CLASSES.SCHEDULER_CURSOR_NOT_ALLOWED, CSS_CLASSES.SCHEDULER_CURSOR_DEFAULT);
-        if (cursorType === 'move') {
-            document.body.classList.add(CSS_CLASSES.SCHEDULER_CURSOR_MOVE);
-        } else if (cursorType === 'notAllowed') {
-            document.body.classList.add(CSS_CLASSES.SCHEDULER_CURSOR_NOT_ALLOWED);
-        } else {
-            document.body.classList.add(CSS_CLASSES.SCHEDULER_CURSOR_DEFAULT);
-        }
+        const target: string = cursorType === 'move' ? CSS_CLASSES.SCHEDULER_CURSOR_MOVE
+            : cursorType === 'notAllowed' ? CSS_CLASSES.SCHEDULER_CURSOR_NOT_ALLOWED : CSS_CLASSES.SCHEDULER_CURSOR_DEFAULT;
+        const list: DOMTokenList = document.body.classList;
+        const others: string[] = [CSS_CLASSES.SCHEDULER_CURSOR_MOVE, CSS_CLASSES.SCHEDULER_CURSOR_NOT_ALLOWED,
+            CSS_CLASSES.SCHEDULER_CURSOR_DEFAULT].filter((name: string): boolean => name !== target);
+        // Runs on every pointer move: skip the write when the body already carries exactly this cursor class, since
+        // remove + add of an unchanged class still invalidates style for the whole document.
+        if (list.contains(target) && !others.some((name: string): boolean => list.contains(name))) { return; }
+        list.remove(...others);
+        list.add(target);
     }
 
     public getCurrentTargetCell(target: HTMLElement | null): HTMLElement | null {

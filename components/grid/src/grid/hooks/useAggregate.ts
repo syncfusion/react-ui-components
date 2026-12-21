@@ -1,5 +1,6 @@
 import { Children, ReactElement, ReactNode, RefObject, useMemo } from 'react';
-import { AggregateColumnProps, aggregateModule, AggregateRowProps } from '../types/aggregate.interfaces';
+import { AggregateColumnProps, AggregateRowProps } from '../types/aggregate.interfaces';
+import type { aggregateModule } from '../types/aggregate.interfaces';
 import { GridRef, IGridBase } from '../types/grid.interfaces';
 import { compareSelectedProperties } from '../utils/utils';
 import { FooterPanelBase } from '../views/FooterPanel';

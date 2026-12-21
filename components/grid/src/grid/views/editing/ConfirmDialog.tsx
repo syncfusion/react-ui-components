@@ -4,6 +4,7 @@ import { Dialog } from '@syncfusion/react-popups/src/dialog/index';
 import { Button } from '@syncfusion/react-buttons/src/button/button';
 import { Color, Variant } from '@syncfusion/react-base/src/enums';
 import { useGridComputedProvider, useGridMutableProvider } from '../../contexts/GridProviders';
+import { useAdaptiveDialogConfig } from '../../hooks/useAdaptiveDialogConfig';
 import { ConfirmDialogProps } from '../../types/edit.interfaces';
 
 /**
@@ -34,6 +35,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 }: ConfirmDialogProps): React.ReactElement | null => {
     const { getParentElement, cssClass } = useGridMutableProvider();
     const { id } = useGridComputedProvider();
+    const { dialogTarget } = useAdaptiveDialogConfig();
     const [isDialogOpen, setIsDialogOpen] = useState<boolean>(isOpen);
 
     // Sync internal state with props
@@ -77,7 +79,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             className={cssClass}
             open={isDialogOpen}
             modal={true}
-            target={getParentElement()}
+            target={dialogTarget ?? getParentElement()}
             header={config.title}
             style={{ width: '320px' }}
             closeIcon={false}

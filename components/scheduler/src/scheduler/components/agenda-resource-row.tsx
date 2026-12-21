@@ -2,22 +2,23 @@ import { FC, ReactNode } from 'react';
 import { ResourceLevel } from '../services/ResourceGroupingService';
 import { AgendaDateGroup } from './agenda-date-group';
 import { AgendaEmptyState } from './agenda-empty-state';
-import { AgendaDateGroup as AgendaDateGroupType } from '../hooks/useAgendaView';
+import { AgendaDateGroupData } from '../hooks/useAgendaView';
 import { CSS_CLASSES } from '../common/constants';
 import { useSchedulerPropsContext } from '../context/scheduler-context';
 import { useResourceGroupingContext } from '../context/resource-grouping-context';
 
 export interface AgendaResourceRowProps {
     resourceLevel: ResourceLevel;
-    leafAgendaMap: Map<string, AgendaDateGroupType[]>;
+    leafAgendaMap: Map<string, AgendaDateGroupData[]>;
 }
 
 export const AgendaResourceRow: FC<AgendaResourceRowProps> = ({
     resourceLevel,
     leafAgendaMap
 }: AgendaResourceRowProps): ReactNode => {
-    const { resourceHeader, hideEmptyAgendaDays } = useSchedulerPropsContext();
+    const { resourceHeader, hideEmptyAgendaDays, group } = useSchedulerPropsContext();
     const { isCompact } = useResourceGroupingContext();
+    const showNativeTitle: boolean = !group?.headerTooltipTemplate;
     const textField: string = resourceLevel.resource.textField || '';
     const resourceName: string = resourceLevel.resourceData?.[`${textField}`] || '';
     const isLastLevelResource: boolean = resourceLevel.children.length === 0;
@@ -25,7 +26,7 @@ export const AgendaResourceRow: FC<AgendaResourceRowProps> = ({
     const hasEventsInSubtree: (resourceNode: ResourceLevel) => boolean = (resourceNode: ResourceLevel): boolean => {
         if (resourceNode.children.length === 0) {
             const nodeKey: string = resourceNode.groupOrder.join('-');
-            const dateGroups: AgendaDateGroupType[] = leafAgendaMap.get(nodeKey) || [];
+            const dateGroups: AgendaDateGroupData[] = leafAgendaMap.get(nodeKey) || [];
             return dateGroups.length > 0;
         }
         return resourceNode.children.some((child: ResourceLevel) => hasEventsInSubtree(child));
@@ -38,16 +39,19 @@ export const AgendaResourceRow: FC<AgendaResourceRowProps> = ({
         return (
             <div
                 className={CSS_CLASSES.AGENDA_RESOURCE_NAME}
-                title={resourceName}
+                data-resource-key={resourceLevel.groupOrder?.join('|')}
+                {...(showNativeTitle ? { title: resourceName } : {})}
             >
-                {resourceHeader ? resourceHeader({
-                    resourceData: resourceLevel.resourceData,
-                    resource: resourceLevel.resource
-                }) : (
-                    <div className={CSS_CLASSES.ELLIPSIS}>
-                        {resourceName}
-                    </div>
-                )}
+                <div className={CSS_CLASSES.AGENDA_RESOURCE_HEADER_CONTENT}>
+                    {resourceHeader ? resourceHeader({
+                        resourceData: resourceLevel.resourceData,
+                        resource: resourceLevel.resource
+                    }) : (
+                        <div className={CSS_CLASSES.ELLIPSIS}>
+                            {resourceName}
+                        </div>
+                    )}
+                </div>
             </div>
         );
     };
@@ -58,14 +62,14 @@ export const AgendaResourceRow: FC<AgendaResourceRowProps> = ({
 
     if (isLastLevelResource) {
         const nodeKey: string = resourceLevel.groupOrder.join('-');
-        const dateGroups: AgendaDateGroupType[] = leafAgendaMap.get(nodeKey) || [];
+        const dateGroups: AgendaDateGroupData[] = leafAgendaMap.get(nodeKey) || [];
 
         return (
             <div className={`${CSS_CLASSES.AGENDA_RESOURCE_ROW} ${CSS_CLASSES.AGENDA_RESOURCE_ROW_LEAF} ${resourceLevel.cssClass || ''}`}>
                 {renderResourceLabel()}
                 <div className={CSS_CLASSES.AGENDA_RESOURCE_CONTENT}>
                     {dateGroups.length > 0 ? (
-                        dateGroups.map((group: AgendaDateGroupType) => (
+                        dateGroups.map((group: AgendaDateGroupData) => (
                             <AgendaDateGroup
                                 key={group.date.getTime()}
                                 date={group.date}
@@ -95,3 +99,4 @@ export const AgendaResourceRow: FC<AgendaResourceRowProps> = ({
 };
 
 AgendaResourceRow.displayName = 'AgendaResourceRow';
+

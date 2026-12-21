@@ -4,9 +4,9 @@ import { createElement } from './dom';
 export const pdfViewerSDKComponents: string[] = ['grid', 'chart', 'maps', 'schedule', 'gantt', 'richtexteditor', 'kanban', 'treegrid', 'filemanager', 'pivotview', 'diagram', 'blockeditor', 'spreadsheet', 'DocumentEditor', 'headless-editor', 'richtexteditor-ui'];
 export const spreadsheetEditorSDKComponents: string[] = ['maps', 'schedule', 'gantt', 'richtexteditor', 'kanban', 'treegrid', 'filemanager', 'pivotview', 'diagram', 'blockeditor', 'PdfViewer', 'DocumentEditor', 'pdf', 'pdf-extract', 'headless-editor', 'richtexteditor-ui'];
 export const wordEditorSDKComponents: string[] = ['grid', 'maps', 'schedule', 'gantt', 'richtexteditor', 'kanban', 'treegrid', 'filemanager', 'pivotview', 'diagram', 'blockeditor', 'PdfViewer', 'spreadsheet', 'pdf', 'pdf-extract'];
-export const gridSDKComponents: string[] = ['maps', 'schedule', 'gantt', 'richtexteditor', 'kanban', 'filemanager', 'diagram', 'blockeditor', 'spreadsheet', 'DocumentEditor', 'PdfViewer', 'pdf', 'pdf-extract', 'headless-editor', 'richtexteditor-ui'];
-export const fileManagerSDKComponents: string[] = ['chart', 'treegrid', 'pivotview', 'maps', 'schedule', 'gantt', 'richtexteditor', 'kanban', 'diagram', 'blockeditor', 'spreadsheet', 'DocumentEditor', 'PdfViewer', 'pdf', 'pdf-extract', 'headless-editor', 'richtexteditor-ui'];
-export const chartsSDKComponents: string[] = ['grid', 'treegrid', 'pivotview', 'schedule', 'gantt', 'richtexteditor', 'kanban', 'filemanager', 'diagram', 'blockeditor', 'spreadsheet', 'DocumentEditor', 'PdfViewer', 'pdf', 'pdf-extract', 'headless-editor', 'richtexteditor-ui'];
+export const gridSDKComponents: string[] = ['schedule', 'gantt', 'richtexteditor', 'diagram', 'blockeditor', 'kanban', 'spreadsheet', 'DocumentEditor', 'PdfViewer', 'pdf', 'pdf-extract', 'headless-editor', 'richtexteditor-ui'];
+export const fileManagerSDKComponents: string[] = ['schedule', 'gantt', 'richtexteditor', 'diagram', 'blockeditor', 'kanban', 'spreadsheet', 'DocumentEditor', 'PdfViewer', 'pdf', 'pdf-extract', 'headless-editor', 'richtexteditor-ui'];
+export const chartsSDKComponents: string[] = ['schedule', 'gantt', 'richtexteditor', 'diagram', 'blockeditor', 'kanban', 'spreadsheet', 'DocumentEditor', 'PdfViewer', 'pdf', 'pdf-extract', 'headless-editor', 'richtexteditor-ui'];
 export const rteSDKComponents: string[] = ['chart', 'treegrid', 'pivotview', 'maps', 'schedule', 'gantt', 'kanban', 'diagram', 'spreadsheet', 'DocumentEditor', 'PdfViewer', 'pdf', 'pdf-extract'];
 export const diagramSDKComponents: string[] = ['grid', 'treegrid', 'pivotview', 'chart', 'maps', 'schedule', 'gantt', 'richtexteditor', 'kanban', 'filemanager', 'blockeditor', 'spreadsheet', 'DocumentEditor', 'PdfViewer', 'pdf', 'pdf-extract', 'headless-editor', 'richtexteditor-ui'];
 export const ganttSDKComponents: string[] = ['chart', 'pivotview', 'schedule', 'diagram', 'blockeditor', 'spreadsheet', 'DocumentEditor', 'PdfViewer', 'pdf', 'pdf-extract'];
@@ -78,7 +78,7 @@ export type ILicenseValidator = {
  */
 export function LicenseValidator(key: string = ''): ILicenseValidator {
     let isLicensed: boolean = true;
-    const version: string = '35';
+    const version: string = '36';
     const platform: RegExp = /JavaScript|ASPNET|ASPNETCORE|ASPNETMVC|FileFormats|essentialstudio/i;
     const prefixRegex: RegExp = /essentialui|pdfviewersdk|documentsdk|spreadsheeteditorsdk|schedulersdk|ganttsdk|diagramsdk|richtexteditorsdk|gridsdk|chartsdk|filemanagersdk|docxeditorsdk/i;
     const incorrectPlatform: RegExp = /JavaScript|ASPNET|ASPNETCORE|ASPNETMVC|FileFormats/i;

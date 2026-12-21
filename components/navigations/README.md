@@ -1,6 +1,6 @@
 # Syncfusion React Navigation Components
 
-The Syncfusion React Navigations package provides a collection of UI components for building modern, interactive React applications. It includes the `Toolbar`, `ContextMenu`, `Menu`, `TreeView`, `Sidebar`, and `Accordion` components for organizing commands, rendering hierarchical data, managing navigation drawers, and building collapsible content sections.
+The Syncfusion React Navigations package provides a collection of UI components for building modern, interactive React applications. It includes the `Toolbar`, `ContextMenu`, `Menu`, `TreeView`, `Sidebar`, `Accordion`, `Tabs`, and `Breadcrumb` components for organizing commands, rendering hierarchical data, managing navigation drawers, building collapsible content sections, organizing content into tabbed views, and displaying hierarchical navigation trails.
 
 ## Setup
 
@@ -294,6 +294,109 @@ export default function App() {
 
 - [Accordion Demo/Docs](https://react.syncfusion.com/react-ui/accordion/)
 - [Accordion API](https://react.syncfusion.com/api/accordion/overview/)
+
+## React Tab
+
+The `Tabs` component organizes related content into selectable views, rendering a list of tabs with associated content panels, supporting flexible header placement, overflow handling, animations, closeable tabs, and keyboard navigation.
+
+### Key Features
+
+- **[Composite Structure](https://react.syncfusion.com/react-ui/tabs/#getting-started):** Compose the component from `Tabs`, `TabList`, `Tab`, `TabPanels`, `TabPanel`, and optional `TabIndicator` for full control over the tab layout and content panels.
+
+- **[Controlled and Uncontrolled Selection](https://react.syncfusion.com/react-ui/tabs/#selection):** Manage the active tab using `value` and `onValueChange` in controlled mode, or seed the initial active tab with `defaultValue` for uncontrolled mode.
+
+- **[Header Placement](https://react.syncfusion.com/react-ui/tabs/#header-placement):** Position tab headers relative to panels using `headerPlacement`, supporting `Top`, `Bottom`, `Left`, and `Right` orientations.
+
+- **[Overflow Modes](https://react.syncfusion.com/react-ui/tabs/#overflow-modes):** Handle items exceeding viewport width with `overflowMode`, supporting `Scrollable` (with customizable `scrollStep`) navigation buttons or a `Popup` menu.
+
+- **[Visual Variants](https://react.syncfusion.com/react-ui/tabs/#variants):** Style tabs using the `variant` property, choosing between `Default` (underline indicator), `Fill` (filled background), and `Accent` (accented text color).
+
+- **[Closeable and Reorderable Tabs](https://react.syncfusion.com/react-ui/tabs/#closeable-tabs):** Enable tab closing with the `closable` prop and handle removal with `onClose`, or enable drag-and-drop reordering with `draggable` and `onDragStop`.
+
+- **[Transition Animations](https://react.syncfusion.com/react-ui/tabs/#animation):** Customize panel transitions via the `animation` prop, supporting `SlideLeft`, `SlideRight`, and `None` effects with configurable duration and easing for previous (default `SlideLeft`) and next (default `SlideRight`) panels.
+
+- **[Panel Mount Strategies](https://react.syncfusion.com/react-ui/tabs/#render-mode):** Configure panel mounting through `renderMode`, choosing `Active` (default), `Retained` (persists once opened), or `All` (pre-mounts all panels).
+
+- **[Keyboard Navigation](https://react.syncfusion.com/react-ui/tabs/#keyboard-interaction):** Follows the WAI-ARIA tabs pattern, with arrow keys (`Left`/`Right` or `Up`/`Down`) to move between tabs, `Home`/`End` to jump to first/last, `Enter`/`Space` to select, and configurable `selectOnFocus` and `loopFocus`.
+
+**Usage**
+
+```tsx
+import { Tabs, TabList, Tab, TabPanels, TabPanel } from "@syncfusion/react-navigations";
+
+export default function App() {
+  return (
+    <Tabs defaultValue="overview">
+      <TabList>
+        <Tab value="overview">Overview</Tab>
+        <Tab value="specs">Specs</Tab>
+        <Tab value="reviews">Reviews</Tab>
+      </TabList>
+      <TabPanels>
+        <TabPanel value="overview">Overview content</TabPanel>
+        <TabPanel value="specs">Specs content</TabPanel>
+        <TabPanel value="reviews">Reviews content</TabPanel>
+      </TabPanels>
+    </Tabs>
+  );
+}
+```
+
+**Resources**
+
+- [Tab Demo/Docs](https://react.syncfusion.com/react-ui/tabs/)
+- [Tab API](https://react.syncfusion.com/api/tab/overview/)
+
+## React Breadcrumb
+
+The `Breadcrumb` component displays a hierarchical navigation trail that informs users of their current location within an application and provides one-click navigation back to parent pages.
+
+### Key Features
+
+- **[Composite Structure](https://react.syncfusion.com/react-ui/breadcrumb/#getting-started):** Compose the component declaratively using `Breadcrumb`, `BreadcrumbList`, `BreadcrumbItem`, `BreadcrumbLink`, `BreadcrumbCurrent`, and `BreadcrumbSeparator` for granular control over the navigation trail.
+
+- **[Current Page Landmark](https://react.syncfusion.com/react-ui/breadcrumb/#current-page):** Mark the active destination in the trail with `BreadcrumbCurrent`, which applies `aria-current="page"` and renders the current location as non-interactive text.
+
+- **[Custom Separators and Icons](https://react.syncfusion.com/react-ui/breadcrumb/#custom-separators):** Customize dividing characters or icons by placing custom text or SVG elements inside `BreadcrumbSeparator`, or prepend icons to items using `BreadcrumbIcon`.
+
+- **[Disabled States](https://react.syncfusion.com/react-ui/breadcrumb/#disabled):** Disable individual navigation links with the `disabled` prop on `BreadcrumbItem` or `BreadcrumbLink`, or disable the entire navigation trail at the root with `Breadcrumb`.
+
+- **[Size Variants](https://react.syncfusion.com/react-ui/breadcrumb/#size):** Adapt the navigation trail to different layout densities using the `size` property, supporting `Small`, `Medium` (default), and `Large` sizes via the `Size` enum.
+
+- **[Click Handling](https://react.syncfusion.com/react-ui/breadcrumb/#events):** Intercept and handle navigation events centrally at the root with `onItemClick` or per-link with standard `onClick` handlers.
+
+- **[Keyboard Navigation and Accessibility](https://react.syncfusion.com/react-ui/breadcrumb/#accessibility):** Follows the WAI-ARIA breadcrumb pattern using standard `<nav>` landmarks, `<ol>` list structure, `Tab`/`Shift+Tab` focus order across links, and `Enter`/`Space` activation.
+
+**Usage**
+
+```tsx
+import { Breadcrumb, BreadcrumbList, BreadcrumbItem, BreadcrumbLink, BreadcrumbSeparator, BreadcrumbCurrent } from "@syncfusion/react-navigations";
+
+export default function App() {
+  return (
+    <Breadcrumb aria-label="Breadcrumb">
+      <BreadcrumbList>
+        <BreadcrumbItem>
+          <BreadcrumbLink href="/">Home</BreadcrumbLink>
+        </BreadcrumbItem>
+        <BreadcrumbSeparator />
+        <BreadcrumbItem>
+          <BreadcrumbLink href="/products">Products</BreadcrumbLink>
+        </BreadcrumbItem>
+        <BreadcrumbSeparator />
+        <BreadcrumbItem>
+          <BreadcrumbCurrent>Details</BreadcrumbCurrent>
+        </BreadcrumbItem>
+      </BreadcrumbList>
+    </Breadcrumb>
+  );
+}
+```
+
+**Resources**
+
+- [Breadcrumb Demo/Docs](https://react.syncfusion.com/react-ui/breadcrumb/)
+- [Breadcrumb API](https://react.syncfusion.com/api/breadcrumb/overview/)
 
 <p align="center">
 Trusted by the world's leading companies

@@ -6,6 +6,7 @@ import { useSchedulerRenderDatesContext } from '../context/scheduler-render-date
 import { useSchedulerEventsContext } from '../context/scheduler-events-context';
 import { BASE_COLUMN_WIDTH, EVENT_GAP, EVENTS_GAP, EventService, SLOT_ROW_HEIGHT } from '../services/EventService';
 import { DateService, MINUTES_PER_HOUR, MINUTES_PER_DAY } from '../services/DateService';
+import { TimelineYearService } from '../services/TimelineYearService';
 import { EventModel } from '../types/scheduler-types';
 import { ResourceLevel } from '../services/ResourceGroupingService';
 import { buildRowsByTimeSlot } from './useTimelineSlotEvents';
@@ -14,12 +15,18 @@ import { HeaderService } from '../services/HeaderService';
 import {
     assignTimelineEventPositions, buildPositionedTimelineEvent, calculateTimelineEventRowHeight,
     collectTimelineEventsForDate, getClampedEventMinutesInRange, getDayBounds, getEventOverlappingInfo, getEventVisibilityBounds,
-    isBlockEventIndicator, TimelineEventBuilders, TimelineEventMetadata, TimelineEventsByDateMap
+    getMonthBounds, isBlockEventIndicator, TimelineEventBuilders, TimelineEventMetadata, TimelineEventsByDateMap
 } from '../utils/actions';
 import { useSchedulerHeaderRowsContext } from '../context/scheduler-header-rows-context';
 import { useResourceGroupingContext } from '../context/resource-grouping-context';
+import { CSS_CLASSES } from '../common/constants';
 
-interface UseTimelineEventsResult {
+/**
+ * Internal result shape for the timeline event-processing hook.
+ *
+ * @private
+ */
+export interface UseTimelineEventsResult {
     rows: TimelineEventRow[];
     allEvents: TimelineProcessedEvent[];
     globalRowHeight: number;
@@ -33,8 +40,22 @@ interface UseTimelineEventsResult {
     ) => TimelineProcessedEvent[];
     dateWidthPx: number;
     totalTimelineWidthPx: number;
+    /**
+     * Identity of the `eventsData` array this result was computed from. Used by the
+     * row-level render cache to detect stale cached results without deep comparison.
+     */
+    eventStamp?: EventModel[];
 }
 
+/**
+ * Adds block-event segments to the per-date and multi-day event maps.
+ *
+ * @param {EventModel} event Event to split into segments.
+ * @param {Date[]} targetDates Render dates.
+ * @param {Map} targetMap Events grouped by date index.
+ * @param {Map} multiDayMap Events grouped across multiple dates.
+ * @returns {void}
+ */
 function addBlockEventSegmentsToMap(
     event: EventModel, targetDates: Date[], targetMap: Map<number, EventModel[]>,
     multiDayMap: Map<string, { event: EventModel; firstIdx: number; lastIdx: number }>
@@ -82,11 +103,14 @@ type EventGeometry = { leftPx: number; widthPx: number; isOverflowLeft?: boolean
  * @param {EventModel[]} events - The events to group
  * @param {Date[]} dates - The render date array
  * @param {boolean} isMonthView - Whether the current view is a month view or not
+ * @param {boolean} [isMonthAxis] - Whether `dates` are one entry per month (Timeline year, T-030) instead of one per day
  * @returns {TimelineEventsByDateMap} Events organized by date span and type
  *
  * @private
  */
-function groupTimelineEventsByDate(events: EventModel[], dates: Date[], isMonthView: boolean): TimelineEventsByDateMap {
+function groupTimelineEventsByDate(
+    events: EventModel[], dates: Date[], isMonthView: boolean, isMonthAxis: boolean = false
+): TimelineEventsByDateMap {
     const multiDayEventMap: Map<string, { event: EventModel; firstIdx: number; lastIdx: number }> = new Map();
     const singleDayEventsPerDate: Map<number, EventModel[]> = new Map();
     const allDayEventsPerDate: Map<number, EventModel[]> = new Map();
@@ -103,6 +127,21 @@ function groupTimelineEventsByDate(events: EventModel[], dates: Date[], isMonthV
         let lastIdx: number = -1;
         for (let i: number = 0; i < targetDates.length; i++) {
             const normalizedDate: Date = DateService.normalizeDate(targetDates[i as number]);
+            // Month axis (Timeline year, T-030): a month bucket contains the event when the event's span
+            // intersects the month, so the first bucket is the month containing (or before) the start.
+            if (isMonthAxis) {
+                const nextBucket: Date = DateService.addMonths(new Date(normalizedDate.getTime()), 1);
+                if (firstIdx === -1 &&
+                    normalizedStart.getTime() < nextBucket.getTime() &&
+                    normalizedEnd.getTime() >= normalizedDate.getTime()) {
+                    firstIdx = i;
+                }
+                if (normalizedEnd.getTime() >= normalizedDate.getTime() &&
+                    normalizedStart.getTime() < nextBucket.getTime()) {
+                    lastIdx = i;
+                }
+                continue;
+            }
             if (firstIdx === -1 && normalizedDate.getTime() >= normalizedStart.getTime()) {
                 firstIdx = i;
             }
@@ -121,7 +160,11 @@ function groupTimelineEventsByDate(events: EventModel[], dates: Date[], isMonthV
         event: EventModel, targetDates: Date[], targetMap: Map<number, EventModel[]>
     ): void => {
         for (let i: number = 0; i < targetDates.length; i++) {
-            if (DateService.isSameDay(event.startTime, targetDates[i as number])) {
+            // On a month axis (Timeline year, T-030) an event belongs to the month that contains its start.
+            const matches: boolean = isMonthAxis
+                ? DateService.isSameMonth(event.startTime, targetDates[i as number])
+                : DateService.isSameDay(event.startTime, targetDates[i as number]);
+            if (matches) {
                 if (!targetMap.has(i)) {
                     targetMap.set(i, []);
                 }
@@ -160,12 +203,14 @@ function groupTimelineEventsByDate(events: EventModel[], dates: Date[], isMonthV
  * @param {number} [eventHeight=38] - Rendered event bar height in pixels, read from the DOM via `getTimelineEventHeight()`.
  * @param {EventModel[]} [eventsDataOverride] - Optional override for the events data. When provided, drag and resize.
  * @param {number} [sourceTopPxOverride] - When provided drag and resize clone top value.
+ * @param {UseTimelineEventsResult} [cachedResult] - Previously computed result for the same row and data.
  * @returns {UseTimelineEventsResult} One entry per date, plus pixel-per-minute metadata.
  *
  * @private
  */
 export function useTimelineEvents(
-    eventHeight: number = 38, eventsDataOverride?: EventModel[], sourceTopPxOverride?: number
+    eventHeight: number = 38, eventsDataOverride?: EventModel[], sourceTopPxOverride?: number,
+    cachedResult?: UseTimelineEventsResult
 ): UseTimelineEventsResult {
     const {
         timeFormat, startHour, endHour, maxEventsStack, viewType, rowAutoHeight, timeScale, headerRows,
@@ -205,7 +250,10 @@ export function useTimelineEvents(
     const useTimeSlotBasedLogic: boolean = HeaderService.isTimeHeaderVisible(headerRows, viewType, timeScale?.enable);
     const effectiveIgnoreWhitespace: boolean = Boolean(rowAutoHeight && eventSettings?.ignoreWhitespace);
 
-    const { rows, allEvents, globalRowHeight, hiddenEventsInfoByDate, dateWidthPx, totalTimelineWidthPx } = useMemo(() => {
+    const memoizedResult: Omit<UseTimelineEventsResult, 'getAllEventsForDate'> = useMemo(() => {
+        if (cachedResult) {
+            return cachedResult;
+        }
         const { schedulerStartMinutes: startMinutes, schedulerEndMinutes } = DateService.getSchedulerStartAndEndMinutes(startHour, endHour);
         const endMinutes: number = schedulerEndMinutes > startMinutes ? schedulerEndMinutes : startMinutes + MINUTES_PER_HOUR;
         const minorStepMinutes: number = timeSlots.length > 1
@@ -215,7 +263,11 @@ export function useTimelineEvents(
         const pixelsPerMinute: number = useTimeSlotBasedLogic ? columnWidth / minorStepMinutes : 0;
         const dateWidthPx: number = useTimeSlotBasedLogic ? timeSlots.length * columnWidth : columnWidth;
         const globallySortedEvents: EventModel[] = DateService.sortByTimeAndSpan([...eventsData]);
-        const dates: Date[] = (renderDates && renderDates.length > 0) ? renderDates : [];
+        // Timeline year columns are whole months (T-030): the date axis collapses to one entry per month, so every
+        // index-based lookup below (grouping, geometry, "+N more") runs in month units instead of day units.
+        const dates: Date[] = viewType === 'TimelineYear'
+            ? TimelineYearService.getMonths(renderDates && renderDates.length > 0 ? renderDates : [])
+            : ((renderDates && renderDates.length > 0) ? renderDates : []);
         const totalTimelineWidthPx: number = dates.length * dateWidthPx;
         if (dates.length === 0 || eventsData.length === 0) {
             return {
@@ -224,7 +276,7 @@ export function useTimelineEvents(
                     dateIndex: idx, rowHeight: SLOT_ROW_HEIGHT, stackCount: 0, events: []
                 })),
                 allEvents: [], globalRowHeight: SLOT_ROW_HEIGHT, hiddenEventsInfoByDate: new Map(),
-                dateWidthPx, totalTimelineWidthPx
+                dateWidthPx, totalTimelineWidthPx, eventStamp: eventsData
             };
         }
 
@@ -243,7 +295,9 @@ export function useTimelineEvents(
                     isOverflowLeft, isOverflowRight
                 };
             }
-            const leftPx: number = (firstDateIndex * dateWidthPx) + (visibleStart - startMinutes) * pixelsPerMinute;
+            const hasVisibleFirstDateSegment: boolean = visibleStart < endMinutes;
+            const leftPx: number = ((firstDateIndex + (hasVisibleFirstDateSegment ? 0 : 1)) * dateWidthPx) +
+                (hasVisibleFirstDateSegment ? (visibleStart - startMinutes) * pixelsPerMinute : 0);
             let widthPx: number = 0;
             if (numSpannedDates === 1) {
                 widthPx = (visibleEnd - visibleStart) * pixelsPerMinute;
@@ -254,8 +308,7 @@ export function useTimelineEvents(
                 widthPx = firstDateWidth + intermediateDatesWidth + lastDateWidth;
             }
             return {
-                leftPx: Math.max(firstDateIndex * dateWidthPx, leftPx), widthPx: Math.max(0, widthPx),
-                isOverflowLeft, isOverflowRight
+                leftPx: Math.max(firstDateIndex * dateWidthPx, leftPx), widthPx: Math.max(0, widthPx), isOverflowLeft, isOverflowRight
             };
         };
 
@@ -296,6 +349,9 @@ export function useTimelineEvents(
                 : (event.isBlock ? 0 : EVENT_GAP + positionIndex * (eventHeight + EVENT_GAP));
             const timeDisplay: string = options?.timeDisplay ?? DateService.formatTimeDisplay(event, locale, timeFormat);
             const eventClasses: string[] = EventService.getEventClassNames(event);
+            if (event.isAllDay) {
+                eventClasses.push(`${CSS_CLASSES.ALL_DAY_APPOINTMENT}`);
+            }
             const processedEvent: TimelineProcessedEvent = {
                 event, startDate: eventStart, endDate: eventEnd, positionIndex, totalSegments,
                 ...(options?.isFirstDay !== undefined ? { isFirstDay: options.isFirstDay } : {}),
@@ -322,8 +378,12 @@ export function useTimelineEvents(
             const eventStart: Date = event.startTime;
             const eventEnd: Date = event.endTime;
             if (!eventStart || !eventEnd) { return null; }
-            const { dayStart: firstDayMidnight } = getDayBounds(dates[firstDateIndex as number]);
-            const { dayEnd: lastDayEnd } = getDayBounds(dates[lastDateIndex as number]);
+            // Month axis (Timeline year, T-030): span bounds are whole months.
+            const boundsOf: (index: number) => { dayStart: Date; dayEnd: Date } = (index: number): {
+                dayStart: Date; dayEnd: Date
+            } => (viewType === 'TimelineYear' ? getMonthBounds(dates[index as number]) : getDayBounds(dates[index as number]));
+            const { dayStart: firstDayMidnight } = boundsOf(firstDateIndex);
+            const { dayEnd: lastDayEnd } = boundsOf(lastDateIndex);
             const { startMins, endMins } = getClampedEventMinutesInRange(
                 eventStart, eventEnd, firstDayMidnight, lastDayEnd
             );
@@ -368,7 +428,10 @@ export function useTimelineEvents(
             const eventStart: Date = event.startTime;
             const eventEnd: Date = event.endTime;
             if (!eventStart || !eventEnd) { return null; }
-            const { dayStart, dayEnd } = getDayBounds(date);
+            // Month axis (Timeline year, T-030): the cell is a whole month, so the segment covers the month and a
+            // timed block covering any part of it shows the block indicator.
+            const isMonthAxis: boolean = viewType === 'TimelineYear';
+            const { dayStart, dayEnd } = isMonthAxis ? getMonthBounds(date) : getDayBounds(date);
             const { startMins, endMins } = getClampedEventMinutesInRange(eventStart, eventEnd, dayStart, dayEnd);
             const { leftPx, widthPx, isVisibleOnDate, isOverflowLeft, isOverflowRight } =
                 calculateSingleDayGeometry(dateIndex, startMins, endMins);
@@ -387,7 +450,7 @@ export function useTimelineEvents(
             buildMultiDayEventForRender, buildAllDayEventForRender, buildMultiDayAllDayEventForRender, buildSingleDayEventForRender
         };
         const { multiDayEventMap, singleDayEventsPerDate, allDayEventsPerDate } =
-            groupTimelineEventsByDate(eventsData, dates, isMonthView);
+            groupTimelineEventsByDate(eventsData, dates, isMonthView, viewType === 'TimelineYear');
         const multiDayPositionCache: Map<string, number> = new Map();
         const buildTimelineEventRow: (dateIndex: number, date: Date) =>
         TimelineEventRow = (dateIndex: number, date: Date): TimelineEventRow => {
@@ -417,11 +480,11 @@ export function useTimelineEvents(
                 }
             }
             let hiddenEventsInfo: { count: number; } | undefined;
-            if (!rowAutoHeight && processedEvents.length > effectiveMaxEventsStack) {
+            if (!rowAutoHeight) {
                 const hiddenCount: number = processedEvents.filter(
                     (event: TimelineProcessedEvent) => event.positionIndex >= effectiveMaxEventsStack
                 ).length;
-                hiddenEventsInfo = { count: hiddenCount };
+                hiddenEventsInfo = hiddenCount > 0 ? { count: hiddenCount } : undefined;
             }
             const maxEventsPerRow: number = rowAutoHeight
                 ? maxPosition + 1
@@ -477,13 +540,18 @@ export function useTimelineEvents(
         }
 
         return {
-            rows, allEvents, globalRowHeight, hiddenEventsInfoByDate, dateWidthPx, totalTimelineWidthPx
+            rows, allEvents, globalRowHeight, hiddenEventsInfoByDate, dateWidthPx, totalTimelineWidthPx,
+            eventStamp: eventsData
         };
     }, [
         renderDates, eventsData, startHour, endHour, timeFormat, locale,
         eventHeight, isRtl, rowAutoHeight, effectiveMaxEventsStack,
-        viewType, timeScale, headerRows, timeSlots, getString, sourceTopPxOverride, effectiveIgnoreWhitespace
+        viewType, timeScale, headerRows, timeSlots, getString, sourceTopPxOverride, effectiveIgnoreWhitespace,
+        cachedResult
     ]);
+
+    const { rows, allEvents, globalRowHeight, hiddenEventsInfoByDate, dateWidthPx, totalTimelineWidthPx, eventStamp } =
+        memoizedResult;
 
     const getAllEventsForDate: (
         dateKey: string, _resourceLeaf?: ResourceLevel, startDate?: Date, endDate?: Date
@@ -502,7 +570,7 @@ export function useTimelineEvents(
 
     return {
         rows, allEvents, globalRowHeight, hiddenEventsInfoByDate, getAllEventsForDate,
-        dateWidthPx, totalTimelineWidthPx
+        dateWidthPx, totalTimelineWidthPx, eventStamp
     };
 }
 

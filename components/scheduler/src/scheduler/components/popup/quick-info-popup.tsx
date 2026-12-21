@@ -77,10 +77,10 @@ export interface PopupWrapperProps {
 export const PopupWrapper: FC<PopupWrapperProps> = (
     { visible, target, schedulerElement, popupAlign, anchorAlign, onClose, onOpen, children, adaptive }: PopupWrapperProps
 ) => {
+    const { dir } = useProviderContext();
     if (!visible || !target) {
         return null;
     }
-    const { dir } = useProviderContext();
 
     if (Browser.isDevice && adaptive) {
         return createPortal(
@@ -181,7 +181,13 @@ export interface IQuickInfoPopup extends ISchedulerPopupBase {
     /**
      * Handle cell click to show popup
      */
-    handleCellClick: (data: SchedulerCellClickEvent, element: HTMLElement) => void;
+    handleCellClick: (data: SchedulerCellClickEvent, element: HTMLElement, isDragCreate?: boolean) => void;
+
+    /**
+     * Whether a scroll event of the given scroller leaves the offsets the drag-created popup opened at unchanged.
+     * Such an event was queued before the popup opened and does not move the content under it.
+     */
+    isStaleScroll: (scroller: HTMLElement) => boolean;
 
     /**
      * Handle event click to show popup
@@ -224,6 +230,8 @@ forwardRef<IQuickInfoPopup, QuickInfoPopupProps>((props: QuickInfoPopupProps,  r
     const [anchorAlign, setAnchorAlign] = useState<AlignmentPoint>({ horizontal: 'right', vertical: 'top' });
     const [shouldFocus, setShouldFocus] = useState(false);
 
+    // Scroll offsets at the moment a drag-created popup opened; null for every other popup.
+    const dragCreateScrollBaseline: RefObject<{ top: number; left: number } | null> = useRef<{ top: number; left: number } | null>(null);
     const textBoxRef: RefObject<ITextBox> = useRef<ITextBox>(null);
     const editRef: RefObject<IButton> = useRef<IButton>(null);
 
@@ -237,10 +245,13 @@ forwardRef<IQuickInfoPopup, QuickInfoPopupProps>((props: QuickInfoPopupProps,  r
         handleClose,
         closeAllPopups,
         handleRef
-    } = usePopup(onClose);
+    } = usePopup(undefined, undefined, onClose);
 
     const { locale } = useProviderContext();
     useOutsideClick(popupElement, visible, handleClose);
+    useEffect(() => {
+        if (!visible) { dragCreateScrollBaseline.current = null; }
+    }, [visible]);
     const { getString: getSchedulerString } = useSchedulerLocalization(locale || 'en-US');
     const { getString: getRecurrenceString } = useRecurrenceEditorLocalization(locale || 'en-US');
     const localeObj: IL10n = useMemo(() => ({ getConstant: (key: string) => getRecurrenceString(key) } as IL10n), [getRecurrenceString]);
@@ -258,10 +269,15 @@ forwardRef<IQuickInfoPopup, QuickInfoPopupProps>((props: QuickInfoPopupProps,  r
 
     useImperativeHandle(ref, () => ({
         ...createBaseImperativeHandle(setVisible, popupElement),
-        handleCellClick: (cellData: SchedulerCellClickEvent, element: HTMLElement) => {
-            if (!showQuickInfoPopup) {
+        // Hiding an open popup closes it through handleClose, so every dismissal (scroll, API, clipboard) reaches onClose.
+        hide: () => { if (visible) { handleClose(); } },
+        handleCellClick: (cellData: SchedulerCellClickEvent, element: HTMLElement, isDragCreate?: boolean) => {
+            // Drag-to-create routes on the user-configured showQuickInfoPopup, which inline editing turns off for clicks.
+            if (!showQuickInfoPopup && !isDragCreate) {
                 return;
             }
+            const scroller: HTMLElement | null = isDragCreate ? element.closest<HTMLElement>(`.${CSS_CLASSES.MAIN_SCROLL_CONTAINER}`) : null;
+            dragCreateScrollBaseline.current = scroller ? { top: scroller.scrollTop, left: scroller.scrollLeft } : null;
             setCellData(cellData);
             setTarget(element);
             setPopupType('cell');
@@ -273,10 +289,15 @@ forwardRef<IQuickInfoPopup, QuickInfoPopupProps>((props: QuickInfoPopupProps,  r
             cellPopupClick();
             setVisible(true);
         },
+        isStaleScroll: (scroller: HTMLElement): boolean => {
+            const baseline: { top: number; left: number } | null = dragCreateScrollBaseline.current;
+            return !!baseline && scroller.scrollTop === baseline.top && scroller.scrollLeft === baseline.left;
+        },
         handleEventClick: (eventData: EventModel, element: HTMLElement) => {
             if (!showQuickInfoPopup) {
                 return;
             }
+            dragCreateScrollBaseline.current = null;
             setEventData(eventData);
             setTarget(element);
             setPopupType('event');
@@ -575,6 +596,7 @@ forwardRef<IQuickInfoPopup, QuickInfoPopupProps>((props: QuickInfoPopupProps,  r
                     </Button>
                     <Button
                         className={CSS_CLASSES.SAVE_EVENT}
+                        disabled={!eventSettings?.allowAdding}
                         onClick={handleSave}
                         onKeyDown={createKeyDownHandler(handleSave)}
                         color={Color.Primary}
@@ -675,7 +697,7 @@ forwardRef<IQuickInfoPopup, QuickInfoPopupProps>((props: QuickInfoPopupProps,  r
                     <Button
                         ref={editRef}
                         className={CSS_CLASSES.EDIT_EVENT}
-                        disabled={!!eventData?.isReadonly || readOnly}
+                        disabled={!!eventData?.isReadonly || readOnly || !eventSettings?.allowEditing}
                         onClick={handleEdit}
                         onKeyDown={createKeyDownHandler(handleEdit)}
                         color={Color.Primary}
@@ -685,7 +707,7 @@ forwardRef<IQuickInfoPopup, QuickInfoPopupProps>((props: QuickInfoPopupProps,  r
                     </Button>
                     <Button
                         className={CSS_CLASSES.DELETE_EVENT}
-                        disabled={!!eventData?.isReadonly || readOnly}
+                        disabled={!!eventData?.isReadonly || readOnly || !eventSettings?.allowDeleting}
                         onClick={openDeleteConfirmation}
                         onKeyDown={createKeyDownHandler(openDeleteConfirmation)}
                         color={Color.Primary}

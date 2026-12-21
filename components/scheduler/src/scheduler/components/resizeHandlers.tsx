@@ -58,11 +58,10 @@ const Handler: ({ dir, resizeStart, showResizeHandle }: { dir: Position;
     );
 };
 
-export const ResizeHandlers: NamedExoticComponent<ResizeHandlersProps> =
+const ResizeHandlersContent: NamedExoticComponent<ResizeHandlersProps> =
     memo(({ isVertical = false, data, children,
         hasPrevious, hasNext }: ResizeHandlersProps): JSX.Element => {
         const { eventResize } = useSchedulerPropsContext();
-        if (!eventResize) { return <>{children}</>; }
         const { resizeStart: effective } = useResize(data);
         const wrapRef: React.RefObject<HTMLElement> = useRef<HTMLDivElement>(null);
         const eventRef: React.RefObject<HTMLElement> = useRef<HTMLElement>(null);
@@ -135,6 +134,15 @@ export const ResizeHandlers: NamedExoticComponent<ResizeHandlersProps> =
                 )}
             </div>
         );
+    });
+
+ResizeHandlersContent.displayName = 'ResizeHandlersContent';
+
+export const ResizeHandlers: NamedExoticComponent<ResizeHandlersProps> =
+    memo((props: ResizeHandlersProps): JSX.Element => {
+        const { eventResize } = useSchedulerPropsContext();
+        if (!eventResize) { return <>{props.children}</>; }
+        return <ResizeHandlersContent {...props} />;
     });
 
 ResizeHandlers.displayName = 'ResizeHandlers';

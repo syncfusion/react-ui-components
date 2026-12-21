@@ -550,6 +550,15 @@ forwardRef<ITooltip, TooltipProps>((props: TooltipComponentProps, ref: Ref<ITool
         };
     }, []);
 
+    useLayoutEffect(() => {
+        if (!isPopupOpen || !tooltipEle.current?.element || !targetRef.current) {
+            return;
+        }
+        const popupEl: HTMLElement = tooltipEle.current.element;
+        void popupEl.offsetWidth;
+        reposition(targetRef.current as HTMLElement);
+    }, [isPopupOpen]);
+
     useImperativeHandle(ref, () => ({
         ...propsRef as ITooltip,
         animation: animation as TooltipAnimationOptions,
@@ -679,8 +688,9 @@ forwardRef<ITooltip, TooltipProps>((props: TooltipComponentProps, ref: Ref<ITool
         elePos.left = elePos.left / scalingFactors.x;
         elePos.top = elePos.top / scalingFactors.y;
         if (!isBodyContainer.current && containerElement.current) {
-            elePos.left -= (window.scrollX * 2);
-            elePos.top -= (window.scrollY * 2);
+            const containerRect: DOMRect = (containerElement.current as HTMLElement).getBoundingClientRect();
+            elePos.left -= (containerRect.left + window.scrollX - (containerElement.current as HTMLElement).scrollLeft);
+            elePos.top -= (containerRect.top + window.scrollY - (containerElement.current as HTMLElement).scrollTop);
         }
         if (tooltipEle.current && tooltipEle.current.element) {
             tooltipEle.current.element.style.display = '';
@@ -691,7 +701,10 @@ forwardRef<ITooltip, TooltipProps>((props: TooltipComponentProps, ref: Ref<ITool
         return elePos;
     };
 
-    const windowResize: () => void  = () => {
+    const windowResize: () => void = () => {
+        if (isHidden || !tooltipEle.current?.element || !targetRef.current) {
+            return;
+        }
         reposition(targetRef.current as HTMLElement);
     };
 
@@ -711,7 +724,7 @@ forwardRef<ITooltip, TooltipProps>((props: TooltipComponentProps, ref: Ref<ITool
 
     const openPopupHandler: () => void = useCallback(() => {
         isPopupOpenedRef.current = true;
-        if (!followCursor) {
+        if (!followCursor && targetRef.current) {
             reposition(targetRef.current as HTMLElement);
         }
     }, [followCursor, reposition]);
@@ -1057,8 +1070,14 @@ forwardRef<ITooltip, TooltipProps>((props: TooltipComponentProps, ref: Ref<ITool
                 addDescribedBy(target, TooltipStyle?.id as string);
                 const currentTooltipEle: RefObject<HTMLElement> = createRef<HTMLElement>() as RefObject<HTMLElement>;
                 currentTooltipEle.current = tooltipEle.current?.element as HTMLElement;
-                AnimationInstance.stop(currentTooltipEle.current);
-                reposition(target);
+                if (currentTooltipEle.current) {
+                    AnimationInstance.stop(currentTooltipEle.current);
+                }
+                const wasAlreadyMounted: boolean = !!tooltipEle.current?.element &&
+                    (tooltipEle.current.element as HTMLElement).children.length > 0;
+                if (wasAlreadyMounted) {
+                    reposition(target);
+                }
                 tooltipAfterRender(target, e, showAnimation);
             }
         }
@@ -1145,7 +1164,7 @@ forwardRef<ITooltip, TooltipProps>((props: TooltipComponentProps, ref: Ref<ITool
             vertical: tooltipPosition.current.y as string
         };
         const collideTarget: RefObject<HTMLElement> | null = checkCollideTarget();
-        const affectedPos: string[] = getCollisions(tooltipEle.current?.element as HTMLElement, collideTarget ? collideTarget.current : null, sticky &&  position.indexOf('Right') >= 0 ? (stickyElementRef.current as HTMLElement).offsetWidth + x : x , y);
+        const affectedPos: string[] = getCollisions(tooltipEle.current?.element as HTMLElement, collideTarget ? collideTarget.current : null, sticky &&  position.indexOf('Right') >= 0 ? (stickyElementRef.current as HTMLElement).offsetWidth + x : x , y, !!collideTarget);
         if (affectedPos.length > 0) {
             elePos.horizontal = affectedPos.indexOf('left') >= 0 ? 'Right' : affectedPos.indexOf('right') >= 0 ? 'Left' :
                 tooltipPosition.current.x as string;
@@ -1157,12 +1176,7 @@ forwardRef<ITooltip, TooltipProps>((props: TooltipComponentProps, ref: Ref<ITool
 
     const calculateElementPosition: (pos: OffsetPosition, offsetPos: OffsetPosition) => Array<number> =
     (pos: OffsetPosition, offsetPos: OffsetPosition): Array<number> => {
-        return [isBodyContainer.current ? pos.left + offsetPos.left :
-            (pos.left - ((containerElement.current as HTMLElement).getBoundingClientRect() as DOMRect).left) +
-      offsetPos.left + window.pageXOffset + (containerElement.current as HTMLElement).scrollLeft,
-        isBodyContainer.current ? pos.top + offsetPos.top :
-            (pos.top - ((containerElement.current as HTMLElement).getBoundingClientRect() as DOMRect).top) +
-      offsetPos.top + window.pageYOffset + (containerElement.current as HTMLElement).scrollTop];
+        return [pos.left + offsetPos.left, pos.top + offsetPos.top];
     };
 
     const collisionFlipFit: (target: HTMLElement, x: number, y: number) => OffsetPosition =
@@ -1196,7 +1210,7 @@ forwardRef<ITooltip, TooltipProps>((props: TooltipComponentProps, ref: Ref<ITool
         const eleOffset: OffsetPosition = { left: elePos.left, top: elePos.top };
         const collideTarget: RefObject<HTMLElement> | null = checkCollideTarget();
         const updatedPosition: OffsetPosition = isBodyContainer.current ? fit(tooltipEle.current?.element as HTMLElement, collideTarget ?
-            collideTarget.current : null, eleOffset, { X: true, Y: windowCollision }) as OffsetPosition : eleOffset;
+            collideTarget.current : null, eleOffset, { X: true, Y: windowCollision }, !!collideTarget) as OffsetPosition : eleOffset;
         if (arrow && arrowElementRef.current != null && (newPos.indexOf('Bottom') === 0 || newPos.indexOf('Top') === 0)) {
             let arrowLeft: number = parseInt(arrowElementRef.current.style.left, 10) - (updatedPosition.left - elePos.left);
             if (arrowLeft < 0) {

@@ -33,7 +33,7 @@ export type CustomFormulaFunction = (params: CustomFormulaArgs) => FormulaValue;
 /**
  * Stable error values produced by formula evaluation.
  */
-export type FormulaErrorCode = '#INVALID_REFERENCE' | '#CIRCREF!' | '#PARSE!' | '#NAME?';
+export type FormulaErrorCode = '#VALUE!' | '#DIV/0!' | '#ERROR!' | '#INVALID_REFERENCE' | '#CIRCREF!' | '#PARSE!' | '#NAME?';
 
 /**
  * Values exposed by formula projections.
@@ -85,6 +85,8 @@ export interface FormulaProjection {
     formula: string;
     value: FormulaValue;
     references: string[];
+    /** Error token only when formula evaluation failed. */
+    error?: FormulaErrorCode;
 }
 
 /**
@@ -122,6 +124,15 @@ export interface FormulaModuleResult<T = unknown> {
     getFormulaValue: (rowKey: string | number, field: string) => FormulaValue | undefined;
     getCellValue: (reference: string) => FormulaValue | undefined;
     getRangeValues: (startReference: string, endReference: string) => FormulaValue[];
+    /**
+     * Evaluates an in-progress formula without mutating datasource values or calculated projections.
+     *
+     * @param {string | number | undefined} rowKey - Stable primary-key value for the edited row.
+     * @param {string} field - Formula-enabled field being edited.
+     * @param {string} formula - Internal formula expression to evaluate.
+     * @returns {FormulaErrorCode | undefined} Formula error code, or undefined for valid, empty, or disabled formulas.
+     */
+    previewFormula: (rowKey: string | number | undefined, field: string, formula: string) => FormulaErrorCode | undefined;
     getActualColIndex: (colIndex: number) => number;
 }
 

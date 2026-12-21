@@ -1,6 +1,6 @@
 import { useCallback, useMemo, type KeyboardEvent, type FocusEvent, type MouseEvent } from 'react';
 import { T } from '../../drop-down-list/types';
-import { compareTextWithCaseOption, getLastItemData, getTextValueField, normalizeRemoteData, updateItemData } from '../utils';
+import { compareTextWithCaseOption, compareItemData, getLastItemData, getTextValueField, normalizeRemoteData, updateItemData } from '../utils';
 import { DataManager, Query } from '@syncfusion/react-data';
 import { useDropdownKeyboard } from './useDropdownKeyboard';
 import { UseDropdownKeyboardProps, UseDropdownProps, UseDropdownReturn } from './hook-types';
@@ -22,7 +22,7 @@ export const useDropdown: (props: UseDropdownProps) => UseDropdownReturn = (prop
     const keyboardCommitIfCustom: (evt?: KeyboardEvent<HTMLElement> | FocusEvent<HTMLElement> | MouseEvent<Element>,
         allowCustomVal?: boolean) => void = (evt?: KeyboardEvent<HTMLElement> | FocusEvent<HTMLElement> |
     MouseEvent<Element>, allowCustomVal: boolean = true) => {
-        commitIfCustom(evt, allowCustomVal);
+        commitIfCustom(evt, allowCustomVal, true);
     };
 
     const prefetchIfNeeded: () => Promise<T[] | null> = useCallback(async (): Promise<T[] | null> => {
@@ -76,18 +76,40 @@ export const useDropdown: (props: UseDropdownProps) => UseDropdownReturn = (prop
         setTypeAheadMatchedItem, isCustomElemFocused } = useDropdownKeyboard(dropdownKeyboardProps);
 
     const commitIfCustom: (evt?: KeyboardEvent<HTMLElement> | FocusEvent<HTMLElement> | MouseEvent<Element>,
-        allowCustomVal?: boolean) => void = useCallback((evt?: KeyboardEvent<HTMLElement> | FocusEvent<HTMLElement> |
-    MouseEvent<Element>, allowCustomVal: boolean = true) => {
+        allowCustomVal?: boolean, isEnterKey?: boolean) => void = useCallback((evt?: KeyboardEvent<HTMLElement> | FocusEvent<HTMLElement> |
+    MouseEvent<Element>, allowCustomVal: boolean = true, isEnterKey: boolean = false) => {
         const text: string = inputElementRef.current ? inputElementRef.current.value : (textValue ?? '');
         if (!text) { return; }
         const filteredData: T[] = popupListData;
         const candidateItems: T[] =
                 Array.isArray(filteredData) && filteredData.length > 0
                     ? (filteredData) : (listData?.map((li: ListItemData) => li.item) ?? []);
-        const isTextMatchInItems: T | undefined = candidateItems.find((it: T) => {
-            const itemText: string = String(getTextValueField(it, 'text', resolvedFields) ?? '');
-            return compareTextWithCaseOption(itemText, text, Boolean(ignoreCase));
-        });
+        const disabledItemsArray: T[] = Array.from(computedDisabledItems);
+        const isItemDisabled: (item: T) => boolean = (item: T): boolean => {
+            return disabledItemsArray.some((disabledItem: T) =>
+                compareItemData(disabledItem, item));
+        };
+        const searchText: string = ignoreCase ? text.toLowerCase() : text;
+        let isTextMatchInItems: T | undefined;
+        const shouldUsePrefixMatch: boolean = Boolean(filterable) && Boolean(isEnterKey) && !customValue;
+        if (shouldUsePrefixMatch && candidateItems.length > 0) {
+            isTextMatchInItems = candidateItems.find((item: T) => {
+                if (isItemDisabled(item)) {
+                    return false;
+                }
+                const itemText: string = String(getTextValueField(item, 'text', resolvedFields) ?? '');
+                const compareText: string = ignoreCase ? itemText.toLowerCase() : itemText;
+                return compareText.startsWith(searchText);
+            });
+        } else {
+            isTextMatchInItems = candidateItems.find((it: T) => {
+                if (isItemDisabled(it)) {
+                    return false;
+                }
+                const itemText: string = String(getTextValueField(it, 'text', resolvedFields) ?? '');
+                return compareTextWithCaseOption(itemText, text, Boolean(ignoreCase));
+            });
+        }
         let currentDropdownValue: T | null = null;
         let currentItemData: T | null = null;
         let currentText: string = '';
@@ -132,12 +154,12 @@ export const useDropdown: (props: UseDropdownProps) => UseDropdownReturn = (prop
     }, [customValue, inputElementRef, textValue, popupListData, listData, resolvedFields, setDropdownValue,
         autofill, setItemData, setTextValue, onCustomValueSelect, onChange, itemData, hidePopup, isPopupOpen,
         setTypeAheadMatchedItem, spanClickable, multiSelectable, dropdownValue, closeOnSelect, maximumSelectionLength,
-        addTagOnBlur, ignoreCase]);
+        addTagOnBlur, ignoreCase, filterable, computedDisabledItems]);
 
     const onKeyHandler: (e: KeyboardEvent<HTMLSpanElement>) => void = useCallback((e: KeyboardEvent<HTMLSpanElement>) => {
         if (!spanClickable) {
             if ((!multiSelectable || isCustomElemFocused) && e.key === 'Enter' && textValue && (!itemData || itemData.length === 0) && !typeAheadMatchedItem) {
-                commitIfCustom(e);
+                commitIfCustom(e, true, true);
                 e.preventDefault();
                 e.stopPropagation();
                 return;

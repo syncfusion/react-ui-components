@@ -16,12 +16,13 @@ import type { TreeSelectionEvent, TreeItemTemplateContext } from '@syncfusion/re
 
 interface PivotMemberFilterProps {
     caption: string; options: PivotMemberOption[]; allKeys: string[]; selectedKeys?: string[];
-    anchor?: HTMLElement; locale?: string; enableRtl?: boolean;
+    anchor?: HTMLElement; target?: HTMLElement; locale?: string; enableRtl?: boolean;
     onApply(keys: string[] | undefined): void; onClose(): void;
 }
 
 /**
  * A source-member popup. Search and checkbox changes remain local until Apply.
+ * Dialog target is the captured `.sf-pivot-view` so the host stays inside the owning pivot surface.
  *
  * @param {*} root0 - root0.
  * @param {*} root0.caption - root0.caption.
@@ -29,6 +30,7 @@ interface PivotMemberFilterProps {
  * @param {*} root0.allKeys - root0.allKeys.
  * @param {*} root0.selectedKeys - root0.selectedKeys.
  * @param {*} root0.anchor - root0.anchor.
+ * @param {*} root0.target - root0.target.
  * @param {*} root0.locale - root0.locale.
  * @param {*} root0.enableRtl - root0.enableRtl.
  * @param {*} root0.onApply - root0.onApply.
@@ -36,7 +38,7 @@ interface PivotMemberFilterProps {
  * @returns {*} Result.
  */
 export function PivotMemberFilter(
-    {caption, options, allKeys, selectedKeys, anchor, locale, enableRtl, onApply, onClose}: PivotMemberFilterProps
+    {caption, options, allKeys, selectedKeys, anchor, target, locale, enableRtl, onApply, onClose}: PivotMemberFilterProps
 ): ReactElement {
     const searchId: string = useId();
     const localization: IL10n = useMemo(() => createPivotLocalization(locale), [locale]);
@@ -46,15 +48,8 @@ export function PivotMemberFilter(
     const dirty: RefObject<boolean> = useRef(false);
     const treeRef: RefObject<ITreeView> = useRef<ITreeView>(null);
     const domainKey: string = JSON.stringify(allKeys);
-    const dialogTarget: HTMLElement | null = anchor?.closest('.sf-pivot-view') as HTMLElement | null;
-    const [position] = useState(() => {
-        const rect: DOMRect = anchor?.getBoundingClientRect();
-        const targetRect: DOMRect | undefined = dialogTarget?.getBoundingClientRect();
-        const targetWidth: number = dialogTarget?.clientWidth || window.innerWidth;
-        const targetHeight: number = dialogTarget?.clientHeight || window.innerHeight;
-        return {left: Math.max(8, Math.min((rect?.left || 8) - (targetRect?.left || 0), targetWidth - 312)),
-            top: Math.max(8, Math.min((rect?.bottom || 8) - (targetRect?.top || 0), targetHeight - 450))};
-    });
+    const dialogTarget: HTMLElement | undefined = target?.isConnected ? target :
+        anchor?.closest<HTMLElement>('.sf-pivot-view') || undefined;
     useEffect(() => {
         setSelected((previous: Set<string>) => new Set(allKeys.filter((key: string) =>
             previous.has(key) || (!dirty.current && selectedKeys === undefined))));
@@ -74,10 +69,10 @@ export function PivotMemberFilter(
         queueMicrotask(() => { if (anchor?.isConnected) { anchor.focus({preventScroll: true}); } });
     };
     const apply: (keys: string[] | undefined) => void = (keys: string[] | undefined): void => { onApply(keys); close(); };
-    return <Dialog open modal={false} target={dialogTarget ?? undefined} header={<span title={header}>{header}</span>} onClose={close}
+    return <Dialog open modal={false} target={dialogTarget ?? undefined}
+        header={<span title={header}>{header}</span>} onClose={close}
         className="sf-pivot-member-filter" dir={enableRtl ? 'rtl' : 'ltr'}
         animation={{effect: 'None', duration: 0, delay: 0}}
-        style={{width: 304, maxWidth: 'calc(100vw - 16px)', position: 'absolute', left: position.left, top: position.top, zIndex: 10000}}
         footer={<><Button size={'Small' as Size} disabled={noSelection} onClick={() => apply(undefined)}>{text('pivotClearMemberFilter')}</Button>
             <Button size={'Small' as Size} disabled={noSelection} onClick={close}>{text('pivotCancel')}</Button>
             <Button size={'Small' as Size} disabled={noSelection} onClick={() => apply(allKeys.filter((key: string) => selected.has(key)))}>{text('pivotApply')}</Button></>}>

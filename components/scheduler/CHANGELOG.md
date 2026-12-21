@@ -1,10 +1,56 @@
 # Changelog
 
+## 35.1.37 (2026-12-16)
+
+### Scheduler
+
+#### Features
+
+- **Drag Range Selection for Appointment Creation:** Added support for creating appointments by dragging across time slots or dates in the Scheduler. The selected range is previewed during the interaction, enabling users to quickly create appointments across supported views. Developers can customize the creation workflow using dedicated events and configuration options.
+
+#### Breaking Changes
+
+- Removed the `onOpen`, `onClose`, and `onFilterTarget` properties from the Scheduler's `eventTooltip` public API. Use the `onTooltipOpen` callback instead.
+
+## 35.2.16 (2026-12-01)
+
+### Scheduler
+
+#### Features
+
+- **Vertical view virtual scrolling:** Day, Week, Work Week, and Month views now support virtual scrolling for grouped resources, improving performance when working with large resource collections. Resource columns and appointments can be loaded on demand as users scroll, reducing initial load time and memory usage.
+
+- **Timeline Year view:** Added a new Timeline Year view for displaying schedules across months and years in a timeline layout. It supports resource grouping, custom month and date templates, configurable year ranges, virtual scrolling, lazy loading, and event management capabilities including drag-and-drop, resizing, and recurring events.
+
+- **Year view:** Added a new Year view that provides a compact overview of schedules across an entire year or a configurable range of months. It supports appointment display, recurring events, year-based navigation, custom month templates, and working day customization.
+
+- **Clipboard support:** Added support for copying, cutting, and pasting appointments using keyboard shortcuts. Users can duplicate or move events within the Scheduler, customize paste behaviour, handle recurring events during paste operations, and intercept clipboard actions through dedicated events.
+
+## 35.2.12 (2026-11-18)
+
+### Scheduler
+
+#### Features
+
+- **Timeline view virtual scrolling:** Timeline views now support virtual scrolling for grouped resources, improving performance when working with large resource collections. Resource rows and appointments can be loaded on demand as users scroll, reducing initial load time and memory usage.
+
+- **Minimum and maximum date restriction:** Added support for limiting the Scheduler to a specific date range. Dates outside the allowed range are disabled, navigation is restricted, appointments outside the range are hidden, and scheduling actions beyond the range are prevented.
+
+- **Inline editing:** Added support for creating and editing appointment subjects directly within the Scheduler. Users can create appointments from cells and rename existing appointments without opening the editor dialog.
+
+- **Resource header tooltip:** Added support for displaying custom tooltips on resource headers, making it easier to show additional resource information when hovering over a resource.
+
+- **Resource-specific work hours:** Added support for defining working hours for individual resources. In grouped views, work-hour highlighting is displayed based on each resource's configured schedule.
+
+- **Time and resource drag restriction:** Added support for restricting event drag-and-drop actions. Events can be limited to changing only their time, only their resource assignment, or prevented from being moved altogether.
+
 ## 35.1.37 (2026-09-29)
 
 ### Scheduler
 
 #### Features
+
+- **Production ready:** The Pure React Scheduler component is now ready for production.
 
 - **Timeline views:** Timeline views are supported in the Scheduler. They display a horizontally scrollable layout in day, week, work week, and month views. They help present appointments in a continuous time range with support for visible time-period customization, time intervals, working days and hours, automatic row heights, header rows, custom templates, drag-and-drop, and event resizing.
 

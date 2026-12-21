@@ -36,19 +36,16 @@ const INVALID_REFERENCE: FormulaErrorCode = '#INVALID_REFERENCE';
 const CIRCULAR_REFERENCE: FormulaErrorCode = '#CIRCREF!';
 const PARSE_ERROR: FormulaErrorCode = '#PARSE!';
 const NAME_ERROR: FormulaErrorCode = '#NAME?';
+const VALUE_ERROR: FormulaErrorCode = '#VALUE!';
+const DIVISION_BY_ZERO: FormulaErrorCode = '#DIV/0!';
+const GENERAL_ERROR: FormulaErrorCode = '#ERROR!';
 
 const builtInFunctions: Set<string> = new Set([
     'SUM', 'AVERAGE', 'COUNT', 'MIN', 'MAX', 'IF', 'ABS', 'ROUND', 'PRODUCT', 'CONCAT', 'CONCATENATE',
     'COUNTA', 'COUNTBLANK', 'COUNTIF', 'MEDIAN', 'SUMIF', 'RAN', 'RAND', 'RANDOM', 'TODAY', 'NOW', 'MOD', 'POWER', 'SQRT'
 ]);
 
-const isFormulaError: (value: FormulaValue) => value is FormulaErrorCode = (value: FormulaValue): value is FormulaErrorCode =>
-    value === INVALID_REFERENCE || value === CIRCULAR_REFERENCE || value === PARSE_ERROR || value === NAME_ERROR;
-
 const toNumber: (value: FormulaValue) => number = (value: FormulaValue): number => {
-    if (isFormulaError(value)) {
-        throw new Error(value);
-    }
     if (typeof value === 'number') {
         return value;
     }
@@ -64,7 +61,7 @@ const toNumber: (value: FormulaValue) => number = (value: FormulaValue): number 
             return parsedValue;
         }
     }
-    throw new Error(PARSE_ERROR);
+    throw new Error(VALUE_ERROR);
 };
 
 const columnIndexToLetter: (columnIndex: number) => string = (columnIndex: number): string => {
@@ -181,12 +178,6 @@ class FormulaParser<T> {
         }
         const operator: string = this.consume().value;
         const rightValue: FormulaValue = this.parseAdditive();
-        if (isFormulaError(leftValue)) {
-            throw new Error(leftValue);
-        }
-        if (isFormulaError(rightValue)) {
-            throw new Error(rightValue);
-        }
         if (operator === '=') {
             return leftValue === rightValue;
         }
@@ -217,7 +208,7 @@ class FormulaParser<T> {
             const operator: string = this.previous().value;
             const rightValue: FormulaValue = this.parseUnary();
             if (operator === '/' && toNumber(rightValue) === 0) {
-                throw new Error(PARSE_ERROR);
+                throw new Error(DIVISION_BY_ZERO);
             }
             value = operator === '*' ? toNumber(value) * toNumber(rightValue) : toNumber(value) / toNumber(rightValue);
         }
@@ -309,10 +300,6 @@ class FormulaParser<T> {
         const requireNumeric: () => number[] = (): number[] => values.map((value: FormulaValue) => toNumber(value));
         if (name === 'SUM') {
             return requireNumeric().reduce<number>((total: number, value: number) => total + value, 0);
-        }
-        const errorValue: FormulaValue | undefined = values.find((value: FormulaValue) => isFormulaError(value));
-        if (errorValue) {
-            throw new Error(errorValue);
         }
         if (name === 'CONCAT' || name === 'CONCATENATE') {
             requireCount(1);
@@ -434,10 +421,6 @@ class FormulaParser<T> {
         this.consume();
         const endReference: string = this.consume().value;
         const rangeValues: FormulaValue[] = this.context.getRangeValues(startReference, endReference);
-        if (rangeValues.some((value: FormulaValue) => isFormulaError(value))) {
-            const errorValue: FormulaValue | undefined = rangeValues.find((value: FormulaValue) => isFormulaError(value));
-            throw new Error(errorValue ?? INVALID_REFERENCE);
-        }
         return { value: rangeValues[0], rangeValues };
     }
 
@@ -447,9 +430,6 @@ class FormulaParser<T> {
     }
 
     private matchesCriteria(value: FormulaValue, criteria: FormulaValue): boolean {
-        if (isFormulaError(value) || isFormulaError(criteria)) {
-            throw new Error(PARSE_ERROR);
-        }
         const criteriaText: string = String(criteria);
         const match: RegExpMatchArray | null = criteriaText.match(/^(<=|>=|<>|=|<|>)(.*)$/);
         if (!match) {
@@ -812,6 +792,32 @@ class FormulaController<T> implements FormulaModuleResult<T> {
         return this.getProjection(rowKey, field)?.value;
     }
 
+    public previewFormula(rowKey: string | number | undefined, field: string, formula: string): FormulaErrorCode | undefined {
+        if (!this.formulaSettings.enabled || formula.trim() === '') {
+            return undefined;
+        }
+        if (rowKey === undefined || !this.columns.some((column: ColumnProps<T>) => column.field === field && column.allowFormula)) {
+            return INVALID_REFERENCE;
+        }
+        const rowIndex: number = this.findRowIndex(rowKey);
+        if (rowIndex < 0) {
+            return INVALID_REFERENCE;
+        }
+        const dependencyKey: string = `${String(rowKey)}:${field}`;
+        if (this.evaluationStack.has(dependencyKey)) {
+            return CIRCULAR_REFERENCE;
+        }
+        this.evaluationStack.add(dependencyKey);
+        try {
+            new FormulaParser(formula, this.createFormulaContext(rowIndex, rowKey, true), []).parse();
+            return undefined;
+        } catch (error) {
+            return this.getFormulaError(error);
+        } finally {
+            this.evaluationStack.delete(dependencyKey);
+        }
+    }
+
     public getCellValue(reference: string): FormulaValue | undefined {
         const parsed: ParsedFormulaReference = this.parseReference(reference);
         const column: ColumnProps<T> | undefined = this.columns[parsed.col];
@@ -836,57 +842,106 @@ class FormulaController<T> implements FormulaModuleResult<T> {
         return values;
     }
 
-    private evaluateFormula(rowIndex: number, field: string, formula: string): FormulaProjection {
+    private evaluateFormula(rowIndex: number, field: string, formula: string, previewMode: boolean = false): FormulaProjection {
         const rowKey: string | number | undefined = this.rowKeys.get(rowIndex);
         const identity: FormulaCellIdentity = { rowKey: rowKey ?? rowIndex, field };
         const cacheKey: string = this.getCacheKey(identity.rowKey, field);
         const dependencyKey: string = `${String(identity.rowKey)}:${field}`;
         const references: string[] = [];
         let value: FormulaValue;
+        let formulaError: FormulaErrorCode | undefined;
         if (this.evaluationStack.has(dependencyKey)) {
-            const circularProjection: FormulaProjection = { identity, formula, value: CIRCULAR_REFERENCE, references };
-            this.projections.set(cacheKey, circularProjection);
+            const circularProjection: FormulaProjection = { identity, formula, value: CIRCULAR_REFERENCE, references,
+                error: CIRCULAR_REFERENCE };
+            if (!previewMode) {
+                this.projections.set(cacheKey, circularProjection);
+            }
             return circularProjection;
         }
         if (this.evaluating.has(cacheKey)) {
-            const circularProjection: FormulaProjection = { identity, formula, value: CIRCULAR_REFERENCE, references };
-            this.projections.set(cacheKey, circularProjection);
+            const circularProjection: FormulaProjection = { identity, formula, value: CIRCULAR_REFERENCE, references,
+                error: CIRCULAR_REFERENCE };
+            if (!previewMode) {
+                this.projections.set(cacheKey, circularProjection);
+            }
             return circularProjection;
         }
         this.evaluating.add(cacheKey);
         this.evaluationStack.add(dependencyKey);
         try {
-            const context: FormulaContext<T> = {
-                rowKey: identity.rowKey,
-                currentRowIndex: rowIndex,
-                columns: this.columns,
-                rows: this.rows,
-                rowKeys: this.rowKeys,
-                resolveRowIndex: (rowReference: FormulaValue): number => this.resolveRowIndex(rowReference),
-                evaluateCell: (targetRowIndex: number, targetField: string): FormulaValue => {
-                    const targetValue: unknown = this.rows[targetRowIndex as number]?.[targetField as keyof T];
-                    if (typeof targetValue === 'string' && targetValue.trim().startsWith('=')) {
-                        return this.evaluateFormula(targetRowIndex, targetField, targetValue).value;
-                    }
-                    return targetValue as FormulaValue;
-                },
-                getRangeValues: (startReference: string, endReference: string): FormulaValue[] =>
-                    this.getRangeValues(startReference, endReference),
-                customFunctions: Object.fromEntries(this.customFunctions.entries())
-            };
+            const context: FormulaContext<T> = this.createFormulaContext(rowIndex, identity.rowKey, previewMode);
             value = new FormulaParser(formula, context, references).parse();
         } catch (error) {
-            const errorCode: string = error instanceof Error ? error.message : String(error);
-            value = errorCode === INVALID_REFERENCE || errorCode === CIRCULAR_REFERENCE || errorCode === NAME_ERROR
-                ? errorCode
-                : PARSE_ERROR;
+            formulaError = this.getFormulaError(error);
+            value = formulaError;
         } finally {
             this.evaluating.delete(cacheKey);
             this.evaluationStack.delete(dependencyKey);
         }
-        const projection: FormulaProjection = { identity, formula, value, references };
-        this.projections.set(cacheKey, projection);
+        const projection: FormulaProjection = { identity, formula, value, references, ...(formulaError ? { error: formulaError } : {}) };
+        if (!previewMode) {
+            this.projections.set(cacheKey, projection);
+        }
         return projection;
+    }
+
+    private createFormulaContext(rowIndex: number, rowKey: string | number, previewMode: boolean = false): FormulaContext<T> {
+        return {
+            rowKey,
+            currentRowIndex: rowIndex,
+            columns: this.columns,
+            rows: this.rows,
+            rowKeys: this.rowKeys,
+            resolveRowIndex: (rowReference: FormulaValue): number => this.resolveRowIndex(rowReference),
+            evaluateCell: (targetRowIndex: number, targetField: string): FormulaValue => {
+                const targetValue: unknown = this.rows[targetRowIndex as number]?.[targetField as keyof T];
+                if (typeof targetValue === 'string' && targetValue.trim().startsWith('=')) {
+                    const projection: FormulaProjection = this.evaluateFormula(targetRowIndex, targetField, targetValue, previewMode);
+                    if (projection.error) {
+                        throw new Error(projection.error);
+                    }
+                    return projection.value;
+                }
+                return targetValue as FormulaValue;
+            },
+            getRangeValues: (startReference: string, endReference: string): FormulaValue[] =>
+                this.getRangeValuesForEvaluation(startReference, endReference, previewMode),
+            customFunctions: Object.fromEntries(this.customFunctions.entries())
+        };
+    }
+
+    private getRangeValuesForEvaluation(startReference: string, endReference: string, previewMode: boolean): FormulaValue[] {
+        const start: ParsedFormulaReference = this.parseReference(startReference);
+        const end: ParsedFormulaReference = this.parseReference(endReference);
+        const values: FormulaValue[] = [];
+        for (let rowIndex: number = Math.min(start.row, end.row); rowIndex <= Math.max(start.row, end.row); rowIndex++) {
+            for (let columnIndex: number = Math.min(start.col, end.col); columnIndex <= Math.max(start.col, end.col); columnIndex++) {
+                const column: ColumnProps<T> | undefined = this.columns[columnIndex as number];
+                const rowKey: string | number | undefined = this.rowKeys.get(rowIndex);
+                if (!column?.field || rowKey === undefined) {
+                    throw new Error(INVALID_REFERENCE);
+                }
+                const rawValue: unknown = this.rows[rowIndex as number]?.[column.field as keyof T];
+                if (typeof rawValue === 'string' && rawValue.trim().startsWith('=')) {
+                    const projection: FormulaProjection = this.evaluateFormula(rowIndex, column.field, rawValue, previewMode);
+                    if (projection.error) {
+                        throw new Error(projection.error);
+                    }
+                    values.push(projection.value);
+                } else {
+                    values.push(rawValue as FormulaValue);
+                }
+            }
+        }
+        return values;
+    }
+
+    private getFormulaError(error: unknown): FormulaErrorCode {
+        const errorCode: string = error instanceof Error ? error.message : String(error);
+        return errorCode === INVALID_REFERENCE || errorCode === CIRCULAR_REFERENCE || errorCode === NAME_ERROR ||
+            errorCode === VALUE_ERROR || errorCode === DIVISION_BY_ZERO || errorCode === PARSE_ERROR
+            ? errorCode
+            : GENERAL_ERROR;
     }
 
     private findRowIndex(rowKey: string | number): number {

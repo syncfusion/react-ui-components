@@ -82,10 +82,12 @@ export const useTabsOverflow: (options: UseTabsOverflowOptions) => UseTabsOverfl
                     sumKnown += s;
                     countKnown++;
                 } else if (previousSizes.has(value)) {
-                    const s: number = previousSizes.get(value)!;
-                    measured.set(value, s);
-                    sumKnown += s;
-                    countKnown++;
+                    const previousSize: number | undefined = previousSizes.get(value);
+                    if (previousSize !== undefined) {
+                        measured.set(value, previousSize);
+                        sumKnown += previousSize;
+                        countKnown++;
+                    }
                 }
             }
 

@@ -16,7 +16,7 @@ export const SIDEBAR_CLASSES: Record<string, string> = {
     RTL: 'sf-rtl'
 } as const;
 
-export const SIDEBAR_ZINDEX_BASE: number = 1000;
+export const SIDEBAR_ZINDEX_BASE: number = 101;
 export const SIDEBAR_ZINDEX_GAP: number = 1;
 
 export const SIDEBAR_DATA_ATTRS: Record<string, string> = {

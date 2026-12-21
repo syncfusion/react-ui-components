@@ -1,5 +1,5 @@
 import {
-    forwardRef, useRef, useImperativeHandle, useMemo, useEffect, Ref,
+    forwardRef, useRef, useImperativeHandle, useMemo, useEffect, useCallback, Ref, MutableRefObject,
     ForwardRefExoticComponent, RefAttributes, RefObject, useState, JSX, FC
 } from 'react';
 import { SchedulerContext } from './context/scheduler-context';
@@ -7,7 +7,7 @@ import { SchedulerRenderDatesContext } from './context/scheduler-render-dates-co
 import { SchedulerEventsContext } from './context/scheduler-events-context';
 import {
     EventModel, SchedulerCellClickEvent, SchedulerCellDetails, SchedulerProps, SchedulerTooltipProps,
-    SchedulerEditorProps
+    SchedulerEditorProps, HeaderTooltipTemplate
 } from './types/scheduler-types';
 import { CrudAction, AlertAction, EditAction } from './types/enums';
 import { defaultSchedulerProps } from './utils/default-props';
@@ -15,7 +15,7 @@ import { mergeSchedulerProps } from './utils/merge-utils';
 import { ViewService } from './services/ViewService';
 import { useScheduler } from './hooks/useScheduler';
 import { SchedulerToolbar } from './components/scheduler-toolbar';
-import { ActiveViewProps, ViewsInfo } from './types/internal-interface';
+import { ActiveViewProps, VerticalVirtualRegistry, ViewsInfo } from './types/internal-interface';
 import { usePopup } from './hooks/useQuickInfoPopup';
 import { useData } from './hooks/useData';
 import { QuickInfoPopup } from './components/popup/quick-info-popup';
@@ -23,25 +23,29 @@ import { MorePopup, IMorePopup } from './components/popup/more-popup';
 import { CSS_CLASSES } from './common/constants';
 import { useSchedulerLocalization } from './common/locale';
 import { useProviderContext, preRender, initializeTelemetry } from '@syncfusion/react-base';
-import useKeyboard from './hooks/useKeyboard';
 import { CloneEventProvider } from './context/clone-event-context';
+import { DragToCreate } from './components/drag-to-create';
 import { CloneEvent } from './components/clone-event';
 import ConfirmationDialog from './components/popup/confirmation-dialog';
 import SchedulerEditorPopup from './components/popup/editor-popup';
 import { useEditorPopup, UseEditorPopupResult } from './hooks/useEditorPopup';
 import { ConfirmationDialogState, useConfirmationDialog } from './hooks/useConfirmationDialog';
 import { SchedulerTooltip } from './components/scheduler-tooltip';
-import { getCellDetails, scrollToHour, scrollToWorkHour } from './utils/actions';
+import ResourceHeaderTooltip from './components/resource-header-tooltip';
+import { getCellDetails, getTimelineYearCellDetails, scrollToHour, scrollToTimelineYearDate, scrollToWorkHour } from './utils/actions';
 import { EventService } from './services/EventService';
+import { DateService } from './services/DateService';
 import { EditorProvider } from './context/scheduler-editor-popup-context';
 import { showRecurrenceAlert } from './utils/event-base';
 import { SchedulerPopupStateProvider } from './context/scheduler-popup-state-context';
+import { SchedulerInlineEditProvider } from './context/scheduler-inline-edit-context';
 import { ResourceGroupingProvider } from './context/resource-grouping-context';
 import { CompactViewHeader } from './components/compact-view-header';
 import { CompactViewSidebar } from './components/compact-view-sidebar';
+import { SchedulerRoot } from './components/scheduler-root';
 import { SchedulerHeaderRowsProvider } from './context/scheduler-header-rows-context';
 
-export interface IScheduler extends SchedulerProps {
+interface ISchedulerApi {
     /**
      * Adds the newly created event into the Scheduler dataSource.
      *
@@ -139,6 +143,8 @@ export interface IScheduler extends SchedulerProps {
     scrollTo(hour: string, date?: Date): void;
 }
 
+export interface IScheduler extends ISchedulerApi, SchedulerProps { }
+
 /**
  * The React Scheduler component that displays a list of events scheduled at specific dates and times, helping users plan and manage their schedule effectively.
  *
@@ -165,6 +171,8 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
             width,
             selectedDate,
             defaultSelectedDate,
+            minDate,
+            maxDate,
             view,
             defaultView,
             eventSettings,
@@ -188,6 +196,7 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
             rowAutoHeight,
             readOnly,
             showQuickInfoPopup,
+            inlineEditing,
             header,
             resourceHeader,
             quickInfo,
@@ -204,6 +213,10 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
             onDataChangeComplete,
             eventDrag,
             eventResize,
+            dragToCreate,
+            onDragCreateStart,
+            onDragCreating,
+            onDragCreateStop,
             onResizeStart,
             onResizing,
             onResizeStop,
@@ -225,12 +238,19 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
             timezoneDataSource,
             headerRows,
             onResourceChange,
+            onVirtualScrollStart,
+            onVirtualScrollStop,
+            clipboard,
+            onClipboardCopy,
+            onClipboardCut,
+            onClipboardPaste,
             ...rest
         } = mergeSchedulerProps(defaultSchedulerProps, props) as SchedulerProps;
 
         const schedulerElementRef: RefObject<HTMLDivElement> = useRef<HTMLDivElement>(null);
-        const schedulerRef: RefObject<IScheduler> = useRef<IScheduler>(null);
+        const schedulerRef: RefObject<ISchedulerApi> = useRef<ISchedulerApi>(null);
         const morePopupRef: RefObject<IMorePopup> = useRef<IMorePopup>(null);
+        const verticalVirtualRef: MutableRefObject<VerticalVirtualRegistry | null> = useRef<VerticalVirtualRegistry | null>(null);
 
         const confirmationDialog: {
             show: (config: Omit<ConfirmationDialogState, 'visible'>) => void;
@@ -257,6 +277,7 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
             onEventClick
         );
 
+        const dragCreateClosedRef: RefObject<(() => void) | null> = useRef<(() => void) | null>(null);
         const processedEventsRef: RefObject<EventModel[]> = useRef<EventModel[]>(null);
         const editorState: UseEditorPopupResult =
             useEditorPopup(
@@ -273,6 +294,15 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
             );
         const { open, data, originalData, action, onClose, onCellDoubleClickHandler, onEventDoubleClickHandler,
             onMoreDetails, onEditEvent } = editorState;
+        // Drag-to-create removes the range preview whenever the Quick Popup or the Editor closes.
+        const handlePopupClose: () => void = useCallback((): void => {
+            handleClose();
+            dragCreateClosedRef.current?.();
+        }, [handleClose]);
+        const handleEditorClose: () => void = useCallback((): void => {
+            onClose();
+            dragCreateClosedRef.current?.();
+        }, [onClose]);
 
         const viewComponents: ViewsInfo[] = useMemo((): ViewsInfo[] => {
             return ViewService.getViewsInfo(children, getString);
@@ -293,13 +323,18 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
             handleTodayClick,
             handleDateDropdownClick,
             handleCalendarChange,
-            renderCurrentView
+            setRenderDates,
+            renderCurrentView,
+            isPreviousDisabled,
+            isNextDisabled
         } = useScheduler({
             className,
             height,
             width,
             selectedDate,
             defaultSelectedDate,
+            minDate,
+            maxDate,
             view,
             defaultView,
             eventSettings,
@@ -324,6 +359,7 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
             quickInfo,
             eventOverlap,
             showQuickInfoPopup,
+            inlineEditing,
             header,
             keyboardNavigation,
             rowAutoHeight,
@@ -342,6 +378,10 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
             onDataChangeComplete,
             eventDrag,
             eventResize,
+            dragToCreate,
+            onDragCreateStart,
+            onDragCreating,
+            onDragCreateStop,
             onResizeStart,
             onResizing,
             onResizeStop,
@@ -355,12 +395,21 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
             timezone,
             timezoneDataSource,
             headerRows,
-            onResourceChange
+            onResourceChange,
+            onVirtualScrollStart,
+            onVirtualScrollStop,
+            clipboard,
+            onClipboardCopy,
+            onClipboardCut,
+            onClipboardPaste
         });
 
         const {
             eventsData,
             eventsProcessed,
+            isDataLoading,
+            requestEventsForViewport,
+            requestEventsForDates,
             addEvent,
             deleteEvent,
             saveEvent
@@ -381,7 +430,7 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
                     return;
                 }
 
-                if (data && data?.element) {
+                if (data && data?.element && DateService.isDateWithinRange(data.startTime, activeViewProps.dateRange)) {
                     cellEditRef.current?.handleCellClick(data as SchedulerCellClickEvent, data?.element);
                 }
             };
@@ -389,7 +438,10 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
         const openEditor: (action: EditAction, data: EventModel | SchedulerCellDetails) => void =
             (action: EditAction, data: SchedulerCellDetails | EventModel) => {
                 if (action === 'Add') {
-                    onMoreDetails(data as SchedulerCellClickEvent);
+                    const cellData: SchedulerCellClickEvent = data as SchedulerCellClickEvent;
+                    if (!DateService.isEventWithinDateRange(cellData.startTime, cellData.endTime ?? cellData.startTime,
+                                                            activeViewProps.dateRange)) { return; }
+                    onMoreDetails(cellData);
                 } else if (action === 'Edit' || action === 'EditSeries' || action === 'EditOccurrence') {
                     onEditEvent(data as EventModel, action);
                 }
@@ -407,12 +459,15 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
 
         const getSelectedCellDetails: (cells?: Element | Element[]) => SchedulerCellDetails =
             (cells?: Element | Element[] | null): SchedulerCellDetails | null => {
+                if (activeViewProps.isTimelineYearView) {
+                    return getTimelineYearCellDetails(cells, !!schedulerElementRef.current?.querySelector(`.${CSS_CLASSES.TIMELINE_YEAR_GROUPED_VIEW}`));
+                }
                 const details: {
                     startTime?: Date;
                     endTime?: Date;
                     isAllDay: boolean;
                     element: HTMLElement;
-                } = getCellDetails(cells, timeScale);
+                } = getCellDetails(cells as Element | Element[] | null, timeScale);
                 const evt: SchedulerCellDetails = {
                     startTime: details.startTime as Date,
                     endTime: details.endTime as Date,
@@ -424,41 +479,79 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
 
         const scrollToHours: (hour: string, date?: Date) => void = (hour: string, date?: Date) => {
             const root: HTMLDivElement = schedulerElementRef.current;
+            if (activeViewProps.isTimelineYearView) {
+                // The hour is ignored: the view scrolls to the day (or month) cell, after moving to the window that holds it.
+                const target: Date = date instanceof Date && !isNaN(date.getTime()) ? date : internalSelectedDate;
+                const inWindow: boolean = renderDates.some((renderDate: Date) => DateService.isSameDay(renderDate, target));
+                if (!inWindow) {
+                    handleCalendarChange({ value: target });
+                }
+                const reveal: () => void = (): void => scrollToTimelineYearDate(target, schedulerElementRef,
+                                                                                !!schedulerElementRef.current?.querySelector(`.${CSS_CLASSES.TIMELINE_YEAR_GROUPED_VIEW}`));
+                // A new window renders one commit after the date changes, so wait one more frame for its cells.
+                requestAnimationFrame(() => (inWindow ? reveal() : requestAnimationFrame(reveal)));
+                return;
+            }
             if (date) {
                 const dateOnly: number = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-                const existingCell: Element = root?.querySelector(`.${CSS_CLASSES.WORK_CELLS}[data-date="${dateOnly}"]`);
+                // With resource-column virtualization the cells of a rendered date can be unmounted, so the date is
+                // looked up in the rendered range instead of in the mounted cells.
+                const columnsMayBeVirtualized: boolean = !activeViewProps.isTimelineView && !!activeViewProps.group?.resources?.length &&
+                    !!(activeViewProps.allowVirtualScrolling || activeViewProps.enableLazyLoading);
+                const existingCell: boolean = columnsMayBeVirtualized
+                    ? renderDates.some((renderDate: Date) => new Date(renderDate.getFullYear(), renderDate.getMonth(),
+                                                                      renderDate.getDate()).getTime() === dateOnly)
+                    : !!root?.querySelector(`.${CSS_CLASSES.WORK_CELLS}[data-date="${dateOnly}"]`);
                 if (!existingCell) {
                     handleCalendarChange({ value: date });
-                    requestAnimationFrame(() => scrollToHour(hour, date, schedulerElementRef));
-                } else {
-                    requestAnimationFrame(() => scrollToHour(hour, date, schedulerElementRef));
                 }
+                requestAnimationFrame(() => scrollToHour(
+                    hour, date, schedulerElementRef, columnsMayBeVirtualized, verticalVirtualRef.current?.rowTop));
             } else {
-                requestAnimationFrame(() => scrollToHour(hour, undefined, schedulerElementRef));
+                requestAnimationFrame(() => scrollToHour(hour, undefined, schedulerElementRef, false, verticalVirtualRef.current?.rowTop));
             }
         };
 
         const EditorPopup: ((props: SchedulerEditorProps) => React.ReactNode) | FC<SchedulerEditorProps> =
             activeViewProps.editor ?? editor ?? SchedulerEditorPopup;
 
-        const APIs: IScheduler = useMemo(() => ({
-            element: schedulerElementRef.current,
-            addEvent: addEvent,
-            deleteEvent: deleteEvent,
-            saveEvent: saveEvent,
+        const latestApiRef: RefObject<ISchedulerApi> = useRef<ISchedulerApi>(null);
+        latestApiRef.current = {
+            addEvent,
+            deleteEvent,
+            saveEvent,
             openEditor,
-            closeEditor: () => {
-                onClose();
-            },
+            closeEditor: onClose,
             getEventDetails,
             getCellDetails: getSelectedCellDetails,
-            closeQuickInfoPopup: () => {
+            openQuickInfoPopup,
+            closeQuickInfoPopup: (): void => {
                 cellEditRef.current?.hide();
             },
-            openQuickInfoPopup,
             scrollTo: scrollToHours
-        }), [addEvent, deleteEvent, saveEvent, schedulerElementRef.current, eventsData, onClose,
-            renderDates, scrollToHour]);
+        };
+
+        const APIs: IScheduler = useMemo(() => ({
+            get element(): HTMLDivElement | null {
+                return schedulerElementRef.current;
+            },
+            addEvent: (data: Record<string, any> | Record<string, any>[]): void => latestApiRef.current.addEvent(data),
+            deleteEvent: (id: string | number | Record<string, any> | Record<string, any>[], deleteAction?: CrudAction): void =>
+                latestApiRef.current.deleteEvent(id, deleteAction),
+            saveEvent: (data: Record<string, any> | Record<string, any>[], saveAction?: CrudAction): void =>
+                latestApiRef.current.saveEvent(data, saveAction),
+            openEditor: (editAction: CrudAction, data?: SchedulerCellDetails | EventModel): void =>
+                latestApiRef.current.openEditor(editAction, data),
+            closeEditor: (): void => latestApiRef.current.closeEditor(),
+            getEventDetails: (appointmentEl?: Element | RefObject<HTMLElement> | null): EventModel | null =>
+                latestApiRef.current.getEventDetails(appointmentEl),
+            getCellDetails: (cells?: Element | Element[] | null): SchedulerCellDetails | null =>
+                latestApiRef.current.getCellDetails(cells),
+            closeQuickInfoPopup: (): void => latestApiRef.current.closeQuickInfoPopup(),
+            openQuickInfoPopup: (data: SchedulerCellDetails | EventModel, element: HTMLElement | null): void =>
+                latestApiRef.current.openQuickInfoPopup(data, element),
+            scrollTo: (hour: string, date?: Date): void => latestApiRef.current.scrollTo(hour, date)
+        } as IScheduler), []);
 
         useEffect(() => {
             schedulerRef.current = APIs;
@@ -470,7 +563,11 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
         }, []);
 
         useEffect(() => {
-            requestAnimationFrame(() => scrollToWorkHour(scrollToSettings, schedulerElementRef, internalSelectedDate));
+            // A virtualized Agenda places its own scroll runway after navigation; resetting the scroll here would show blank space.
+            if (activeViewProps.viewType === 'Agenda' && (activeViewProps.allowVirtualScrolling || activeViewProps.enableLazyLoading)) { return; }
+            requestAnimationFrame(() => scrollToWorkHour(scrollToSettings, schedulerElementRef, internalSelectedDate,
+                                                         verticalVirtualRef.current?.rowTop, workHours?.start,
+                                                         internalCurrentView === 'TimelineYear'));
         }, [internalCurrentView, internalSelectedDate, scrollToSettings?.enable, scrollToSettings?.mode, scrollToSettings?.offset]);
 
         useImperativeHandle(ref, () => APIs, [APIs]);
@@ -485,6 +582,9 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
             schedulerRef,
             morePopupRef,
             quickPopupRef: cellEditRef,
+            dragCreateClosedRef,
+            cellClickCallback: onCellClick,
+            verticalVirtualRef,
             keyboardNavigation,
             confirmationDialog,
             showDeleteAlert: (callback: () => void) => {
@@ -503,16 +603,52 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
                 showRecurrenceAlert(action, confirmationDialog, getString, onSelect)
         };
 
+        const renderDatesValue: { renderDates: Date[]; setRenderDates: (dates: Date[]) => void } = useMemo(
+            () => ({ renderDates, setRenderDates }),
+            [renderDates, setRenderDates]
+        );
+
+        const eventsValue: {
+            eventsData: EventModel[];
+            eventsProcessed: EventModel[];
+            isDataLoading?: boolean;
+            requestEventsForViewport?: (
+                resourceStartIndex: number, resourceEndIndex: number, resourceIds?: Array<string | number>
+            ) => Promise<void>;
+            requestEventsForDates?: (dates: Date[]) => Promise<boolean>;
+        } = useMemo(() => ({
+            eventsData, eventsProcessed, isDataLoading, requestEventsForViewport, requestEventsForDates
+        }), [eventsData, eventsProcessed, isDataLoading, requestEventsForViewport, requestEventsForDates]);
+
         const isTooltipEnabled: boolean = eventTooltip === true || typeof eventTooltip === 'object';
         const tooltipProps: SchedulerTooltipProps | undefined =
             typeof eventTooltip === 'object' ? (eventTooltip as SchedulerTooltipProps) : undefined;
 
+        const headerTooltipTemplate: HeaderTooltipTemplate | undefined = group?.headerTooltipTemplate;
+
+        // A remote request of a lazy-loading view (all but Agenda, which has its own overlay) blocks the scheduler until it settles.
+        const isInteractionBlocked: boolean = !!isDataLoading && activeViewProps.viewType !== 'Agenda';
+        const blockKeyboardInteraction: (event: React.KeyboardEvent) => void = (event: React.KeyboardEvent): void => {
+            if (event.key !== 'Tab') { event.preventDefault(); event.stopPropagation(); }
+        };
+
         const tableContent: JSX.Element = (
-            <>
-                <div className={CSS_CLASSES.TABLE_CONTAINER}>
+            <SchedulerInlineEditProvider>
+                <div
+                    className={CSS_CLASSES.TABLE_CONTAINER}
+                    aria-busy={isInteractionBlocked || undefined}
+                    onKeyDownCapture={isInteractionBlocked ? blockKeyboardInteraction : undefined}
+                >
+                    {isInteractionBlocked && (
+                        // Transparent: the loading stripe stays visible, pointer, touch and wheel input stop here.
+                        <div
+                            className={CSS_CLASSES.LOADING_BLOCKER}
+                        />
+                    )}
                     <div className={CSS_CLASSES.TABLE_WRAP}>
                         <CloneEventProvider>
                             <CloneEvent />
+                            <DragToCreate rootRef={schedulerElementRef} />
                             {renderCurrentView()}
                         </CloneEventProvider>
                     </div>
@@ -521,7 +657,7 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
                 <MorePopup
                     ref={morePopupRef}
                 />
-            </>
+            </SchedulerInlineEditProvider>
         );
 
         const schedulerTable: JSX.Element = (
@@ -530,23 +666,31 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
             </CompactViewSidebar>
         );
 
+        const schedulerTableWithHeaderTooltip: JSX.Element = headerTooltipTemplate ? (
+            <ResourceHeaderTooltip template={headerTooltipTemplate}>
+                {schedulerTable}
+            </ResourceHeaderTooltip>
+        ) : schedulerTable;
+
+        const announcement: string = activeViewProps.displayName && dateRangeText
+            ? getString('viewAnnouncement').replace(/\{([01])\}/g, (_: string, index: string): string =>
+                index === '0' ? activeViewProps.displayName : dateRangeText)
+            : '';
+
         return (
-            <div
-                ref={schedulerElementRef}
-                className={classNames}
-                style={{ height, width }}
-                tabIndex={0}
-                role='application'
-                aria-label="Scheduler"
-                onKeyDown={useKeyboard(contextValue, eventsData, eventsProcessed)}
-                {...rest}
-            >
-                <SchedulerContext.Provider value={contextValue}>
-                    <SchedulerRenderDatesContext.Provider value={{ renderDates }}>
-                        <SchedulerEventsContext.Provider value={{ eventsData, eventsProcessed }}>
-                            <ResourceGroupingProvider>
-                                <SchedulerHeaderRowsProvider>
-                                    <SchedulerPopupStateProvider>
+            <SchedulerContext.Provider value={contextValue}>
+                <SchedulerRenderDatesContext.Provider value={renderDatesValue}>
+                    <SchedulerEventsContext.Provider value={eventsValue}>
+                        <ResourceGroupingProvider>
+                            <SchedulerHeaderRowsProvider>
+                                <SchedulerPopupStateProvider>
+                                    <SchedulerRoot
+                                        schedulerElementRef={schedulerElementRef}
+                                        classNames={classNames}
+                                        height={height}
+                                        width={width}
+                                        rest={rest}
+                                    >
                                         {header !== false &&
                                             <SchedulerToolbar
                                                 view={internalCurrentView}
@@ -562,6 +706,10 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
                                                 selectedDate={internalSelectedDate}
                                                 firstDayOfWeek={activeViewProps.firstDayOfWeek}
                                                 onCalendarChange={handleCalendarChange}
+                                                minDate={activeViewProps.minDate}
+                                                maxDate={activeViewProps.maxDate}
+                                                isPreviousDisabled={isPreviousDisabled}
+                                                isNextDisabled={isNextDisabled}
                                                 renderDates={renderDates}
                                                 customizeHeader={typeof header === 'function' ? header : undefined}
                                                 schedulerElementRef={schedulerElementRef}
@@ -576,15 +724,15 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
                                                 onTooltipOpen={onTooltipOpen}
                                                 containerRef={schedulerElementRef}
                                             >
-                                                {schedulerTable}
+                                                {schedulerTableWithHeaderTooltip}
                                             </SchedulerTooltip>
                                         ) : (
-                                            schedulerTable
+                                            schedulerTableWithHeaderTooltip
                                         )}
 
                                         <QuickInfoPopup
                                             ref={cellEditRef}
-                                            onClose={handleClose}
+                                            onClose={handlePopupClose}
                                             onEditEvent={onEditEvent}
                                             onMoreDetails={onMoreDetails}
                                         />
@@ -592,7 +740,7 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
                                         <EditorProvider editorState={editorState}>
                                             <EditorPopup
                                                 open={open}
-                                                onClose={onClose}
+                                                onClose={handleEditorClose}
                                                 data={data}
                                                 action={action}
                                                 originalData={originalData}
@@ -609,13 +757,16 @@ export const Scheduler: ForwardRefExoticComponent<SchedulerProps & RefAttributes
                                             onConfirm={dialogState.onConfirm || (() => confirmationDialog.hide())}
                                             onCancel={confirmationDialog.hide}
                                         />
-                                    </SchedulerPopupStateProvider>
-                                </SchedulerHeaderRowsProvider>
-                            </ResourceGroupingProvider>
-                        </SchedulerEventsContext.Provider>
-                    </SchedulerRenderDatesContext.Provider>
-                </SchedulerContext.Provider>
-            </div>
+                                        <div role="status" aria-live="polite" aria-atomic="true" className={CSS_CLASSES.LIVE_REGION}>
+                                            {announcement}
+                                        </div>
+                                    </SchedulerRoot>
+                                </SchedulerPopupStateProvider>
+                            </SchedulerHeaderRowsProvider>
+                        </ResourceGroupingProvider>
+                    </SchedulerEventsContext.Provider>
+                </SchedulerRenderDatesContext.Provider>
+            </SchedulerContext.Provider>
         );
     });
 

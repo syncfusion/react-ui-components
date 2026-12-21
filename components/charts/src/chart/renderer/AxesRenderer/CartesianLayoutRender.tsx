@@ -1,12 +1,13 @@
 import { extend } from '@syncfusion/react-base';
 import { ChartBorderProps, ChartLocationProps } from '../../base/interfaces';
-import { degreeToRadian, getRotatedTextSize, inside, isBreakLabel, isRotatedRectIntersect, measureText, stringToNumber, useTextTrim, withInBounds } from '../../utils/helper';
+import { degreeToRadian, getRotatedTextSize, inside, isBreakLabel, isRotatedRectIntersect, measureText, stringToNumber, useTextTrim, withInBounds, isCategorySlotAxis } from '../../utils/helper';
 import { findLabelSize, refreshAxis } from './AxisTypeRenderer/AxisUtils';
 import { calculateDoubleAxis } from './AxisTypeRenderer/DoubleAxisRenderer';
 import { JSX } from 'react';
 import { Orientation } from '../../base/enum';
 import { calculateCategoryAxis } from './AxisTypeRenderer/CategoryAxisRenderer';
 import { calculateDateTimeAxis } from './AxisTypeRenderer/DateTimeAxisRenderer';
+import { calculateDateTimeCategoryAxis } from './AxisTypeRenderer/DateTimeCategoryAxisRenderer';
 import { calculateLogarithmicAxis } from './AxisTypeRenderer/LogarithmicAxisRenderer';
 import { calculateRowSize } from './ChartRowsRender';
 import { calculateColumnSize } from './ChartColumnsRender';
@@ -51,7 +52,7 @@ export function measureAxis(rect: Rect, chart: Chart): void {
     chartAxisLayout.bottomSize = 0;
     measureRowAxis(chart, chartAxisLayout.initialClipRect);
     const hasGlobalScrollbar: boolean = chart.axisCollection.some((axis: AxisModel) =>
-        shouldAllocateScrollbarSpace(chart, axis) && chart.zoomSettings.enableScrollbar &&
+        shouldAllocateScrollbarSpace(chart, axis) &&
         (axis.scrollbarSettings?.position === 'Top' || axis.scrollbarSettings?.position === 'Bottom' ||
             axis.scrollbarSettings?.position === 'Left' || axis.scrollbarSettings?.position === 'Right')
     );
@@ -176,6 +177,9 @@ function measureDefinition(definition: RowProps | ColumnProps, chart: Chart, siz
             break;
         case 'Category':
             calculateCategoryAxis(size, axis, chart);
+            break;
+        case 'DateTimeCategory':
+            calculateDateTimeCategoryAxis(size, axis, chart);
             break;
         case 'Logarithmic':
             calculateLogarithmicAxis(size, axis, chart);
@@ -333,7 +337,7 @@ function calculateAxisSize(rect: Rect, chart: Chart): void {
                     x = rect.x + rect.width + calculateAxisSum(subArray(row.farSizes, farCount));
 
                 }
-                x += (scrollbarThickness > 0 && chart.zoomSettings.enableScrollbar) ? (scrollbarThickness) : 0;
+                x += shouldAllocateScrollbarSpace(chart, axis) ? scrollbarThickness : 0;
                 axis.rect.x = axis.rect.x >= x ? axis.rect.x : x;
                 farCount++;
             } else {
@@ -349,7 +353,7 @@ function calculateAxisSize(rect: Rect, chart: Chart): void {
                 else {
                     x = rect.x - calculateAxisSum(subArray(row.nearSizes, nearCount));
                 }
-                x -= (scrollbarThickness > 0 && chart.zoomSettings.enableScrollbar) ? scrollbarThickness : 0;
+                x -= shouldAllocateScrollbarSpace(chart, axis) ? scrollbarThickness : 0;
                 axis.rect.x = axis.rect.x <= x ? axis.rect.x : x;
                 nearCount++;
             }
@@ -394,7 +398,7 @@ function calculateAxisSize(rect: Rect, chart: Chart): void {
                 }
                 const isTopGlobalScrollbarCase: boolean = axis.orientation === 'Horizontal' && axis.isAxisOpposedPosition === true &&
                     axis.scrollbarSettings?.position === 'Top';
-                y -= (!isTopGlobalScrollbarCase && scrollbarThickness > 0 && chart.zoomSettings.enableScrollbar) ? scrollbarThickness : 0;
+                y -= !isTopGlobalScrollbarCase && shouldAllocateScrollbarSpace(chart, axis) ? scrollbarThickness : 0;
                 axis.rect.y = axis.rect.y <= y ? axis.rect.y : y;
                 farCount++;
             } else {
@@ -410,7 +414,8 @@ function calculateAxisSize(rect: Rect, chart: Chart): void {
                 else {
                     y = rect.y + rect.height + calculateAxisSum(subArray(column.nearSizes, nearCount));
                 }
-                y += (scrollbarThickness > 0 && chart.zoomSettings.enableScrollbar && axis.scrollbarSettings?.position === 'PlaceNextToAxisLine') ? scrollbarThickness : 0;
+                const isNextToAxisLine: boolean = axis.scrollbarSettings?.position === 'PlaceNextToAxisLine';
+                y += isNextToAxisLine && shouldAllocateScrollbarSpace(chart, axis) ? scrollbarThickness : 0;
                 axis.rect.y = axis.rect.y >= y ? axis.rect.y : y;
                 nearCount++;
             }
@@ -1571,10 +1576,10 @@ export function drawMajorGridLines(
     const seriesClipRect: Rect = chart.chartAxislayout.seriesClipRect;
     const gridElements: JSX.Element[] = [];
     let length: number = axis.visibleLabels.length;
-    if (axis.valueType === 'Category' && length > 0 && axis.labelStyle.placement === 'BetweenTicks') {
+    if (isCategorySlotAxis(axis) && length > 0 && axis.labelStyle.placement === 'BetweenTicks') {
         length += 1;
     }
-    const ticksbwtLabel: number = (axis.valueType === 'Category' && currentAxis.labelStyle.placement === 'BetweenTicks') ? 0.5 : 0;
+    const ticksbwtLabel: number = (isCategorySlotAxis(currentAxis) && currentAxis.labelStyle.placement === 'BetweenTicks') ? 0.5 : 0;
     for (let i: number = 0; i < length; i++) {
         const tempInterval: number = axis.visibleLabels[i as number] ? axis.visibleLabels[i as number].value - ticksbwtLabel
             : (axis.visibleLabels[i - 1].value + axis.visibleRange.interval) - ticksbwtLabel;
@@ -1716,9 +1721,9 @@ export function drawAxisTitle(axis: AxisModel, chart: Chart, index: number, curr
  * @private
  */
 export function drawYAxisTickLines(axis: AxisModel, index: number, scale: Function, chart: Chart, currentAxis: AxisModel): JSX.Element {
-    const ticksbwtLabel: number = (axis.valueType === 'Category' && currentAxis.labelStyle.placement === 'BetweenTicks') ? 0.5 : 0;
+    const ticksbwtLabel: number = (isCategorySlotAxis(axis) && currentAxis.labelStyle.placement === 'BetweenTicks') ? 0.5 : 0;
     let length: number = axis.visibleLabels.length;
-    if (axis.valueType === 'Category' && length > 0 && axis.labelStyle.placement === 'BetweenTicks') {
+    if (isCategorySlotAxis(axis) && length > 0 && axis.labelStyle.placement === 'BetweenTicks') {
         length += 1;
     }
     const tickElements: JSX.Element[] = [];
@@ -1776,9 +1781,9 @@ export function drawYAxisTickLines(axis: AxisModel, index: number, scale: Functi
  * @private
  */
 export function drawXAxisTickLines(axis: AxisModel, index: number, scale: Function, chart: Chart, currentAxis: AxisModel): JSX.Element {
-    const ticksbwtLabel: number = (axis.valueType === 'Category' && currentAxis.labelStyle.placement === 'BetweenTicks') ? 0.5 : 0;
+    const ticksbwtLabel: number = (isCategorySlotAxis(axis) && currentAxis.labelStyle.placement === 'BetweenTicks') ? 0.5 : 0;
     let length: number = axis.visibleLabels.length;
-    if (axis.valueType === 'Category' && length > 0 && axis.labelStyle.placement === 'BetweenTicks') {
+    if (isCategorySlotAxis(axis) && length > 0 && axis.labelStyle.placement === 'BetweenTicks') {
         length += 1;
     }
     const gridElements: JSX.Element[] = [];
@@ -1833,7 +1838,7 @@ export function drawXAxisTickLines(axis: AxisModel, index: number, scale: Functi
  * @private
  */
 export function drawXAxisMinorTicks(axis: AxisModel, index: number, scale: Function, chart: Chart, currentAxis: AxisModel): JSX.Element {
-    const ticksbwtLabel: number = (axis.valueType === 'Category' && currentAxis.labelStyle.placement === 'BetweenTicks') ? 0.5 : 0;
+    const ticksbwtLabel: number = (isCategorySlotAxis(axis) && currentAxis.labelStyle.placement === 'BetweenTicks') ? 0.5 : 0;
     const tickLineElement: JSX.Element = <>
         <g clipPath={`url(#${chart.element.id}_Axis_${index}_Clip)`} id={chart.element.id + '_Axis_' + index + '_Minor_Ticks'}>
             {(currentAxis.minorTicksPerInterval as number) > 0 &&
@@ -1889,7 +1894,7 @@ export function drawXAxisMinorTicks(axis: AxisModel, index: number, scale: Funct
  * @private
  */
 export function drawYAxisMinorTicks(axis: AxisModel, index: number, scale: Function, chart: Chart, currentAxis: AxisModel): JSX.Element {
-    const ticksbwtLabel: number = (axis.valueType === 'Category' && currentAxis.labelStyle.placement === 'BetweenTicks') ? 0.5 : 0;
+    const ticksbwtLabel: number = (isCategorySlotAxis(axis) && currentAxis.labelStyle.placement === 'BetweenTicks') ? 0.5 : 0;
     const tickLineElement: JSX.Element = <>
         <g clipPath={`url(#${chart.element.id}_Axis_${index}_Clip)`} id={chart.element.id + '_Axis_' + index + '_Minor_Ticks'}>
             {(currentAxis.minorTicksPerInterval as number) > 0 &&
@@ -1949,7 +1954,7 @@ export function drawYAxisMinorTicks(axis: AxisModel, index: number, scale: Funct
  */
 export function drawXAxisMinorGridLines(
     axis: AxisModel, index: number, chart: Chart, scale: Function, currentAxis: AxisModel): JSX.Element {
-    const ticksbwtLabel: number = (axis.valueType === 'Category' && currentAxis.labelStyle.placement === 'BetweenTicks') ? 0.5 : 0;
+    const ticksbwtLabel: number = (isCategorySlotAxis(axis) && currentAxis.labelStyle.placement === 'BetweenTicks') ? 0.5 : 0;
     return (
         <g clipPath={`url(#${chart.element.id}_Axis_${index}_Clip)`} id={chart.element.id + '_Axis_' + index + '_Minor_Grid_Lines'}>
             {(currentAxis.minorTicksPerInterval as number) > 0 &&
@@ -1998,7 +2003,7 @@ export function drawXAxisMinorGridLines(
  */
 export function drawYAxisMinorGridLines(axis: AxisModel, index: number, chart: Chart,
                                         scale: Function, currentAxis: AxisModel): JSX.Element {
-    const ticksbwtLabel: number = (axis.valueType === 'Category' && currentAxis.labelStyle.placement === 'BetweenTicks') ? 0.5 : 0;
+    const ticksbwtLabel: number = (isCategorySlotAxis(axis) && currentAxis.labelStyle.placement === 'BetweenTicks') ? 0.5 : 0;
     return (
         <g clipPath={`url(#${chart.element.id}_Axis_${index}_Clip)`} id={chart.element.id + '_Axis_' + index + '_Minor_Grid_Lines'}>
             {(axis.minorTicksPerInterval as number) > 0 &&

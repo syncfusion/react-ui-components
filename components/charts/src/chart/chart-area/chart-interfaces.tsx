@@ -371,6 +371,9 @@ export interface Chart {
     /** Locale used in the chart. */
     locale: string;
 
+    /** Enable grouping separator for number formatting. */
+    useGroupingSeparator?: boolean;
+
     /** Theme applied to the chart. */
     theme: Theme;
 
@@ -952,6 +955,45 @@ export interface VisibleLabel {
  *
  * @private
  */
+/**
+ * Represents a normalized numeric range used internally by a lazy-loading scrollbar.
+ * DateTime values are stored as timestamps and converted to Date objects for public events.
+ *
+ * @private
+ */
+export interface LazyLoadRange {
+    /** The minimum value of the range. */
+    minimum: number;
+
+    /** The maximum value of the range. */
+    maximum: number;
+
+    /** The difference between the maximum and minimum values. */
+    delta: number;
+}
+
+/**
+ * Stores the resolved runtime state for an axis using scrollbar lazy loading.
+ *
+ * @private
+ */
+export interface LazyLoadScrollbarState {
+    /** The complete virtual range represented by the scrollbar track. */
+    totalRange: LazyLoadRange;
+
+    /** The range represented by the scrollbar before the current interaction. */
+    previousRange: LazyLoadRange;
+
+    /** The range currently requested by the scrollbar thumb. */
+    currentRange: LazyLoadRange;
+
+    /** The thumb size as a normalized value between 0 and 1. */
+    zoomFactor: number;
+
+    /** The thumb start position as a normalized value between 0 and 1. */
+    zoomPosition: number;
+}
+
 export interface AxisModel extends ChartAxisProps {
     /**
      * The orientation of the axis (e.g., 'Horizontal' or 'Vertical').
@@ -1234,6 +1276,15 @@ export interface AxisModel extends ChartAxisProps {
      * @default null;
      */
     scrollbarSettings?: ChartScrollbarProps;
+    /**
+     * Indicates whether this axis uses scrollbar lazy loading.
+     * This value is derived from valid `pointsLength` or `range` configuration.
+     */
+    isLazyLoad?: boolean;
+    /**
+     * Stores the normalized virtual and requested ranges for lazy-loading interactions.
+     */
+    lazyLoadScrollbarState?: LazyLoadScrollbarState;
 
     /**
      * Specifies the collection of multi-level label configurations for the axis.
