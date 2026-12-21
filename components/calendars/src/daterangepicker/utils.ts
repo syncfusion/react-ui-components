@@ -31,9 +31,11 @@ export const sortRange: (a?: Date | null | undefined, b?: Date | null | undefine
 };
 
 export const getDaySpan: (start: Date, end: Date) => number = (start: Date, end: Date) => {
-    const s: number = Math.min(+start, +end);
-    const e: number = Math.max(+start, +end);
-    return Math.round((e - s) / MS_PER_DAY) + 1;
+    const startDate: Date = new Date(Math.min(+start, +end));
+    const endDate: Date = new Date(Math.max(+start, +end));
+    startDate.setHours(0, 0, 0, 0);
+    endDate.setHours(0, 0, 0, 0);
+    return Math.round((+endDate - +startDate) / MS_PER_DAY) + 1;
 };
 
 export const isValidInRange: (d: Date | null, min: Date, max: Date) => boolean = (d: Date | null, min: Date, max: Date) =>

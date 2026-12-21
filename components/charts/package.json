@@ -1,6 +1,6 @@
 {
   "name": "@syncfusion/react-charts",
-  "version": "34.1.29",
+  "version": "36.1.28",
   "description": "Syncfusion React Charts for feature-rich data visualization",
   "author": "Syncfusion Inc.",
   "license": "SEE LICENSE IN license",
@@ -18,12 +18,15 @@
   "homepage": "https://www.syncfusion.com/react-ui-components",
   "module": "./index.js",
   "readme": "README.md",
+  "overrides": {
+    "@joshwooding/vite-plugin-react-docgen-typescript": "0.5.0"
+  },
   "dependencies": {
-    "@syncfusion/excel-export": "~34.1.29",
-    "@syncfusion/pdf-export": "~34.1.29",
-    "@syncfusion/react-base": "~34.1.29",
-    "@syncfusion/react-data": "~34.1.29",
-    "@syncfusion/react-svg-tooltip": "~34.1.29"
+    "@syncfusion/excel-export": "~36.1.28",
+    "@syncfusion/pdf-export": "~36.1.28",
+    "@syncfusion/react-base": "~36.1.28",
+    "@syncfusion/react-data": "~36.1.28",
+    "@syncfusion/react-svg-tooltip": "~36.1.28"
   },
   "devDependencies": {
     "gulp": "4.0.2",

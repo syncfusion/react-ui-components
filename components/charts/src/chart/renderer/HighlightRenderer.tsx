@@ -1,5 +1,5 @@
 import { extend, isNullOrUndefined } from '@syncfusion/react-base';
-import { useLayoutEffect, useEffect, RefObject, useContext, forwardRef } from 'react';
+import { useLayoutEffect, useEffect, useRef, RefObject, useContext, forwardRef } from 'react';
 import { SelectionPattern } from '../base/enum';
 import { BaseSelection, ChartHighlightProps } from '../base/interfaces';
 import { Chart, SeriesProperties } from '../chart-area/chart-interfaces';
@@ -24,6 +24,16 @@ export const HighlightRenderer: React.FC<ChartHighlightProps & React.RefAttribut
     const { chartLegend, chartTooltip } = useContext(ChartContext);
     let chartHighlight: BaseSelection = layoutRef.current?.chartHighlight as BaseSelection;
     let chart: Chart = layoutRef.current?.chart as Chart;
+    // The highlight that follows a legend click runs in a timer; it is cancelled when the chart is removed.
+    const legendHighlightTimerRef: React.RefObject<number> = useRef<number>(0);
+    const isUnmountedRef: React.RefObject<boolean> = useRef<boolean>(false);
+    useLayoutEffect(() => {
+        isUnmountedRef.current = false;
+        return () => {
+            isUnmountedRef.current = true;
+            clearTimeout(legendHighlightTimerRef.current);
+        };
+    }, []);
 
     useLayoutEffect(() => {
         if (phase === 'measuring') {
@@ -78,7 +88,13 @@ export const HighlightRenderer: React.FC<ChartHighlightProps & React.RefAttribut
             chartHighlight = layoutRef.current?.chartHighlight as BaseSelection;
             chart = layoutRef.current?.chart as Chart;
 
-            const targetElement: HTMLElement = e.target as HTMLElement;
+            const clickTarget: HTMLElement = e.target as HTMLElement;
+            const templateLegendItem: HTMLElement | null = clickTarget.closest('[data-legend-index]');
+            const templateLegendIndex: number = Number(templateLegendItem?.getAttribute('data-legend-index'));
+            const templateLegendTarget: HTMLElement | null = templateLegendItem && !Number.isNaN(templateLegendIndex)
+                ? document.getElementById(`${chart.element.id}_chart_legend_g_${templateLegendIndex}`)
+                : null;
+            const targetElement: HTMLElement = templateLegendTarget || clickTarget;
             chartHighlight.isLegendSelection =
                 targetElement.id.indexOf('_legend_shape') > -1 ||
                 targetElement.id.indexOf('_legend_text') > -1 ||
@@ -87,7 +103,10 @@ export const HighlightRenderer: React.FC<ChartHighlightProps & React.RefAttribut
             if (chartHighlight.isLegendSelection && chartLegend.toggleVisibility) {
                 resetHighlight(chart, chartHighlight, legendRef, seriesRef);
                 chartHighlight.previousSelectedElements = [];
-                setTimeout(() => {
+                legendHighlightTimerRef.current = +setTimeout(() => {
+                    if (isUnmountedRef.current) {
+                        return;
+                    }
                     const currentChart: Chart = layoutRef.current?.chart as Chart;
                     const currentHighlight: BaseSelection = layoutRef.current?.chartHighlight as BaseSelection;
                     const hasSelection: boolean =

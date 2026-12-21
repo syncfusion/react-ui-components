@@ -243,10 +243,18 @@ export const usePagerFocus: (props: PagerFocusProps) => PagerFocusResult =
             }
         };
 
-        const navigateToPageByKey: (e: KeyboardEvent) => void = (e: KeyboardEvent): void => {
-            const actionClass: string = (e.keyCode === 37 || e.keyCode === 33) ? '.sf-pager-previous'
-                : (e.keyCode === 39 || e.keyCode === 34) ? '.sf-pager-next'
-                    : e.keyCode === 35 ? '.sf-pager-last' : e.keyCode === 36 ? '.sf-pager-first' : '';
+        const keyCodes: { [key: string]: number } = {
+            Tab: 9, Enter: 13, ' ': 32, PageUp: 33, PageDown: 34, End: 35, Home: 36, ArrowLeft: 37, ArrowRight: 39
+        };
+
+        const getKeyCode: (e: KeyboardEvent) => number = (e: KeyboardEvent): number => {
+            return e.keyCode || keyCodes[e.key] || 0;
+        };
+
+        const navigateToPageByKey: (e: KeyboardEvent, keyCode: number) => void = (e: KeyboardEvent, keyCode: number): void => {
+            const actionClass: string = (keyCode === 37 || keyCode === 33) ? '.sf-pager-previous'
+                : (keyCode === 39 || keyCode === 34) ? '.sf-pager-next'
+                    : keyCode === 35 ? '.sf-pager-last' : keyCode === 36 ? '.sf-pager-first' : '';
             const pagingItem: Element = pageRef.current.element.querySelector(actionClass);
             if (!isNullOrUndefined(pagingItem) && pagingItem.hasAttribute('page-index')
                 && !isNaN(parseInt(pagingItem.getAttribute('page-index'), 10))) {
@@ -257,19 +265,32 @@ export const usePagerFocus: (props: PagerFocusProps) => PagerFocusResult =
         };
 
         const changePagerFocus: (e: KeyboardEvent) => void = (e: KeyboardEvent): void => {
-            if (e.shiftKey && e.keyCode === 9) {
+            const keyCode: number = getKeyCode(e);
+            if (e.shiftKey && keyCode === 9) {
                 changeFocusByShiftTab(e);
-            } else if (e.keyCode === 9) {
+            } else if (keyCode === 9) {
                 changeFocusByTab(e);
-            } else if (e.keyCode === 13 || e.keyCode === 32) {
+            } else if (keyCode === 13 || keyCode === 32) {
                 navigateToPageByEnterOrSpace(e);
-            } else if (e.keyCode === 37 || e.keyCode === 39 || e.keyCode === 35
-                || e.keyCode === 36 || e.keyCode === 33 || e.keyCode === 34) {
-                navigateToPageByKey(e);
+            } else if (keyCode === 37 || keyCode === 39 || keyCode === 35
+                || keyCode === 36 || keyCode === 33 || keyCode === 34) {
+                navigateToPageByKey(e, keyCode);
+            }
+        };
+
+        const restoreFocusClass: () => void = (): void => {
+            // A re-render can wipe the 'sf-focused' class while the element keeps DOM focus; re-sync it from the active element.
+            const active: Element = document.activeElement;
+            if (active && active !== pageRef.current.element && pageRef.current.element.contains(active)
+                && active.hasAttribute('page-index') && !active.classList.contains('sf-disable')) {
+                addFocus(active, true);
             }
         };
 
         const onKeyPress: (e: KeyboardEvent) => void = (e: KeyboardEvent): void => {
+            if (!checkPagerHasFocus()) {
+                restoreFocusClass();
+            }
             if (checkPagerHasFocus()) {
                 changePagerFocus(e);
             } else {

@@ -1,6 +1,7 @@
-﻿import { createContext, useContext, useMemo, ReactNode, Context, RefObject, SyntheticEvent, MouseEvent as ReactMouseEvent, KeyboardEvent as ReactKeyboardEvent, HTMLAttributes, RefAttributes, Dispatch, FocusEvent as ReactFocusEvent } from 'react';
-import { TabValue, TabsChangeEvent, TabsFocusEvent, HeaderPlacement, TabOverflowMode, TabVariant, UseTabContainerProps, UseTabIndicatorProps, UseTabsRootProps, TabCloseEvent } from './types';
+import { createContext, useContext, useMemo, ReactNode, Context, RefObject, SyntheticEvent, MouseEvent as ReactMouseEvent, KeyboardEvent as ReactKeyboardEvent, HTMLAttributes, RefAttributes, Dispatch, FocusEvent as ReactFocusEvent } from 'react';
+import { TabValue, TabsChangeEvent, TabsFocusEvent, HeaderPlacement, TabOverflowMode, TabVariant, UseTabContainerProps, UseTabIndicatorProps, UseTabsRootProps, TabAnimationProps, TabsDirection } from './types';
 import { TabProps } from './rendering/tab';
+import { TabDragVisualState } from './state/use-tabs-drag-drop';
 import { TabPanelProps } from './rendering/tab-panel';
 import { TabsState, TabsAction, TabMeta } from './internal-types';
 import { RenderMode } from '..';
@@ -13,10 +14,10 @@ export interface TabsContextValue {
     loopFocus: boolean;
     headerPlacement: HeaderPlacement;
     renderMode: RenderMode;
-
     overflowMode: TabOverflowMode;
     scrollStep: number | null;
     variant: TabVariant;
+    closable: boolean;
 
     onValueChange: ((e: TabsChangeEvent) => void) | undefined;
     onFocusChange: ((e: TabsFocusEvent) => void) | undefined;
@@ -28,7 +29,9 @@ export interface TabsContextValue {
     handleTabFocus: (value: TabValue) => (event: ReactFocusEvent<HTMLDivElement>) => void;
 
     registerTab: (meta: TabMeta) => () => void;
+    reorderTab: (fromIndex: number, toIndex: number) => void;
     isItemActive: (value: TabValue) => boolean;
+    getDirection: () => TabsDirection | null;
     isItemFocused: (value: TabValue) => boolean;
     isItemDisabled: (value: TabValue) => boolean;
 
@@ -50,9 +53,17 @@ export interface TabsContextValue {
     getOverflowItemProps: (value: TabValue) => Omit<HTMLAttributes<HTMLButtonElement>, 'color'> & { type: 'button' };
     dispatch: Dispatch<TabsAction>;
     getTabCloseButtonProps: (
-        value: TabValue,
-        onClose?: (event: TabCloseEvent) => void
+        value: TabValue
     ) => Omit<HTMLAttributes<HTMLButtonElement>, 'color'> & { type: 'button' };
+    draggable: boolean;
+    getTabDragVisualState: (value: TabValue) => TabDragVisualState;
+    handleTabDragStop: (value: TabValue) => (args: {
+        event?: MouseEvent & TouchEvent;
+        target?: HTMLElement;
+        helper?: HTMLElement;
+        element?: HTMLElement;
+    }) => void;
+    animation?: TabAnimationProps;
 }
 
 export const TabsContext: Context<TabsContextValue | undefined> = createContext<TabsContextValue | undefined>(undefined);

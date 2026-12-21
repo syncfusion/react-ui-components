@@ -41,6 +41,8 @@ export interface BaseLegend extends ChartLegendProps {
     pageXCollections?: number[];
     /** Maximum number of columns allowed in a multi-column legend layout. */
     maxColumns?: number;
+    /** Actual number of columns resolved for the current legend layout. */
+    columnCount?: number;
     /** Maximum width constraint for the legend component in pixels. */
     maxWidth?: number;
     /** Unique identifier for the legend DOM element used for selection and events. */
@@ -148,6 +150,8 @@ export interface LegendOptions {
     markerVisibility?: boolean;
     /** Array of text segments for handling multi-line or wrapped legend labels. */
     textCollection?: string[];
+    /** Indicates whether the SVG text label should be visible for this legend item. */
+    showText?: boolean;
     /** SVG dash pattern definition for line series representations (e.g., "5,2"). */
     dashArray?: string;
     /** Detailed rendering options for the legend symbol. */
@@ -156,6 +160,12 @@ export interface LegendOptions {
     markerOption?: PathOptions;
     /** Detailed rendering options for the legend text. */
     textOption?: TextOption;
+    /** Sanitized HTML content generated from a legend label template or formatter. */
+    templateHtml?: string;
+    /** Measured dimensions for the HTML-based legend label template. */
+    templateSize?: ChartSizeProps;
+    /** Indicates whether the legend label is rendered using HTML template content. */
+    isLegendLabelTemplate?: boolean;
 }
 
 /**
@@ -259,7 +269,8 @@ export const createLegendOption: Function = (
         originalText: originalText || text,
         textSize: { width: 0, height: 0 },
         location: { x: 0, y: 0 },
-        textCollection: []
+        textCollection: [],
+        showText: true
     };
 };
 

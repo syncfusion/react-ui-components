@@ -36,7 +36,7 @@ const FooterPanelBase: ForwardRefExoticComponent<Partial<IFooterPanelBase> & Ref
     memo(forwardRef<FooterPanelRef, Partial<IFooterPanelBase>>(
         (props: Partial<IFooterPanelBase>, ref: RefObject<FooterPanelRef>) => {
             const { panelAttributes, scrollContentAttributes, tableScrollerPadding } = props;
-            const { id, scrollModule, getVisibleColumns } = useGridComputedProvider();
+            const { id, scrollModule, getVisibleColumns, enableRtl } = useGridComputedProvider();
             const { offsetX, totalVirtualColumnWidth, virtualSettings, leftPinnedColumns, uidOrderMap } = useGridMutableProvider();
 
             // Refs for DOM elements and child components
@@ -63,9 +63,10 @@ const FooterPanelBase: ForwardRefExoticComponent<Partial<IFooterPanelBase> & Ref
                 columnClientWidth: columnClientWidth
             }), [footerPanelRef.current, footerScrollRef.current, footerTableRef.current, columnClientWidth]);
 
+            const pinnedOffset: number = enableRtl && (scrollModule?.leftPinnedWidth ?? 0) > 0 ? 0 : (scrollModule?.leftPinnedWidth ?? 0);
             const virtualWrapperStyle: CSSProperties = useMemo(() => {
                 return {
-                    transform: `translate3d(${(offsetX || 0) - (scrollModule?.leftPinnedWidth ?? 0)}px, 0px, 0) translateZ(0)`,
+                    transform: `translate3d(${(offsetX || 0) - pinnedOffset}px, 0px, 0) translateZ(0)`,
                     // resizeSettings Auto based currently handled, columns occupied whitespaces, each columns render beyond configured widths.
                     ...(virtualSettings.enableColumn && totalVirtualColumnWidth > footerScrollRef.current?.getBoundingClientRect().width &&
                         totalVirtualColumnWidth > columnClientWidth ? { width: columnClientWidth } : {}),

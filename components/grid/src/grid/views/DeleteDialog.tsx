@@ -6,6 +6,7 @@ import { Color, Variant } from '@syncfusion/react-base/src/enums';
 import { RadioButton } from '@syncfusion/react-buttons/src/radio-button/radio-button';
 import { IL10n } from '@syncfusion/react-base/src/l10n';
 import { useGridComputedProvider, useGridMutableProvider } from '../contexts/GridProviders';
+import { useAdaptiveDialogConfig } from '../hooks/useAdaptiveDialogConfig';
 import { AutoSelectMode } from '../types/enum';
 import { GridRef } from '../types/grid.interfaces';
 import { DeleteDialogProps, DeleteDialogEventArgs, DeleteOption } from '../types/edit.interfaces';
@@ -34,6 +35,7 @@ export const DeleteDialog: React.FC<DeleteDialogProps> = ({
     onDialogOpen
 }: DeleteDialogProps): React.ReactElement | null => {
     const { currentViewData, selectionModule, editModule, id, serviceLocator, selectionSettings, ...gridRef } = useGridComputedProvider();
+    const { dialogTarget } = useAdaptiveDialogConfig();
     const { totalRecordsCount, getParentElement, cssClass } = useGridMutableProvider();
     const [deleteOption, setDeleteOption] = useState<string>('page');
     const [internalOpen, setInternalOpen] = useState<boolean>(false);
@@ -196,7 +198,7 @@ export const DeleteDialog: React.FC<DeleteDialogProps> = ({
             id={id + 'SelectionDelete'}
             open={internalOpen}
             modal={true}
-            target={getParentElement()}
+            target={dialogTarget ?? getParentElement()}
             header={localization?.getConstant('chooseRecordsToDelete')}
             style={{ width: '475px' }}
             closeIcon={false}

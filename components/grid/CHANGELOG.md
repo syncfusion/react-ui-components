@@ -1,5 +1,71 @@
 # Changelog
 
+## 35.1.37 (2026-12-04)
+
+### Data Grid
+
+**Features**
+
+- **Hierarchical Group Selection:** Adds `selectionSettings.groupSelects` (`Self`, `Descendants`, `FilteredDescendants`) so a group caption checkbox selects, clears, and reflects the state of its descendant records in a grouped Grid with a checkbox column. The header checkbox, `selectRow`/`selectRows` on caption indexes, filtering, paging with `persistSelection`, virtualization, and remote data are supported; caption rows never appear in selected records or indexes. View [Hierarchical Group Selection](#) demo.
+- **CSV Export:** Adds CSV data export to the Grid toolbar and content-row context menu, with an opt-in `useGridCsvExport` hook. View [CSV Export](https://react.syncfusion.com/react-ui/data-grid/csv-export) demo.
+- **Advanced Filtering:** Adds a visual rule builder for nested AND/OR filter groups that can be combined with existing column filters. View [Advanced Filtering](https://react.syncfusion.com/react-ui/data-grid/filtering/advanced-filtering) demo.
+- **Immediate Search:** Adds opt-in toolbar search that submits after the user stops typing, with a configurable delay through `searchSettings.immediateModeDelay`. Users can still submit immediately or clear a pending search. View [Immediate Search](https://react.syncfusion.com/react-ui/data-grid/searching/?theme=material#immediate-search) demo.
+- **Date Search:** Supports searching date, date-only, and datetime columns using their configured parser, format, and locale. Local search uses the formatted column value when available; remote search uses standard typed filters and supports mixed text and date queries without custom date metadata. View [Date Search](https://react.syncfusion.com/react-ui/data-grid/searching/?theme=material#search-records-by-date) demo.
+- **Date Range Filtering:** Adds DateRangePicker-based filtering for date and date-only columns in Excel, Menu, and FilterBar. Supports presets, inclusive open-ended ranges, the `Between` operator, and local, remote DataManager, and custom-bound data. FilterBar also renders a DateTimePicker for single-value `datetime` filtering. View [Date Range Filtering](#) demo.
+- **Mobile Adaptive Grid and Dialogues:** Supports adaptive vertical row rendering that stacks each record with its field labels and values, plus responsive full-screen dialogues for Filter, Sort, Column Chooser, Add/Edit, and Column Menu on narrow grids. Dialogues use a theme-styled backdrop and touch-friendly targets. The Filter dialogue uses the configured filter UI, including Excel, CheckBox, Menu, and custom operators. The Add/Edit dialogue honours `editSettings.popupSettings`, including its header, `className`, and footer. View [Mobile Adaptive Grid and Dialogues](#) demo.
+- **TreeGrid Row Drag and Drop:** Supports hierarchy-aware movement of complete subtrees with `Above`, `Below`, and `Child` drop positions. Preserves hierarchy and expansion state, supports multi-row and cross-TreeGrid moves, and keeps existing Grid row drag-and-drop behaviour unchanged. View [TreeGrid Row Drag and Drop](#) demo.
+- **TreeGrid Context Menu and Clipboard:** Maintains row selection in TreeGrid and Grid with sorting enabled when the consumer's `onContextMenuClick` handler triggers a Host re-render. Selection follows stable row identity after view updates, while no-op view updates preserve the existing selection. Cut, Copy, and Paste operate on hierarchical rows: Copy serializes the right-clicked row as TSV, Cut removes the row only after copying succeeds, and Paste creates a record under the focused row's parent. Flat Grid cell-based commands and keyboard handlers remain unchanged. View [Context Menu](#) demo.
+- **Custom Data Binding with SSR Cache:** Provides in-memory caching of paged data responses for custom data binding via `pageSettings.enableCache`, caching page records and total count to avoid redundant `onDataRequest` calls during pagination. View [Custom Data Binding with SSR Cache](https://react.syncfusion.com/react-ui/data-grid/data-binding/ssr-custom-binding/?theme=material#custom-binding-with-caching) demo.
+- **Cell Text Selection:** Enables selecting and copying text content directly from grid cells without interfering with standard row or cell selection. View [Cell Text Selection](https://react.syncfusion.com/react-ui/data-grid/cell/cell-text-selection) demo.
+- **Find and Highlight in Grid:** Added Find (Ctrl+F) toolbar and API support with in-grid text matching, visual highlighting, and navigation across visible columns and detail rows. View [Find and Highlight](https://react.syncfusion.com/react-ui/data-grid/find-and-highlight) demo. The public API includes `findSettings`, `find`, `findNext`, `findPrevious`, `findGoTo`, `findClearActive`, `findGetTotalMatches`, and `findGetActiveMatch`; `caseSensitive` defaults to `false`. Row-filter Search remains unchanged.
+- **Full Row Width:** Supports full-width row rendering across the entire grid width using custom templates via `fullWidthRow`. View [Full Width Rows](https://react.syncfusion.com/react-ui/data-grid/row/full-width-rows) demo.
+- **Highlighting Data Change:** Dynamically highlights modified cell values with configurable background and text transitions on data source updates. View [Highlighting Data Changes](https://react.syncfusion.com/react-ui/data-grid/cell/highlighting-changes) demo.
+- **Status Bar:** Provides an opt-in summary panel displaying row counts, filtered counts, selection summaries, and cell aggregate statistics with customizable templates and positioning. View [Status Bar](https://react.syncfusion.com/react-ui/data-grid/status-bar) demo. Configuration supports total and filtered row counts, combined counts, selected row counts, selected-cell aggregates (Sum, Average, Count, Min, Max), panel order and placement, unique panel keys, typed `statusPanelParams`, ref-forwarding React templates, and `Grid.getStatusPanel(key)`.
+- **Tree Grid Normal/Inline Row Editing Improvement:** Enhanced inline row editing in Tree Grid with support for row positioning (`Above`, `Below`, `Child`) and hierarchical CRUD data operations. View [Tree Data Editing](https://react.syncfusion.com/react-ui/data-grid/tree-data/editing) demo.
+- **Stacked Header Column Chooser:** Enables managing the visibility of parent and child columns in stacked header layouts through a hierarchical column chooser interface, providing improved control over multi-level column structures. View [Column Chooser](https://react.syncfusion.com/react-ui/data-grid/columns/configuration/?theme=material#multilevel-headers) demo.
+- **#I889180 - Ellipsis Tooltip Customization:** Enables customization of tooltips displayed for cells with `clipMode: 'EllipsisWithTooltip'` using `clipModeSettings.tooltipProps` for greater control over tooltip appearance and behaviour.
+- **TreeGrid toolbar `'Indent'` and `'Outdent'`** — New built-in `ToolbarItems` values for TreeGrid. Indent makes the single selected row a child of the previous visible row (last child, destination expanded); Outdent moves it one level up, directly after its former parent (to the root with a `null` `treeDataParentIdField` in self-referential mode). The row's subtree moves with it and selection and expansion are preserved. Works with both `treeDataChildrenField` and `treeDataIdMapping`/`treeDataParentIdField` data; not recorded in Undo/Redo and does not raise CRUD edit events, consistent with tree row drag and drop.
+
+**Bug Fixes**
+
+- Removed body-appended hidden measurement tables for `EllipsisWithTooltip`, preserving ellipsis and full-text tooltip behaviour.
+- Fixed dynamic `clipMode` updates leaving a stale `sf-clip` or `sf-ellipsistooltip` class on cells. Each cell now keeps only the class for the active clip mode when `clipMode` changes between `Clip`, `Ellipsis`, and `EllipsisWithTooltip`.
+
+## 35.2.12 (2026-11-18)
+
+### Data Grid
+
+**Bug Fixes**
+
+- **#I887657** - Added support for customizing the tree indentation through the `ThemeDefaults` property. The new `ThemeDefaults[theme].treeGridLevelIndent` property holds the indentation in pixels applied at each hierarchy level of the Tree Grid. It defaults to `20`, so the rendered appearance remains unchanged unless the value is customized.
+- **#I887168** - Fixed hidden measurement elements accumulating in the DOM during initial Grid rendering with `clipMode: 'EllipsisWithTooltip'` under React StrictMode. The measurement elements are now reused and cleaned up correctly.
+- **#I886970** - Resolved an issue where the Tree Grid rendered every row twice after the data source was replaced.
+
+## 35.1.46 (2026-11-12)
+
+### Data Grid
+
+**Bug Fixes**
+
+- **#I887338** - Resolved issues with programmatic filter clearing leaving stale filter-bar values, `clearFilter` with an empty array and without arguments not clearing all filters, React StrictMode inconsistencies, and header or aggregate cell clicks incorrectly exposing row data.
+- **#I886968** - Resolved an issue where collapsing a tree-grid node could hide a following shallower sibling row.
+
+## 35.1.43 (2026-11-04)
+
+### Data Grid
+
+**Bug Fixes**
+
+- **#F198640** - Resolved an issue where the Popup Edit dialog could not be closed when the Grid was bound to an empty data source.
+
+## 35.1.39 (2026-10-08)
+
+### Data Grid
+
+**Bug Fixes**
+
+- **#I878266** - Resolved an issue where the Excel Filter `Blanks` option did not return matching records when using the `ODataV4Adaptor`.
+
 ## 35.1.37 (2026-09-29)
 
 ### Data Grid

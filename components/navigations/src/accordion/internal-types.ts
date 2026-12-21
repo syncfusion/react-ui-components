@@ -1,5 +1,5 @@
 import type { Dispatch } from 'react';
-import type { AccordionPanelValue, UseAccordionReturn } from './types';
+import type { AccordionAnimationProps, AccordionPanelValue, UseAccordionReturn } from './types';
 
 /**
  * Specifies the per-panel entry recorded in the hook's registry.
@@ -43,6 +43,13 @@ export interface AccordionContextValue {
      * Specifies the mount predicate used by `<AccordionContent>`.
      */
     shouldMount: (value: AccordionPanelValue) => boolean;
+
+    /**
+     * Specifies the resolved animation settings forwarded to `<AccordionContent>`.
+     *
+     * @private
+     */
+    animation?: AccordionAnimationProps;
 
     /**
      * Specifies whether the styled component should omit its default classes

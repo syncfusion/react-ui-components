@@ -143,3 +143,29 @@ export type ExportType =
     'PDF' |
     'XLSX'|
     'CSV';
+
+/**
+ * Defines the legend layout modes for arranging legend items in the chart.
+ * ```props
+ * Auto :- Intelligently arranges legend items based on available space and maximumColumns.
+ * Horizontal :- Arranges legend items in a single horizontal row.
+ * Vertical :- Arranges legend items in a single vertical column.
+ * ```
+ */
+export type LegendLayout =
+    'Auto' |
+    'Horizontal' |
+    'Vertical';
+
+/**
+ * Specifies the alignment of legend items within the legend container.
+ * ```props
+ * Near :- Aligns legend items to the start (left for horizontal, top for vertical).
+ * Center :- Centers legend items within the legend container.
+ * Far :- Aligns legend items to the end (right for horizontal, bottom for vertical).
+ * ```
+ */
+export type ChartLegendAlignment =
+    'Near' |
+    'Center' |
+    'Far';

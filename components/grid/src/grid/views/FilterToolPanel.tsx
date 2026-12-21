@@ -20,7 +20,7 @@ import { FilterActiveIcon } from '@syncfusion/react-icons/src/icons/filter-activ
 // Event dispatched on the grid root when a header-originated filter dialog opens
 const HEADER_FILTER_OPEN_EVENT: string = 'sf-header-filter-open';
 
-const getColumnKey: (column: Partial<ColumnProps>) => string =
+export const getColumnKey: (column: Partial<ColumnProps>) => string =
     (column: Partial<ColumnProps>): string => column.field || column.uid;
 export const getColumnLabel: (column: Partial<ColumnProps>) => string =
     (column: Partial<ColumnProps>): string => column.headerText || column.field || column.uid || '';

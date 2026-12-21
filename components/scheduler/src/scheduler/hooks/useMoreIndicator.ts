@@ -1,10 +1,32 @@
-import { useCallback, MouseEvent } from 'react';
+import { useCallback, MouseEvent, useRef, useEffect, RefObject } from 'react';
 import { DateService } from '../services/DateService';
 import { useSchedulerPropsContext } from '../context/scheduler-context';
-import { ProcessedEventsData } from '../types/internal-interface';
+import { ProcessedEventsData, MorePopupOpenArgs } from '../types/internal-interface';
 import { EventModel, SchedulerMoreEventsClickEvent } from '../types/scheduler-types';
 import { ResourceLevel } from '../services/ResourceGroupingService';
 import { isNullOrUndefined } from '@syncfusion/react-base';
+
+/**
+ * Options of a "more events" click.
+ *
+ * @private
+ */
+export interface MoreClickOptions {
+    /**
+     * Element the popup is anchored to. Defaults to `e.target`; keyboard activation passes the cell instead.
+     */
+    anchor?: HTMLElement;
+
+    /**
+     * Open the popup, and raise `onMoreEventsClick` with an empty list, when the date has no events. Month and Timeline do not set it.
+     */
+    allowEmpty?: boolean;
+}
+
+/** @private */
+type MoreClickHandler = (
+    e: MouseEvent<HTMLElement>, startDate: Date, resource?: ResourceLevel, endDate?: Date, options?: MoreClickOptions
+) => void;
 
 /**
  * Hook that provides handler for "more events" click to open popup with events for a date.
@@ -18,23 +40,33 @@ import { isNullOrUndefined } from '@syncfusion/react-base';
  */
 export function useMoreIndicator(
     getAllEventsForDate: (dateKey: string, resourceLeaf?: ResourceLevel, startDate?: Date, endDate?: Date) => ProcessedEventsData[]
-): { handleMoreClick: (e: MouseEvent<HTMLElement>, startDate: Date, resource?: ResourceLevel, endDate?: Date) => void; } {
+): { handleMoreClick: MoreClickHandler; } {
     const { onMoreEventsClick, morePopupRef } = useSchedulerPropsContext();
+    const getAllEventsForDateRef: RefObject<typeof getAllEventsForDate> = useRef(getAllEventsForDate);
+    getAllEventsForDateRef.current = getAllEventsForDate;
 
-    const handleMoreClick:
-    (e: MouseEvent<HTMLElement>, startDate: Date, resource?: ResourceLevel, endDate?: Date) => void =
-    useCallback((e: MouseEvent<HTMLElement>, startDate: Date, resource?: ResourceLevel, endDate?: Date): void => {
+    // Re-resolve the open More popup when this row's processed events settle.
+    // `getAllEventsForDate` only changes identity when `useTimelineEvents` rebuilds `rows`,
+    // which is the natural signal that the per-row data (including any `useDeferredValue`
+    // snapshot in grouped Timeline) has caught up to the current `eventsData`.
+    useEffect((): void => {
+        morePopupRef?.current?.refresh?.();
+    }, [getAllEventsForDate, morePopupRef]);
+
+    const handleMoreClick: MoreClickHandler = useCallback((
+        e: MouseEvent<HTMLElement>, startDate: Date, resource?: ResourceLevel, endDate?: Date, options?: MoreClickOptions
+    ): void => {
         if (e && typeof e.stopPropagation === 'function') {
             e.stopPropagation();
         }
 
-        if (startDate && e.target) {
+        if (startDate && (options?.anchor || e.target)) {
             const dateKey: string = DateService.generateDateKey(startDate);
-            const allEvents: (ProcessedEventsData)[] =
-                getAllEventsForDate(dateKey, resource, !isNullOrUndefined(endDate) ? startDate : undefined, endDate);
+            const rangeStart: Date | undefined = !isNullOrUndefined(endDate) ? startDate : undefined;
+            const allEvents: ProcessedEventsData[] = getAllEventsForDateRef.current(dateKey, resource, rangeStart, endDate);
 
-            if (!allEvents || allEvents.length === 0) { return; }
-            const eventModels: EventModel[] = allEvents.map((eventData: ProcessedEventsData) => {
+            if ((!allEvents || allEvents.length === 0) && !options?.allowEmpty) { return; }
+            const eventModels: EventModel[] = (allEvents ?? []).map((eventData: ProcessedEventsData) => {
                 return eventData.event;
             });
             const moreEventsArgs: SchedulerMoreEventsClickEvent = {
@@ -47,10 +79,22 @@ export function useMoreIndicator(
             }
             if (!moreEventsArgs.cancel && morePopupRef?.current) {
                 const groupOrder: (string | number)[] | undefined = resource?.groupOrder;
-                morePopupRef.current.open(startDate, eventModels, e.target as HTMLElement, groupOrder);
+                const resolveCurrentEvents: () => EventModel[] = (): EventModel[] => {
+                    const resolved: ProcessedEventsData[] = getAllEventsForDateRef.current(dateKey, resource, rangeStart, endDate);
+                    return (resolved ?? []).map((eventData: ProcessedEventsData) => eventData.event);
+                };
+                const openArgs: MorePopupOpenArgs = {
+                    date: startDate,
+                    events: eventModels,
+                    target: (options?.anchor ?? e.target) as HTMLElement,
+                    groupOrder,
+                    groupIndex: resource?.groupIndex,
+                    resolveCurrentEvents
+                };
+                morePopupRef.current.open(openArgs);
             }
         }
-    }, [getAllEventsForDate, onMoreEventsClick, morePopupRef]);
+    }, [onMoreEventsClick]);
 
     return { handleMoreClick };
 }

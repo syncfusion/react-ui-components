@@ -5,6 +5,7 @@ import { GridRef } from '../types/grid.interfaces';
 import { applyColumnWidthConstraints, parseUnit } from '../utils';
 import { ResizeMode } from '../types/enum';
 import { ITooltip } from '@syncfusion/react-popups';
+import { isNullOrUndefined } from '@syncfusion/react-base';
 
 /* eslint-disable valid-jsdoc */
 /**
@@ -282,6 +283,7 @@ const useColumnResize: <T>(
                 const cellRect: DOMRect = cell.getBoundingClientRect();
                 const headerCell: HTMLElement = cell.querySelector('.sf-grid-header-cell');
                 const column: ColumnProps = gridRef.current.getColumnByUid(headerCell.getAttribute('data-mappinguid'));
+                if (isNullOrUndefined(column)) { return; }
                 const startEvent: ColumnResizeStartEvent = {
                     cancel: false,
                     column,

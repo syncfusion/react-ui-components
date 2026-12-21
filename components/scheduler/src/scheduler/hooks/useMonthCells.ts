@@ -124,7 +124,8 @@ export function useMonthCells(props: MonthCellsProps): MonthCellsResult {
         selectedDate,
         workDays,
         showWeekend,
-        maxEventsStack = 3
+        maxEventsStack = 3,
+        dateRange
     } = useSchedulerPropsContext();
 
     const { locale } = useProviderContext();
@@ -150,8 +151,11 @@ export function useMonthCells(props: MonthCellsProps): MonthCellsResult {
         if (!DateService.isSameMonth(date, selectedDate)) {
             classNames += ' sf-other-month';
         }
+        if (!DateService.isDateWithinRange(date, dateRange)) {
+            classNames += ` ${CSS_CLASSES.DISABLED}`;
+        }
         return classNames;
-    }, [workDays, selectedDate]);
+    }, [workDays, selectedDate, dateRange]);
 
     /**
      * Format the date display in the cell

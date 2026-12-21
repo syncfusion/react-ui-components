@@ -1,9 +1,9 @@
 import { inputBaseProps, HorizontalAlignment } from '@syncfusion/react-inputs';
 import { CalendarBaseProps, CalendarUiProps } from '../calendar';
 import { LabelMode, Variant, Size } from '@syncfusion/react-base';
-import { PopupSettings, CollisionAxis, CollisionType } from '@syncfusion/react-popups';
+import { PopupSettings, CollisionAxis, CollisionType, AlignmentPoint, HorizontalAlign, VerticalAlign } from '@syncfusion/react-popups';
 export { Variant, Size, HorizontalAlignment };
-export { PopupSettings, CollisionAxis, CollisionType };
+export { PopupSettings, CollisionAxis, CollisionType, AlignmentPoint, HorizontalAlign, VerticalAlign };
 
 /**
  * Specifies the variant behavior for picker components, determining how the popup is displayed across devices.

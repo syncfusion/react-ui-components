@@ -1,6 +1,7 @@
-import { useRef, useMemo, useImperativeHandle, forwardRef, MouseEvent, HTMLAttributes, useCallback, CSSProperties, Dispatch, FocusEventHandler, ReactElement, ReactNode, Ref, RefObject, SetStateAction, FocusEvent, KeyboardEvent, ForwardRefExoticComponent, RefAttributes } from 'react';
+import { useRef, useMemo, useImperativeHandle, forwardRef, MouseEvent, HTMLAttributes, useCallback, CSSProperties, Dispatch, FocusEventHandler, ReactElement, ReactNode, Ref, RefObject, SetStateAction, FocusEvent, KeyboardEvent, ForwardRefExoticComponent, RefAttributes, useEffect } from 'react';
 import { Browser } from '@syncfusion/react-base';
 import { MenuAnimationProps, MenuSelectEvent, Orientation, SubmenuRenderMode } from '../../../menu';
+import { FocusHoverState } from '../../../menu/types';
 import { MenuContext, type MenuContextValue } from '../../context-provider/useMenuContext';
 import { COMMON_CLASSES, MENU_CLASSES } from '../../constants';
 import { MenuItemRegistration, useMenu } from '../../hooks/useMenu';
@@ -102,12 +103,14 @@ export const MenuList: ForwardRefExoticComponent<MenuListProps & RefAttributes<I
         }, [pathStates.focusedItems, setPathStates, getItemsByPath]);
 
         const handleRootMouseLeave: (e: MouseEvent<HTMLDivElement>) => void = useCallback((e: MouseEvent<HTMLDivElement>): void => {
+            if (itemOnClick) {
+                setPathStates((prev: FocusHoverState): FocusHoverState => ({ focusedItems: prev.focusedItems, hoveredItems: null }));
+                return;
+            }
             blurFocusedMenuElement();
             setPathStates({ focusedItems: null, hoveredItems: null });
-            if (!itemOnClick) {
-                closeAllSubmenus();
-                onClose?.(e.nativeEvent as Event);
-            }
+            closeAllSubmenus();
+            onClose?.(e.nativeEvent as Event);
         }, [itemOnClick, closeAllSubmenus, setPathStates, blurFocusedMenuElement, onClose]);
 
         const handleRootBlur: FocusEventHandler<HTMLDivElement> = useCallback((e: FocusEvent<HTMLDivElement, Element>) => {
@@ -122,9 +125,26 @@ export const MenuList: ForwardRefExoticComponent<MenuListProps & RefAttributes<I
                     }
                 }
             }
+            if (itemOnClick && related instanceof Element && related.closest(`.${MENU_CLASSES.BASE}`)) { return; }
             closeAllSubmenus();
             setPathStates({ focusedItems: null, hoveredItems: null });
-        }, [closeAllSubmenus, setPathStates, submenuRefs]);
+        }, [itemOnClick, closeAllSubmenus, setPathStates, submenuRefs]);
+
+        useEffect((): (() => void) | void => {
+            if (!embedded || !itemOnClick || !openSubmenus.length) { return; }
+            const closeOutsideClick: (event: Event) => void = (event: Event): void => {
+                const target: EventTarget | null = event.target;
+                if (!(target instanceof Node) || rootRef.current?.contains(target) ||
+                    [...submenuRefs.current.values()].some(
+                        (menu: HTMLElement | null): boolean => menu?.contains(target) ?? false
+                    )) { return; }
+                closeAllSubmenus();
+                setPathStates({ focusedItems: null, hoveredItems: null });
+                onClose?.(event);
+            };
+            document.addEventListener('click', closeOutsideClick);
+            return (): void => { document.removeEventListener('click', closeOutsideClick); };
+        }, [embedded, itemOnClick, openSubmenus.length, submenuRefs, closeAllSubmenus, setPathStates, onClose]);
 
         const handleRootFocus: (e: FocusEvent<HTMLUListElement, Element>) => void =
             useCallback((e: FocusEvent<HTMLUListElement, Element>): void => {

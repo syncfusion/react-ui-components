@@ -14,3 +14,6 @@ export const TREE_VIEW_KEYS: Record<string, string> = {
 } as const;
 
 export const TYPE_AHEAD_DEBOUNCE_MS: number = 300;
+
+export const AUTOSCROLL_INTERVAL: number = 200;
+export const AUTOSCROLL_STEP: number = 20;

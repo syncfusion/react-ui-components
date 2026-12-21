@@ -356,6 +356,14 @@ export interface ExcelCellCustomizeArgs<T = Record<string, unknown>> {
      * @type {CellStyle}
      */
     style?: CellStyle;
+
+    /**
+     * Indicates whether the current export is a CSV export.
+     *
+     * @type {boolean}
+     * @default false
+     */
+    isCsv?: boolean;
 }
 
 /**
@@ -406,6 +414,14 @@ export interface ExcelBeforeExportEvent<T = Record<string, unknown>> {
      * @default false
      */
     cancel: boolean;
+
+    /**
+     * Indicates whether the current export is a CSV export.
+     *
+     * @type {boolean}
+     * @default false
+     */
+    isCsv?: boolean;
 }
 
 /**
@@ -459,6 +475,14 @@ export interface ExcelAfterExportEvent<T = Record<string, unknown>> {
      * @type {Promise<{ blobData: Blob }>}
      */
     promise?: Promise<{ blobData: Blob }>;
+
+    /**
+     * Indicates whether the current export is a CSV export.
+     *
+     * @type {boolean}
+     * @default false
+     */
+    isCsv?: boolean;
 }
 
 /**

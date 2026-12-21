@@ -1,6 +1,6 @@
 {
   "name": "@syncfusion/react-icons",
-  "version": "34.1.29",
+  "version": "36.1.28",
   "description": "Syncfusion React Icons for React applications",
   "author": "Syncfusion Inc.",
   "license": "SEE LICENSE IN license",
@@ -37,6 +37,5 @@
     "build": "gulp component-build"
   },
   "typings": "index.d.ts",
-  "sideEffects": false,
-  "dependencies": {}
+  "sideEffects": false
 }

@@ -1,6 +1,6 @@
 {
   "name": "@syncfusion/react-popups",
-  "version": "34.1.29",
+  "version": "36.1.28",
   "description": "Syncfusion React popup package is a feature-rich collection of UI components such as Dialog and Tooltip, used to display contextual information or messages in separate pop-ups.",
   "author": "Syncfusion Inc.",
   "license": "SEE LICENSE IN license",
@@ -32,9 +32,9 @@
   "module": "./index.js",
   "readme": "README.md",
   "dependencies": {
-    "@syncfusion/react-base": "~34.1.29",
-    "@syncfusion/react-buttons": "~34.1.29",
-    "@syncfusion/react-icons": "~34.1.29"
+    "@syncfusion/react-base": "~36.1.28",
+    "@syncfusion/react-buttons": "~36.1.28",
+    "@syncfusion/react-icons": "~36.1.28"
   },
   "devDependencies": {
     "gulp": "4.0.2",

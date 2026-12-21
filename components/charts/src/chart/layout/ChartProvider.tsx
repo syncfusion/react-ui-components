@@ -196,6 +196,7 @@ export const ChartProvider: React.FC<{
         [primaryXAxis as AxisModel, primaryYAxis as AxisModel, ...chartAxes]
     ]);
 
+
     return (
         <ChartContext.Provider value={contextValue}>
             {props.children}

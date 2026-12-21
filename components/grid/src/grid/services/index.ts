@@ -6,3 +6,4 @@ export { pdfExportService } from './pdf-export-service';
 export { pdfWindowManager } from './pdf-window-manager';
 export * from './detail-grid-cache';
 export { excelExportService } from './excel-export-service';
+export * from './change-highlight.service';

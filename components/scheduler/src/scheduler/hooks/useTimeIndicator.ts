@@ -1,5 +1,8 @@
 import { useState, useRef, useCallback, useEffect, RefObject } from 'react';
 import { DateService, MS_PER_MINUTE, MINUTES_PER_HOUR, HOURS_PER_DAY } from '../services/DateService';
+import { ResourceGroupingContextType, useResourceGroupingContext } from '../context/resource-grouping-context';
+import { CellData } from '../types/internal-interface';
+import { useVerticalViewVirtualizer, VerticalVirtualState } from '../context/vertical-virtual-context';
 
 // Define types for the hook
 type TimeIndicatorColumn = {
@@ -61,6 +64,8 @@ export const useTimeIndicator: ({
     const [isVisible, setIsVisible] = useState<boolean>(false);
     const [isWithinBounds, setIsWithinBounds] = useState<boolean>(false);
     const intervalRef: RefObject<NodeJS.Timeout | null> = useRef<NodeJS.Timeout | null>(null);
+    const resourceGrouping: ResourceGroupingContextType = useResourceGroupingContext();
+    const virtualizer: VerticalVirtualState = useVerticalViewVirtualizer();
 
     const isMultiDayView: boolean = renderDates.length > 1;
     const hasValidRenderDates: boolean = Boolean(renderDates && renderDates.length > 0);
@@ -187,6 +192,51 @@ export const useTimeIndicator: ({
             };
         }
 
+        // Builds indicator columns for vertical views (Day, Week, WorkWeek) and resource-grouped views.
+        if (viewMode !== 'timeline' && resourceGrouping?.isGroupingEnabled && !resourceGrouping.groupConfig?.byDate) {
+            const effectiveColumnLevels: CellData[][] = resourceGrouping.columnLevels;
+            const effectiveLeafColumns: CellData[] = effectiveColumnLevels[effectiveColumnLevels.length - 1] || [];
+            const dateColumns: (CellData & { date: Date })[] = effectiveLeafColumns.filter(
+                (column: CellData): column is CellData & { date: Date } => column.date instanceof Date
+            );
+
+            if (dateColumns.length > 0) {
+                const firstLeaf: CellData = dateColumns[0];
+                const belongsToFirstLeaf: (column: CellData) => boolean = (column: CellData): boolean => {
+                    if (firstLeaf.groupIndex !== undefined) {
+                        return column.groupIndex === firstLeaf.groupIndex;
+                    }
+                    return firstLeaf.groupOrder !== undefined &&
+                        column.groupOrder?.join('-') === firstLeaf.groupOrder.join('-');
+                };
+                const columnWidth: number = 100 / dateColumns.length;
+                const columns: TimeIndicatorColumn[] = [];
+
+                dateColumns.forEach((column: CellData, index: number) => {
+                    // Only mounted columns get a bar; the percentages keep using the full column list so they stay aligned.
+                    if (virtualizer.enabled && (index < virtualizer.startIndex || index > virtualizer.endIndex)) { return; }
+                    const isCurrentDay: boolean = DateService.isSameDay(column.date, currentTime);
+                    const isPreviousDay: boolean = column.date < currentTime && !isCurrentDay;
+
+                    if (isCurrentDay || (isPreviousDay && belongsToFirstLeaf(column))) {
+                        columns.push({
+                            key: index,
+                            isCurrentDay,
+                            leftPosition: index * columnWidth,
+                            columnWidth
+                        });
+                    }
+                });
+
+                return {
+                    isMultiDayView,
+                    hasValidRenderDates,
+                    columns,
+                    isCurrentDayRendered
+                };
+            }
+        }
+
         const columns: TimeIndicatorColumn[] = renderDates.map((date: Date, index: number) => {
             const isCurrentDay: boolean = DateService.isSameDay(date, currentTime);
             const isPreviousDay: boolean = date < currentTime && !DateService.isSameDay(date, currentTime);
@@ -213,7 +263,9 @@ export const useTimeIndicator: ({
             columns,
             isCurrentDayRendered
         };
-    }, [isMultiDayView, hasValidRenderDates, renderDates, timezone]);
+    }, [isMultiDayView, hasValidRenderDates, renderDates, timezone, viewMode,
+        resourceGrouping?.isGroupingEnabled, resourceGrouping?.groupConfig?.byDate, resourceGrouping?.columnLevels,
+        virtualizer.enabled, virtualizer.startIndex, virtualizer.endIndex]);
 
     useEffect(() => {
         if (onPositionUpdate) {

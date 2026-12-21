@@ -922,8 +922,8 @@ export const DateTimePicker: React.ForwardRefExoticComponent<IDateTimePickerProp
                                     onKeyDown={handleKeyDown}
                                     relateTo={document.body}
                                     style={{ top: '0px', left: '0px', position: 'relative' }}
-                                    position={{ X: 'center', Y: 'center' }}
-                                    collision={{ X: CollisionType.Fit, Y: CollisionType.Fit }}
+                                    popupAlign={{horizontal: 'center', vertical: 'center'}}
+                                    anchorAlign={{horizontal: 'center', vertical: 'center'}}
                                     role="dialog"
                                     {...resolvedPopupSettings}
                                 >
@@ -947,7 +947,8 @@ export const DateTimePicker: React.ForwardRefExoticComponent<IDateTimePickerProp
                                 onOpen={onPopupOpen}
                                 onKeyDown={handleKeyDown}
                                 relateTo={containerRef.current as HTMLElement}
-                                position={{ X: 'left', Y: 'bottom' }}
+                                popupAlign={{ horizontal: 'left', vertical: 'top' }}
+                                anchorAlign={{ horizontal: 'left', vertical: 'bottom' }}
                                 collision={{ X: CollisionType.Flip, Y: CollisionType.Flip }}
                                 offsetY={4}
                                 role="dialog"

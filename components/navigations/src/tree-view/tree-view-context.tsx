@@ -2,6 +2,7 @@ import { createContext, useContext, useMemo, memo, ReactNode, Dispatch, Context,
 import { CheckState, TreeNodeId, TreeViewProps, TreeEditEvent } from './types';
 import { TreeNodeMap, ChildIndexMap, TreeViewState, TreeViewAction, NormalizedTreeNode } from './internal-types';
 import { UseTreeEditResult } from './state/use-tree-edit';
+import { UseTreeDragDropResult } from './state/use-tree-drag-drop';
 
 /**
  * The full context value exposed to the rendering layer.
@@ -30,6 +31,7 @@ export interface TreeViewContextValue extends TreeViewProps {
     onFocus: (id: TreeNodeId | null) => void;
     registerNode: (id: TreeNodeId, el: HTMLLIElement | null) => void;
     rowTemplate?: ReactNode | null;
+    dragDrop: UseTreeDragDropResult;
 }
 
 export interface TreeViewProviderProps {

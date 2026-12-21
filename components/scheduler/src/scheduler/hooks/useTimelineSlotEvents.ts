@@ -1,10 +1,10 @@
 import { EventModel } from '../types/scheduler-types';
-import { DateService, MINUTES_PER_HOUR, MS_PER_MINUTE } from '../services/DateService';
+import { DateService, MINUTES_PER_DAY, MINUTES_PER_HOUR, MS_PER_MINUTE } from '../services/DateService';
 import { TimelineEventRow, TimelineProcessedEvent } from '../types/internal-interface';
 import { EventService } from '../services/EventService';
 import {
     assignTimelineEventPositions, buildPositionedTimelineEvent, calculateTimelineEventRowHeight, collectTimelineEventsForDate,
-    getEventOverlappingInfo, TimelineEventBuilders, TimelineEventMetadata, TimelineEventsByDateMap, getDayBounds
+    getDensestSlotEventCount, getEventOverlappingInfo, TimelineEventBuilders, TimelineEventMetadata, TimelineEventsByDateMap, getDayBounds
 } from '../utils/actions';
 
 const createTimelineDateOverlapChecker: (
@@ -109,7 +109,19 @@ export function buildRowsByTimeSlot(
         const eventsOverlap: (eventA: EventModel, eventB: EventModel) => boolean =
             createTimelineDateOverlapChecker(date, config.startMinutes, config.endMinutes);
         if (eventsOnThisDate.length > 0) {
-            const sortedEvents: EventModel[] = DateService.sortByTimeAndSpan([...eventsOnThisDate]);
+            let visibleEvents: EventModel[] = [...eventsOnThisDate];
+            if (viewStartMinutes !== 0 || config.endMinutes !== MINUTES_PER_DAY) {
+                visibleEvents = eventsOnThisDate.filter((event: EventModel) => {
+                    if (event.isAllDay) { return true; }
+                    const dayStart: Date = DateService.normalizeDate(date);
+                    const visibleStart: Date = new Date(dayStart);
+                    visibleStart.setMinutes(viewStartMinutes, 0, 0);
+                    const visibleEnd: Date = new Date(dayStart);
+                    visibleEnd.setMinutes(config.endMinutes, 0, 0);
+                    return event.startTime < visibleEnd && event.endTime > visibleStart;
+                });
+            }
+            const sortedEvents: EventModel[] = DateService.sortByTimeAndSpan(visibleEvents);
             const eventPositionMap: Map<string, number> = assignTimelineEventPositions(
                 sortedEvents, eventMetadata, multiDayPositionCache, eventsOverlap
             );
@@ -176,28 +188,30 @@ export function buildRowsByTimeSlot(
             : allEventsForDate.filter(
                 (evt: TimelineProcessedEvent) => (evt.positionIndex ?? 0) >= maxVisible
             );
-        let densestSlotEventCount: number = 0;
         const dayStartMs: number = DateService.normalizeDate(date).getTime();
-        for (let slotIdx: number = 0; slotIdx < slots.length; slotIdx++) {
-            const slotStartRelative: number = slots[slotIdx as number]?.minutesFromStart ?? (slotIdx * intervalMinutes);
+        const slotRanges: Array<{ start: number; end: number }> = slots.map((slot: { minutesFromStart: number }, slotIdx: number) => {
+            const slotStartRelative: number = slot.minutesFromStart ?? (slotIdx * intervalMinutes);
             const slotEndRelative: number = slots[slotIdx + 1]?.minutesFromStart ?? (slotStartRelative + intervalMinutes);
-            const rangeStart: number = dayStartMs + ((viewStartMinutes + slotStartRelative) * MS_PER_MINUTE);
-            const rangeEnd: number = dayStartMs + ((viewStartMinutes + slotEndRelative) * MS_PER_MINUTE);
-            const overlappingEvents: TimelineProcessedEvent[] = allEventsForDate.filter(
-                (evt: TimelineProcessedEvent) => {
-                    const { start, end } = DateService.getEventRange(evt);
-                    return getEventOverlappingInfo(start, end, rangeStart, rangeEnd);
+            return {
+                start: dayStartMs + ((viewStartMinutes + slotStartRelative) * MS_PER_MINUTE),
+                end: dayStartMs + ((viewStartMinutes + slotEndRelative) * MS_PER_MINUTE)
+            };
+        });
+        const densestSlotEventCount: number = rowAutoHeight
+            ? getDensestSlotEventCount(allEventsForDate, slotRanges)
+            : 0;
+        if (!rowAutoHeight) {
+            for (let slotIdx: number = 0; slotIdx < slots.length; slotIdx++) {
+                const range: { start: number; end: number } = slotRanges[slotIdx as number];
+                const hiddenInSlot: TimelineProcessedEvent[] = hiddenEvents.filter(
+                    (evt: TimelineProcessedEvent) => {
+                        const { start, end } = DateService.getEventRange(evt);
+                        return getEventOverlappingInfo(start, end, range.start, range.end);
+                    }
+                );
+                if (hiddenInSlot.length > 0) {
+                    allSlotHiddenInfo.set(slotIdx, { count: hiddenInSlot.length });
                 }
-            );
-            densestSlotEventCount = Math.max(densestSlotEventCount, overlappingEvents.length);
-            const hiddenInSlot: TimelineProcessedEvent[] = hiddenEvents.filter(
-                (evt: TimelineProcessedEvent) => {
-                    const { start, end } = DateService.getEventRange(evt);
-                    return getEventOverlappingInfo(start, end, rangeStart, rangeEnd);
-                }
-            );
-            if (hiddenInSlot.length > 0) {
-                allSlotHiddenInfo.set(slotIdx, { count: hiddenInSlot.length });
             }
         }
         for (const evt of allVisibleEvents) {

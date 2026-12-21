@@ -1,10 +1,11 @@
-import { useState, useCallback, MouseEvent } from 'react';
+import { useState, useCallback, useMemo, MouseEvent, KeyboardEvent } from 'react';
 import { DateService } from '../services/DateService';
 import { useProviderContext, formatDate } from '@syncfusion/react-base';
 import { useSchedulerPropsContext } from '../context/scheduler-context';
 import { useSchedulerRenderDatesContext } from '../context/scheduler-render-dates-context';
 import { SchedulerDateChangeEvent } from '../types/scheduler-types';
 import { ViewService } from '../services/ViewService';
+import { CSS_CLASSES } from '../common/constants';
 
 /**
  * Interface for date header cell data
@@ -36,6 +37,11 @@ export interface DateHeaderCell {
      * Whether this date is a weekend
      */
     isWeekend?: boolean;
+
+    /**
+     * Whether the date is outside the configured minDate/maxDate range
+     */
+    isDisabled?: boolean;
 
     /**
      * CSS class names for the cell
@@ -95,7 +101,7 @@ interface DateHeaderResult {
 export function useDateHeader(): DateHeaderResult {
 
     const { renderDates } = useSchedulerRenderDatesContext();
-    const { showWeekNumber, workDays, weekRule, firstDayOfWeek, timezone } = useSchedulerPropsContext();
+    const { showWeekNumber, workDays, weekRule, firstDayOfWeek, timezone, dateRange } = useSchedulerPropsContext();
     const { locale } = useProviderContext();
 
     const [isAllDayCollapsed, setIsAllDayCollapsed] = useState<boolean>(true);
@@ -113,28 +119,34 @@ export function useDateHeader(): DateHeaderResult {
         setIsAllDayCollapsed((prevState: boolean) => !prevState);
     }, []);
 
-    const headerCells: DateHeaderCell[] = renderDates.map((date: Date, index: number): DateHeaderCell => {
-        const isToday: boolean = DateService.isSameDay(date, DateService.getCurrentTime(timezone));
-        const isWeekend: boolean = DateService.isWeekend(date, workDays);
-        const dayName: string = formatDate(date, { type: 'date', skeleton: 'E', locale });
-        const dateNumber: string = formatDate(date, { type: 'date', skeleton: 'd', locale });
+    const currentTime: Date = DateService.getCurrentTime(timezone);
+    const headerCells: DateHeaderCell[] = useMemo((): DateHeaderCell[] => {
+        return renderDates.map((date: Date, index: number): DateHeaderCell => {
+            const isToday: boolean = DateService.isSameDay(date, currentTime);
+            const isWeekend: boolean = DateService.isWeekend(date, workDays);
+            const dayName: string = formatDate(date, { type: 'date', skeleton: 'E', locale });
+            const dateNumber: string = formatDate(date, { type: 'date', skeleton: 'd', locale });
 
-        const cellClassNames: string = [
-            'sf-header-cells',
-            isToday ? 'sf-current-day' : '',
-            isWeekend ? 'sf-weekend' : ''
-        ].filter(Boolean).join(' ');
+            const isDisabled: boolean = !DateService.isDateWithinRange(date, dateRange);
+            const cellClassNames: string = [
+                'sf-header-cells',
+                isDisabled ? CSS_CLASSES.DISABLED : '',
+                isToday ? 'sf-current-day' : '',
+                isWeekend ? 'sf-weekend' : ''
+            ].filter(Boolean).join(' ');
 
-        return {
-            date,
-            dayName,
-            dateNumber,
-            isToday,
-            isWeekend,
-            className: cellClassNames,
-            key: `sf-header-cells-${index}`
-        };
-    });
+            return {
+                date,
+                dayName,
+                dateNumber,
+                isToday,
+                isWeekend,
+                isDisabled,
+                className: cellClassNames,
+                key: `sf-header-cells-${index}`
+            };
+        });
+    }, [renderDates, currentTime, workDays, locale, dateRange]);
 
     return {
         headerCells,
@@ -152,9 +164,11 @@ export function useDateHeader(): DateHeaderResult {
 interface NavigateResult {
 
     /**
-     * Handle date click to navigate to day view (for vertical views)
+     * Handle date click or key activation to navigate to day view (for vertical views).
+     * With `isTimelineYear` the target is TimelineDay, else Day, whichever is offered.
      */
-    handleDateClick: (event: MouseEvent<HTMLElement>, date: Date, isTimelineView?: boolean) => void;
+    handleDateClick: (event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>, date: Date, isTimelineView?: boolean,
+        isTimelineYear?: boolean) => void;
 }
 
 /**
@@ -167,29 +181,38 @@ export function useNavigate(): NavigateResult {
 
     const {
         onViewChange,
-        onSelectedDateChange, getAvailableViews
+        onSelectedDateChange, getAvailableViews, dateRange
     } = useSchedulerPropsContext();
 
     /**
-     * Handle date click to navigate to day view
+     * Handle date click or key activation to navigate to day view
      *
-     * @param {MouseEvent<HTMLElement>} event - The mouse event that initiated the date click.
-     * @param {Date} date - The date that was clicked
-     * @param {boolean} isTimeline - Whether the click occurred in a timeline view
+     * @param {MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>} event - The event that initiated the date activation.
+     * @param {Date} date - The date that was activated
+     * @param {boolean} isTimeline - Whether the activation occurred in a timeline view
+     * @param {boolean} isTimelineYear - Whether it occurred on a Timeline year day number: leads to TimelineDay, else Day
      */
-    const handleDateClick: (event: MouseEvent<HTMLElement>, date: Date, isTimeline?: boolean) => void =
-    useCallback((event: MouseEvent<HTMLElement>, date: Date, isTimeline?: boolean): void => {
+    const handleDateClick: (event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>, date: Date, isTimeline?: boolean,
+        isTimelineYear?: boolean) => void =
+    useCallback((event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>, date: Date, isTimeline?: boolean,
+                 isTimelineYear?: boolean): void => {
         event.preventDefault();
         event.stopPropagation();
-        const isDayViewAvailable: boolean = ViewService.isDayViewAvailable(getAvailableViews);
-        const isAgendaViewAvailable: boolean = ViewService.isAgendaViewAvailable(getAvailableViews);
+        if (!DateService.isDateWithinRange(date, dateRange)) { return; }
         const dateChangeEvent: SchedulerDateChangeEvent = { value: date };
-        const targetView: string | null = isTimeline ? (isAgendaViewAvailable ? 'Agenda' : null) : (isDayViewAvailable ? 'Day' : null);
+        let targetView: string | null;
+        if (isTimelineYear) {
+            targetView = ViewService.getDateActivationTarget(getAvailableViews);
+        } else {
+            const isDayViewAvailable: boolean = ViewService.isDayViewAvailable(getAvailableViews);
+            const isAgendaViewAvailable: boolean = ViewService.isAgendaViewAvailable(getAvailableViews);
+            targetView = isTimeline ? (isAgendaViewAvailable ? 'Agenda' : null) : (isDayViewAvailable ? 'Day' : null);
+        }
         if (targetView) {
             onSelectedDateChange(dateChangeEvent);
             onViewChange({ value: targetView });
         }
-    }, [onSelectedDateChange, onViewChange, getAvailableViews]);
+    }, [onSelectedDateChange, onViewChange, getAvailableViews, dateRange]);
 
     return {
         handleDateClick

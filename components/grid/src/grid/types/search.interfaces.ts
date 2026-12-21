@@ -7,6 +7,127 @@ import { VirtualSettings } from './virtualization.interface';
 import { editModule } from './edit.interfaces';
 
 /**
+ * Describes a searchable date column passed with search metadata.
+ */
+export interface DateColumnMetadata {
+    /** Column field name. */
+    field: string;
+
+    /** Grid column type normalized for date search. */
+    type: 'date' | 'datetime';
+
+    /** Configured column format, or `default` when no format is configured. */
+    format: string;
+
+    /** Locale used to interpret the column format. */
+    locale?: string;
+}
+
+/**
+ * Serializable date-search context attached to a Grid search operation.
+ */
+export interface DateSearchMetadata {
+    /** Search input entered in the Grid search UI. */
+    searchKey: string;
+
+    /** Fields included in the search, including non-date fields. */
+    fieldNames: string[];
+
+    /** Date columns indexed by their field names. */
+    dateColumns?: Record<string, DateColumnMetadata>;
+
+    /** Search matching operator. */
+    operator?: string;
+
+    /** Whether matching distinguishes character case. */
+    caseSensitive?: boolean;
+
+    /** Whether matching ignores accent marks. */
+    ignoreAccent?: boolean;
+}
+
+/**
+ * Return value of the immediate-search hook.
+ * Exposes toolbar input handlers and pending-search state to Grid internals.
+ *
+ * @private
+ */
+export interface UseImmediateSearchResult {
+    /**
+     * Updates the pending search when toolbar input changes.
+     *
+     * @param {string} value - Current toolbar input.
+     * @returns {void}
+     */
+    handleInputChange: (value: string) => void;
+
+    /**
+     * Submits the current toolbar input immediately.
+     *
+     * @param {string} value - Search value to submit.
+     * @returns {void}
+     */
+    handleExplicitSubmit: (value: string) => void;
+
+    /**
+     * Cancels pending input and clears the search.
+     *
+     * @returns {void}
+     */
+    handleEscape: () => void;
+
+    /**
+     * Clears the search and cancels its pending submission.
+     *
+     * @returns {void}
+     */
+    clearSearch: () => void;
+
+    /**
+     * Cancels the pending timer and submits the value.
+     *
+     * @param {string} value - Search value to submit.
+     * @returns {void}
+     */
+    submitImmediate: (value: string) => void;
+
+    /**
+     * Indicates whether a debounced search is pending.
+     *
+     * @returns {boolean}
+     */
+    isPending: () => boolean;
+
+    /**
+     * Returns the input value scheduled for submission.
+     *
+     * @returns {string}
+     */
+    getPendingValue: () => string;
+
+    /**
+     * Indicates whether immediate submission mode is enabled.
+     */
+    isImmediateMode: boolean;
+}
+
+/**
+ * Stores the pending immediate-search timer and value.
+ *
+ * @private
+ */
+export interface DebounceState {
+    /** Active debounce timer, when scheduled. */
+    timerId: NodeJS.Timeout | null;
+
+    /** Most recent input value scheduled for submission. */
+    lastValue: string;
+
+    /** Indicates whether a debounce timer is active. */
+    isPending: boolean;
+}
+
+/**
  * Configures search functionality for the Data Grid component.
  * Defines settings for enabling search, specifying search fields, and controlling search behavior.
  * Manages how data is filtered based on user search input across grid columns.
@@ -65,6 +186,26 @@ export interface SearchSettings {
      * @default false
      */
     ignoreAccent?: boolean;
+
+    /**
+     * Specifies the toolbar search submission mode for the grid.
+     * 'OnEnter' mode requires explicit submission (Enter key, button click, etc.); typing alone does not search.
+     * 'Immediate' mode debounces toolbar input and submits after the configured delay without further input.
+     * Allows opt-in automatic search while preserving backward-compatible explicit-submit behavior.
+     *
+     * @default 'OnEnter'
+     */
+    mode?: 'OnEnter' | 'Immediate';
+
+    /**
+     * Specifies the debounce delay in milliseconds for immediate toolbar search submission mode.
+     * Only applies when mode is set to 'Immediate'; ignored in 'OnEnter' mode.
+     * Controls how long the grid waits after the user stops typing before submitting the search.
+     * Reduces the number of requests for remote data sources and improves performance.
+     *
+     * @default 1500
+     */
+    immediateModeDelay?: number;
 }
 
 

@@ -50,7 +50,8 @@ const useToolbar: (config: ToolbarConfig, editModule?: editModule, selectionModu
     // Always call hooks in the same order - no conditional hooks
     const [isRendered, setIsRendered] = useState<boolean>(false);
     // Track disabled state using React state instead of DOM manipulation
-    const [disabledItemsState, setDisabledItemsState] = useState<Set<string>>(new Set<string>());
+    const [disabledItemsState, setDisabledItemsState] = useState<Set<string>>(
+        () => new Set<string>([`${config.gridId}_indent`, `${config.gridId}_outdent`]));
     // Track add new row input disabled state instead of DOM manipulation
     const [addRowInputsDisabled, setAddRowInputsDisabled] = useState<boolean>(false);
     const toolbarRef: React.RefObject<IToolbar> = useRef<IToolbar | null>(null);
@@ -133,6 +134,23 @@ const useToolbar: (config: ToolbarConfig, editModule?: editModule, selectionModu
             enableItemsList.push(`${gridId}_redo`);
         } else {
             disableItemsList.push(`${gridId}_redo`);
+        }
+
+        const treeActive: boolean = typeof gridRef?.current?.treeCanReparentRow === 'function' &&
+            gridRef.current.treeNormalizedData !== undefined;
+        if (treeActive) {
+            const selectedIndex: number = selectedRowIndexes.length === 1 ? selectedRowIndexes[0] : -1;
+            const idle: boolean = selectedIndex >= 0 && gridRef.current.isEdit !== true;
+            const treeRows: unknown[] = (viewData ?? []) as unknown[];
+            (['indent', 'outdent'] as const).forEach((action: 'indent' | 'outdent'): void => {
+                if (idle && gridRef.current.treeCanReparentRow(action, selectedIndex, treeRows)) {
+                    enableItemsList.push(`${gridId}_${action}`);
+                } else {
+                    disableItemsList.push(`${gridId}_${action}`);
+                }
+            });
+        } else {
+            disableItemsList.push(`${gridId}_indent`, `${gridId}_outdent`);
         }
 
         if (editSettings?.allowAdd === true && editSettings?.mode !== 'Cell') {
@@ -380,6 +398,34 @@ const useToolbar: (config: ToolbarConfig, editModule?: editModule, selectionModu
                 gridRef.current.redo?.();
             }
             break;
+
+        case `${gridId}_advancedfilter`:
+            gridRef?.current?.openAdvancedFilterDialog?.();
+            break;
+
+        case `${gridId}_indent`:
+        case `${gridId}_outdent`: {
+            const grid: GridRef<T> | undefined = gridRef?.current;
+            const rows: unknown[] = (currentViewDataRef.current ?? []) as unknown[];
+            const indexes: number[] = selectionModuleRef.current?.selectedRowIndexes ?? [];
+            if (!grid?.treeReparentRow || grid.isEdit === true || indexes.length !== 1) {
+                break;
+            }
+            const result: { matches: (row: unknown) => boolean } | null = grid.treeReparentRow(
+                itemId === `${gridId}_indent` ? 'indent' : 'outdent', indexes[0], rows);
+            if (result) {
+                // Selection holds view indexes; re-select the moved row once the rebuilt view is published.
+                setTimeout(() => {
+                    const nextRows: unknown[] = (currentViewDataRef.current ?? []) as unknown[];
+                    const nextIndex: number = nextRows.findIndex(result.matches);
+                    if (nextIndex >= 0) {
+                        selectionModuleRef.current?.selectRows?.([nextIndex]);
+                    }
+                    refreshToolbarItems();
+                }, 0);
+            }
+            break;
+        }
 
         case `${gridId}_search`:
             break;

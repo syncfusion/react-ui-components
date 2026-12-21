@@ -23,9 +23,11 @@ import {
     ThemeDefaults,
     Theme,
     GroupType,
-    ScrollMode
+    ScrollMode,
+    RowRenderingMode
 } from '../types/enum';
 import { RowSelectableParams } from '../types/selection.interfaces';
+import { GroupedData } from '../types/grouping.interfaces';
 import {
     FilterPredicates,
     FilterDialogBeforeOpenEvent,
@@ -39,6 +41,8 @@ import {
     useGridMutableProvider
 } from '../contexts/GridProviders';
 import { useColumn } from '../hooks/useColumn';
+import { Color, Variant } from '@syncfusion/react-base/src/enums';
+import { Button } from '@syncfusion/react-buttons/src/button/button';
 import { IL10n } from '@syncfusion/react-base/src/l10n';
 import { isNullOrUndefined } from '@syncfusion/react-base/src/util';
 import { SanitizeHtmlHelper } from '@syncfusion/react-base/src/sanitize-helper';
@@ -58,10 +62,13 @@ import { refreshFilteredColsUid, isColumnsChild, isRowPinningEnabled, getWithout
 import { DragAndDropIcon } from '@syncfusion/react-icons/src/icons/drag-and-drop';
 import ColumnMenu from './ColumnMenu';
 import { PivotColumnMenuContext } from '../contexts/PivotColumnMenuContext';
+import { AdaptiveColumnMenuContext } from '../contexts/AdaptiveColumnMenuContext';
+import type { AdaptiveColumnMenuContextValue } from '../contexts/AdaptiveColumnMenuContext';
 import { ChevronLeftIcon, MoreVerticalFilledIcon } from '@syncfusion/react-icons';
 import { TreeGridRow } from '../types/treeData.interfaces';
 import type { PivotColumnMenuHostProps } from '../contexts/PivotColumnMenuContext';
 import type { FocusEvent, PointerEvent, MouseEvent as ReactMouseEvent } from 'react';
+import { AdaptiveDialogShell } from '../views/AdaptiveDialogShell';
 
 // Event dispatched on the grid root when a header-originated filter dialog opens
 const HEADER_FILTER_OPEN_EVENT: string = 'sf-header-filter-open';
@@ -85,6 +92,69 @@ const CSS_HEADER_ROW_DRAG_CELL: string = 'sf-header-row-drag-cell';
 const CSS_ROW_DRAG_HANDLE: string = 'sf-row-drag-handle';
 const CSS_ROWNUMBER: string = 'sf-row-number';
 const CSS_RESIZE_HANDLER: string = 'sf-resize-handler';
+const CSS_FIND_MATCH: string = 'sf-grid-find-match';
+const CSS_FIND_ACTIVE: string = 'sf-grid-find-active-match';
+
+/**
+ * Splits a cell value around every occurrence of the Find query and wraps each occurrence in a
+ * `<mark>` element. `activeOccurrence` selects the single occurrence rendered with the active
+ * highlight; pass -1 when no occurrence in the cell is active so every occurrence stays inactive.
+ *
+ * @param {string} text - The formatted cell value.
+ * @param {string} query - The active Find query.
+ * @param {boolean} caseSensitive - Whether matching honours case.
+ * @param {number} activeOccurrence - Zero-based active occurrence ordinal, or -1 for none.
+ * @returns {JSX.Element} The value with each occurrence wrapped in `<mark>`.
+ */
+export const wrapFindMatches: (
+    text: string,
+    query: string,
+    caseSensitive: boolean,
+    activeOccurrence: number
+) => JSX.Element =
+    (text: string, query: string, caseSensitive: boolean, activeOccurrence: number): JSX.Element => {
+        if (!text || !query) {
+            return <>{text}</>;
+        }
+        const compareText: string = caseSensitive ? text : text.toLowerCase();
+        const compareQuery: string = caseSensitive ? query : query.toLowerCase();
+        if (compareText.indexOf(compareQuery) < 0) {
+            return <>{text}</>;
+        }
+        const parts: JSX.Element[] = [];
+        let lastIndex: number = 0;
+        let cursor: number = compareText.indexOf(compareQuery);
+        let occurrence: number = 0;
+        let partIndex: number = 0;
+        while (cursor >= 0) {
+            if (cursor > lastIndex) {
+                parts.push(
+                    <span key={`find-part-${partIndex++}`}>{text.substring(lastIndex, cursor)}</span>
+                );
+            }
+            const isActive: boolean = occurrence === activeOccurrence;
+            const markClassName: string = isActive
+                ? `${CSS_FIND_MATCH} ${CSS_FIND_ACTIVE}`
+                : CSS_FIND_MATCH;
+            parts.push(
+                <mark
+                    key={`find-mark-${partIndex++}`}
+                    className={markClassName}
+                >
+                    {text.substring(cursor, cursor + compareQuery.length)}
+                </mark>
+            );
+            lastIndex = cursor + compareQuery.length;
+            occurrence += 1;
+            cursor = compareText.indexOf(compareQuery, lastIndex);
+        }
+        if (lastIndex < text.length) {
+            parts.push(
+                <span key={`find-part-${partIndex++}`}>{text.substring(lastIndex)}</span>
+            );
+        }
+        return <>{parts}</>;
+    };
 
 /**
  * ColumnBase component renders a table cell (th or td) with appropriate content
@@ -101,7 +171,7 @@ const ColumnBase: <T>(props: Partial<IColumnBase<T>>) => JSX.Element = memo(<T, 
         isMasterDetail, isTreeMode, textWrapSettings, clipMode, serviceLocator, selectionSettings, theme, groupSettings,
         virtualizationSettings, pageSettings, pinningSettings } = grid;
     const { isInitialBeforePaint, cssClass, evaluateTooltipStatus, isInitialLoad, currentViewData, commandColumnModule,
-        selectionModule, getParentElement, filterModule, expansionState, groupCaptionAggregateType,
+        selectionModule, getParentElement, filterModule, findModule, expansionState, groupCaptionAggregateType,
         resizeModule, disableResizeObserver, editModule, formulaModule, contextMenuModule,
         treeModule, treeDataSettings } = useGridMutableProvider<T>();
     const pivotColumnMenu: (props: PivotColumnMenuHostProps) => ReactElement = useContext(PivotColumnMenuContext);
@@ -122,6 +192,8 @@ const ColumnBase: <T>(props: Partial<IColumnBase<T>>) => JSX.Element = memo(<T, 
 
     const { ...column } = gridAPI;
     const containerPinBucket: 'top' | 'bottom' | undefined = props.containerPinBucket;
+    const adaptiveColumnMenu: AdaptiveColumnMenuContextValue | null = useContext(AdaptiveColumnMenuContext);
+    const columnMenuUid: string = column.uid || column.field || '';
 
     const filterColumn: FilterPredicates[] = grid.filterSettings?.columns?.filter((col: FilterPredicates) => {
         return column.field === col.field;
@@ -162,11 +234,16 @@ const ColumnBase: <T>(props: Partial<IColumnBase<T>>) => JSX.Element = memo(<T, 
 
     // Filter dialog open/close state and handlers
     const [isFilterOpen, setIsFilterOpen] = useState(false);
+    const adaptiveFilterApplyRef: React.MutableRefObject<(() => void) | null> = useRef<(() => void) | null>(null);
 
     // Column menu state and positioning for a simple per-column menu (Sort / Clear / Columns...)
     const [showColumnMenu, setShowColumnMenu] = useState(false);
     const menuButtonRef: RefObject<HTMLElement> = useRef<HTMLElement>(null);
     const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null);
+    const setMenuButtonRef: (element: HTMLElement | null) => void = useCallback((element: HTMLElement | null): void => {
+        menuButtonRef.current = element;
+        adaptiveColumnMenu?.refreshTarget(columnMenuUid, element);
+    }, [adaptiveColumnMenu?.refreshTarget, columnMenuUid]);
 
     const openFilterDialog: () => void = useCallback(() : void => {
         // prevent header click/sort and focus side-effects
@@ -197,11 +274,20 @@ const ColumnBase: <T>(props: Partial<IColumnBase<T>>) => JSX.Element = memo(<T, 
         const btn: HTMLElement | null = menuButtonRef.current as HTMLElement | null;
         if (!btn) { return; }
         const rect: DOMRect = (btn as HTMLElement).getBoundingClientRect();
-        setMenuPosition({ top: rect.bottom, left: rect.left });
-        setShowColumnMenu((s: boolean): boolean => !s);
+        const position: { top: number; left: number } = { top: rect.bottom, left: rect.left };
+        if (adaptiveColumnMenu?.isAdaptive) {
+            if (adaptiveColumnMenu.activeColumnUid === columnMenuUid) {
+                adaptiveColumnMenu.closeMenu();
+            } else {
+                adaptiveColumnMenu.openMenu(column, columnMenuUid, btn, position);
+            }
+        } else {
+            setMenuPosition(position);
+            setShowColumnMenu((s: boolean): boolean => !s);
+        }
         e.stopPropagation();
         e.preventDefault();
-    }, []);
+    }, [adaptiveColumnMenu, column, columnMenuUid]);
 
     /**
      * Handle filter icon keyboard interaction (Enter or Space)
@@ -308,22 +394,36 @@ const ColumnBase: <T>(props: Partial<IColumnBase<T>>) => JSX.Element = memo(<T, 
     }, []);
 
     useEffect(() => {
-        if (column.clipMode === 'Clip' || (!column.clipMode && clipMode === 'Clip')) {
-            if (cellRef.current?.cellRef.current?.classList?.contains?.('sf-ellipsistooltip')) {
-                cellRef.current?.cellRef.current?.classList?.remove?.('sf-ellipsistooltip');
-            }
-            cellRef.current?.cellRef.current?.classList?.add?.('sf-clip');
-        } else if (column.clipMode === 'EllipsisWithTooltip' || (!column.clipMode && clipMode === 'EllipsisWithTooltip')
-            && !(textWrapSettings?.enabled && (textWrapSettings.wrapMode === WrapMode.Content
-            || textWrapSettings.wrapMode === 'Both'))) {
-            if (column.type !== 'checkbox' && evaluateTooltipStatus(cellRef.current?.cellRef.current)) {
-                if (cellRef.current?.cellRef.current?.classList?.contains?.('sf-clip')) {
-                    cellRef.current?.cellRef.current?.classList?.remove?.('sf-clip');
-                }
-                cellRef.current?.cellRef.current?.classList?.add?.('sf-ellipsistooltip');
-            }
+        const cellElement: HTMLElement = cellRef.current?.cellRef.current;
+        if (!cellElement?.classList) {
+            return undefined;
         }
-    }, [column.clipMode, clipMode, props.row?.isSelected]);
+        const mode: string = column.clipMode || clipMode;
+        const supportsEllipsisTooltip: boolean = mode === 'EllipsisWithTooltip'
+            && column.type !== 'checkbox'
+            && !(textWrapSettings?.enabled && (textWrapSettings.wrapMode === WrapMode.Content
+            || textWrapSettings.wrapMode === 'Both'));
+        const updateClipClass: () => void = (): void => {
+            cellElement.classList.remove('sf-clip', 'sf-ellipsistooltip');
+            if (mode === 'Clip') {
+                cellElement.classList.add('sf-clip');
+            } else if (mode === 'Ellipsis') {
+                cellElement.classList.add('sf-ellipsistooltip');
+            } else if (supportsEllipsisTooltip && evaluateTooltipStatus(cellElement)) {
+                cellElement.classList.add('sf-ellipsistooltip');
+            }
+        };
+        updateClipClass();
+
+        if (supportsEllipsisTooltip && typeof ResizeObserver !== 'undefined') {
+            const resizeObserver: ResizeObserver = new ResizeObserver(updateClipClass);
+            resizeObserver.observe(cellElement);
+            return (): void => resizeObserver.disconnect();
+        }
+        return undefined;
+    }, [column.clipMode, clipMode, props.row?.isSelected, props.row?.data,
+        textWrapSettings?.enabled, textWrapSettings?.wrapMode, props.cell?.column?.width,
+        column.width, column.type]);
 
     /**
      * Trigger appropriate cell info events based on cell type
@@ -402,6 +502,11 @@ const ColumnBase: <T>(props: Partial<IColumnBase<T>>) => JSX.Element = memo(<T, 
         } else {
             selectionModule.clearRowSelection([props.row?.rowIndex]);
         }
+    }, [props.row?.rowIndex, selectionModule]);
+
+    const captionCheckBoxOnChange: (event: CheckboxChangeEvent) => void = useCallback((event: CheckboxChangeEvent): void => {
+        if (!selectionModule || props.row?.rowIndex === undefined) { return; }
+        selectionModule.toggleCaptionSelection?.(props.row.rowIndex, !!event?.value);
     }, [props.row?.rowIndex, selectionModule]);
 
     const onPinCellClick: (event: React.MouseEvent<HTMLAnchorElement>) => void =
@@ -578,12 +683,13 @@ const ColumnBase: <T>(props: Partial<IColumnBase<T>>) => JSX.Element = memo(<T, 
                                     !(pivotColumnMenu && column.type === ColumnType.RowNumber) && (
                                     <>
                                         <span
-                                            ref={menuButtonRef}
+                                            ref={setMenuButtonRef}
                                             className={'sf-column-menu-button'}
                                             role="button"
                                             tabIndex={0}
                                             aria-haspopup="true"
-                                            aria-expanded={showColumnMenu ? 'true' : 'false'}
+                                            aria-expanded={(adaptiveColumnMenu?.isAdaptive ?
+                                                adaptiveColumnMenu.activeColumnUid === columnMenuUid : showColumnMenu) ? 'true' : 'false'}
                                             aria-label={localization?.getConstant('columnMenuLabel') || 'Column menu'}
                                             onFocus={(event: FocusEvent<HTMLSpanElement, Element>) => {
                                                 if (pivotColumnMenu) { event.stopPropagation(); }
@@ -607,7 +713,7 @@ const ColumnBase: <T>(props: Partial<IColumnBase<T>>) => JSX.Element = memo(<T, 
                                                 <MoreVerticalFilledIcon/>
                                             </span>
                                         </span>
-                                        {showColumnMenu && (
+                                        {showColumnMenu && !adaptiveColumnMenu?.isAdaptive && (
                                             <ColumnMenu
                                                 column={column}
                                                 position={menuPosition}
@@ -619,6 +725,35 @@ const ColumnBase: <T>(props: Partial<IColumnBase<T>>) => JSX.Element = memo(<T, 
                                 )}
                                 {allowFilter && filterType && isFilterOpen && filterModule?.ExcelFilter && (() => {
                                     const { ExcelFilter } = filterModule;
+                                    if (adaptiveColumnMenu?.isAdaptive) {
+                                        return (
+                                            <AdaptiveDialogShell
+                                                dialogId="_adaptive_filter"
+                                                title={column.headerText ?? column.field}
+                                                onClose={closeFilterDialog}
+                                                headerRight={
+                                                    <Button
+                                                        variant={Variant.Standard}
+                                                        color={Color.Primary}
+                                                        className="sf-adaptive-filter-apply-btn"
+                                                        onClick={(): void => adaptiveFilterApplyRef.current?.()}
+                                                    >
+                                                        {localization?.getConstant('oKButton') ?? 'OK'}
+                                                    </Button>
+                                                }
+                                            >
+                                                <ExcelFilter
+                                                    isOpen={isFilterOpen}
+                                                    embedded={true}
+                                                    hideFooter={true}
+                                                    applyRef={adaptiveFilterApplyRef}
+                                                    options={updateFilterModel(cellRef.current?.cellRef)}
+                                                    onApply={closeFilterDialog}
+                                                    onCancel={closeFilterDialog}
+                                                />
+                                            </AdaptiveDialogShell>
+                                        );
+                                    }
                                     return (
                                         <ExcelFilter
                                             isOpen={isFilterOpen}
@@ -696,6 +831,23 @@ const ColumnBase: <T>(props: Partial<IColumnBase<T>>) => JSX.Element = memo(<T, 
         classNames.push(!isNullOrUndefined(cellClass) ? (typeof cellClass === 'function' ?
             cellClass({data: props.row.data as T, rowIndex: props.row.rowIndex, column, cellType: CellType.Content}) : cellClass) : '');
         classNames.push(!isNullOrUndefined(props.cell.column.template) ? CSS_FIXED_HEIGHT_TEMPLATE_CELL : '');
+        const isVerticalRow: boolean = !!grid.adaptiveSettings?.enabled &&
+            grid.adaptiveSettings?.rowRenderingMode === RowRenderingMode.Vertical &&
+            column?.type !== ColumnType.Checkbox && column?.type !== ColumnType.RowNumber &&
+            column?.type !== ColumnType.RowDragAndDrop && !column?.getCommandItems &&
+            !props.row?.isCaptionRow && !props.row?.isDetailRow;
+        classNames.push(isVerticalRow ? 'sf-vertical-cell' : '');
+        const findMatchState: { isMatch: boolean; isActive: boolean; activeOccurrence: number } | undefined =
+            props.row?.data && column?.field ? findModule?.getMatchState(
+                props.row.data as T,
+                column.field,
+                grid.id,
+                props.row.rowIndex
+            ) : undefined;
+        const findQuery: string | undefined = findMatchState?.isMatch ? findModule?.query : undefined;
+        const findCaseSensitive: boolean = findMatchState?.isMatch
+            ? Boolean(findModule?.findSettings?.caseSensitive)
+            : false;
 
         const groupCaptionAggregateTypeSafe: Map<string, string[]> = groupCaptionAggregateType as Map<string, string[]>;
         const hasAggregateField: boolean = !groupCaptionAggregateTypeSafe.get(column?.field);
@@ -721,6 +873,16 @@ const ColumnBase: <T>(props: Partial<IColumnBase<T>>) => JSX.Element = memo(<T, 
                 formattedValue : <div className={CSS_FIXED_HEIGHT_TEMPLATE_WRAPPER} style={{height: props?.row?.height}}>
                     {formattedValue as ReactElement}</div>) as ReactElement
             : sanitizeContent(formattedValue as string);
+        const renderedContent: string | JSX.Element = (
+            findMatchState?.isMatch &&
+            !props.cell.column.template &&
+            !isMaskCell &&
+            typeof formattedValue === 'string' &&
+            typeof content === 'string' &&
+            findQuery
+        )
+            ? wrapFindMatches(content, findQuery, findCaseSensitive, findMatchState.activeOccurrence)
+            : content;
         const visiblePositionColumn: ColumnProps = getVisibleColumns?.()?.find((column: ColumnProps) =>
             column?.type !== ColumnType.Checkbox && !column?.getCommandItems && column.type !== ColumnType.RowNumber
             && column.type !== ColumnType.RowDragAndDrop);
@@ -755,13 +917,20 @@ const ColumnBase: <T>(props: Partial<IColumnBase<T>>) => JSX.Element = memo(<T, 
             }
             const checkboxClassName: string = ['sf-grid-checkselect', !isSelectable && !showDisabled ? 'sf-grid-checkbox-hidden' : '']
                 .filter(Boolean).join(' ');
+            const groupSelects: string = grid.selectionSettings?.groupSelects as string;
+            const isCascadeCaption: boolean = !!props.row?.isCaptionRow && grid.selectionSettings?.mode !== 'Single' &&
+                (groupSelects === 'Descendants' || groupSelects === 'FilteredDescendants');
+            const captionState: { checked: boolean; indeterminate: boolean; disabled: boolean } | undefined = isCascadeCaption ?
+                selectionModule?.getCaptionCheckboxState?.(props.row?.data as GroupedData<T>) : undefined;
             checkboxNode = <Checkbox
                 className={checkboxClassName}
-                checked={props.row?.isSelected}
-                disabled={!isSelectable}
-                aria-disabled={!isSelectable ? 'true' : 'false'}
+                checked={captionState ? captionState.checked : props.row?.isSelected}
+                indeterminate={captionState ? captionState.indeterminate : undefined}
+                disabled={captionState ? captionState.disabled : !isSelectable}
+                aria-disabled={(captionState ? captionState.disabled : !isSelectable) ? 'true' : 'false'}
                 aria-label={localization?.getConstant('selectRow')}
-                {...(grid.selectionSettings?.checkboxOnly ? { onChange: rowCheckBoxOnChange } : {})}
+                {...(isCascadeCaption ? { onChange: captionCheckBoxOnChange } :
+                    grid.selectionSettings?.checkboxOnly ? { onChange: rowCheckBoxOnChange } : {})}
             />;
             if (column.type === ColumnType.Checkbox && !(groupSettings?.type === GroupType.GroupRows && props.row?.isCaptionRow)) {
                 return <td
@@ -798,7 +967,7 @@ const ColumnBase: <T>(props: Partial<IColumnBase<T>>) => JSX.Element = memo(<T, 
 
         const CaptionIndentIncludedElement: JSX.Element | undefined = shouldShowCaptionIndent ? (
             <div
-                className={'sf-grid-groupcaptioncell'}
+                className={`sf-grid-groupcaptioncell${grid.enableCellTextSelection ? '' : ' sf-disableuserselect'}`}
                 style={groupCaptionCellStyle}
             >
                 {CaptionRowExpandCollapseButton}
@@ -844,9 +1013,14 @@ const ColumnBase: <T>(props: Partial<IColumnBase<T>>) => JSX.Element = memo(<T, 
         if (isFirstColumnTree) {
             if (treeRowData) {
                 isTreeParent = treeRowData.isTreeParent;
-                isTreeExpanded = props.row.isExpand;
                 treeLevel = treeRowData.treeLevel;
                 treeKey = treeRowData.treeKey;
+                // Read expansion state live from the authoritative Set rather than
+                // the memoized `props.row.isExpand`. After a row drag the `isExpand`
+                // attached to the row object is stale (captured before the remap
+                // effect ran), but `expandedKeys` is the source of truth and the
+                // icon and `aria-expanded` must reflect it.
+                isTreeExpanded = treeModule?.expandedKeys?.has(treeKey) ?? false;
             }
         }
 
@@ -927,11 +1101,11 @@ const ColumnBase: <T>(props: Partial<IColumnBase<T>>) => JSX.Element = memo(<T, 
                             {...customAttributes}
                             className={finalClassName}
                         >
-                            <span className="sf-tree-cell" style={{ paddingLeft: `${treeLevel * 20}px` }}>
+                            <span className="sf-tree-cell" style={{ paddingLeft: `${treeLevel * ThemeDefaults?.[theme as Theme].treeGridLevelIndent}px` }}>
                                 {treeExpanderElement}
                                 <span
-                                    {...(disableHtmlEncode || isNullOrUndefined(disableHtmlEncode) ?
-                                        { children: content } :
+                                    {...(findMatchState?.isMatch || disableHtmlEncode || isNullOrUndefined(disableHtmlEncode) ?
+                                        { children: renderedContent } :
                                         { dangerouslySetInnerHTML: { __html: content } })} />
                             </span>
                         </td>
@@ -943,8 +1117,8 @@ const ColumnBase: <T>(props: Partial<IColumnBase<T>>) => JSX.Element = memo(<T, 
                             >
                                 {expanderElement}
                                 <span
-                                    {...(disableHtmlEncode || isNullOrUndefined(disableHtmlEncode) ?
-                                        { children: content } :
+                                    {...(findMatchState?.isMatch || disableHtmlEncode || isNullOrUndefined(disableHtmlEncode) ?
+                                        { children: renderedContent } :
                                         { dangerouslySetInnerHTML: { __html: content } })} />
 
                             </td>
@@ -955,13 +1129,21 @@ const ColumnBase: <T>(props: Partial<IColumnBase<T>>) => JSX.Element = memo(<T, 
                             >
                                 {groupCaptionCellContent}
                             </td>
-                                : <td
+                                : (isVerticalRow ? <td
                                     ref={cellRef.current.cellRef}
                                     {...customAttributes}
+                                    data-cell={headerText || field}
                                     className={finalClassName}
-                                    {...(disableHtmlEncode || isNullOrUndefined(disableHtmlEncode) ?
-                                        { children: content } :
+                                    {...(findMatchState?.isMatch || disableHtmlEncode || isNullOrUndefined(disableHtmlEncode) ?
+                                        { children: renderedContent } :
                                         { dangerouslySetInnerHTML: { __html: content } })} />
+                                    : <td
+                                        ref={cellRef.current.cellRef}
+                                        {...customAttributes}
+                                        className={finalClassName}
+                                        {...(findMatchState?.isMatch || disableHtmlEncode || isNullOrUndefined(disableHtmlEncode) ?
+                                            { children: renderedContent } :
+                                            { dangerouslySetInnerHTML: { __html: content } })} />)
                             )
                         )
                     )
@@ -979,12 +1161,20 @@ const ColumnBase: <T>(props: Partial<IColumnBase<T>>) => JSX.Element = memo(<T, 
         props.row?.rowIndex,
         props.row?.isSelected,
         expansionState,
+        findModule,
+        findModule?.query,
+        findModule?.matches,
+        findModule?.activeMatchIndex,
+        findModule?.findSettings?.caseSensitive,
         commandColumnModule?.CommandColumnBase,
         onPinCellClick,
         pinningSettings?.enabled,
         props.row?.isPinned,
         props.row?.pinBucket,
-        containerPinBucket
+        containerPinBucket,
+        grid.adaptiveSettings?.enabled,
+        grid.adaptiveSettings?.rowRenderingMode,
+        headerText
     ]);
 
     /**

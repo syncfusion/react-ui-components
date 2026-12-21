@@ -13,8 +13,11 @@ import { Appointment } from './appointment';
 import { ResourceLevel } from '../services/ResourceGroupingService';
 import { useResourceGroupingContext } from '../context/resource-grouping-context';
 import { isNullOrUndefined } from '@syncfusion/react-base';
+import { useVerticalViewVirtualizer, VerticalVirtualProvider, VerticalVirtualState } from '../context/vertical-virtual-context';
+import { useDeferredValue } from '../hooks/useDeferredValue';
+import { ColumnSpacer } from './column-spacer';
 
-export const TimeSlotEvent: FC = memo(() => {
+const TimeSlotEventLayer: FC = memo(() => {
 
     const {
         maxEventsStack = 3,
@@ -26,6 +29,7 @@ export const TimeSlotEvent: FC = memo(() => {
     const { dayWrappers } = useTimeSlotEvent();
     const { renderDates } = useSchedulerRenderDatesContext();
     const { leafResources } = useResourceGroupingContext();
+    const virtualizer: VerticalVirtualState = useVerticalViewVirtualizer();
     const { getAllEventsForDate, getHiddenEventCount } = useMonthEvents(renderDates, maxEventsStack);
     const { handleMoreClick } = useMoreIndicator(getAllEventsForDate);
 
@@ -37,12 +41,15 @@ export const TimeSlotEvent: FC = memo(() => {
 
     return (
         <div className={CSS_CLASSES.EVENT_CONTAINER}>
+            {virtualizer.enabled && <ColumnSpacer width={virtualizer.paddingStart} />}
             {dayWrappers.map((dayWrapper: DayEventsWrapper) => {
                 const nonBlockEvents: ProcessedEventsData[] = dayWrapper.events.filter((e: ProcessedEventsData) => !e.event.isBlock);
                 const blockEvents: ProcessedEventsData[] = dayWrapper.events.filter((e: ProcessedEventsData) => e.event.isBlock);
 
                 const visibleNonBlock: ProcessedEventsData[] = isTimeScaleDisabled
-                    ? nonBlockEvents.slice(0, maxEventsStack)
+                    ? nonBlockEvents.filter(
+                        (eventInfo: ProcessedEventsData): boolean => (eventInfo.positionIndex ?? 0) < maxEventsStack
+                    )
                     : nonBlockEvents;
                 const date: Date = new Date(dayWrapper.dateTimestamp);
                 const resourceLeaf: ResourceLevel = !isNullOrUndefined(dayWrapper.groupIndex) && leafResources
@@ -68,8 +75,10 @@ export const TimeSlotEvent: FC = memo(() => {
                         data-group-index={dayWrapper.groupIndex}
                     >
                         {eventsToRender.map((eventInfo: ProcessedEventsData) => {
+                            const startHour: [number, number] | undefined = isTimeScaleDisabled ? undefined : startHourTuple;
+                            const endHour: [number, number] | undefined = isTimeScaleDisabled ? undefined : endHourTuple;
                             const { isOverflowTop, isOverflowBottom } =
-                                PositioningService.getOverflowDirection(eventInfo, renderDates, startHourTuple, endHourTuple);
+                                PositioningService.getOverflowDirection(eventInfo, renderDates, startHour, endHour);
 
                             return (
                                 <Appointment
@@ -94,9 +103,50 @@ export const TimeSlotEvent: FC = memo(() => {
                     </div>
                 );
             })}
+            {virtualizer.enabled && <ColumnSpacer width={virtualizer.paddingEnd} />}
         </div>
     );
 });
+
+TimeSlotEventLayer.displayName = 'TimeSlotEventLayer';
+
+/**
+ * A deferred snapshot may only stand in for the live state while both describe the same layout. After a view switch or
+ * a change of the column or row model the snapshot belongs to the previous layout, so the live state is used instead.
+ *
+ * @private
+ * @param {VerticalVirtualState} deferred The deferred snapshot.
+ * @param {VerticalVirtualState} live The live state.
+ * @returns {boolean} `true` when the snapshot describes the live layout.
+ */
+const isSameLayout: (deferred: VerticalVirtualState, live: VerticalVirtualState) => boolean = (
+    deferred: VerticalVirtualState, live: VerticalVirtualState
+): boolean => deferred.enabled === live.enabled && deferred.columnCount === live.columnCount &&
+    deferred.columnSize === live.columnSize && deferred.rowCount === live.rowCount && deferred.rowHeight === live.rowHeight &&
+    deferred.totalWidth === live.totalWidth;
+
+/**
+ * Renders the events layer from a deferred snapshot of the vertical virtual state, as Timeline does for its event rows.
+ * Cells read the live state, so a window step paints them first and the events catch up in a low-priority pass.
+ *
+ * @private
+ * @returns {JSX.Element} The events layer.
+ */
+export const TimeSlotEvent: FC = () => {
+    const liveVirtualizer: VerticalVirtualState = useVerticalViewVirtualizer();
+    // Virtualized views start with no snapshot, so the first commit paints the cells and the events follow in a deferred pass.
+    const deferredVirtualizer: VerticalVirtualState | null = useDeferredValue<VerticalVirtualState | null>(
+        liveVirtualizer, liveVirtualizer.enabled ? null : liveVirtualizer);
+    if (!deferredVirtualizer) {
+        return <div className={CSS_CLASSES.EVENT_CONTAINER}></div>;
+    }
+    const virtualizer: VerticalVirtualState = isSameLayout(deferredVirtualizer, liveVirtualizer) ? deferredVirtualizer : liveVirtualizer;
+    return (
+        <VerticalVirtualProvider value={virtualizer}>
+            <TimeSlotEventLayer />
+        </VerticalVirtualProvider>
+    );
+};
 
 TimeSlotEvent.displayName = 'TimeSlotEvent';
 export default TimeSlotEvent;

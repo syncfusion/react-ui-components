@@ -101,7 +101,11 @@ export class PositioningService {
             } else {
                 const eventEndStartHour: Date = new Date(eventEndDay);
                 eventEndStartHour.setHours(startHourTuple[0], startHourTuple[1], 0, 0);
-                if (hasRestrictedStartHour && !isOverflowLeft && (eventInfo.event.startTime < eventStartDay)) {
+                const startDayEndHour: Date = new Date(eventStartDay);
+                startDayEndHour.setHours(endHourTuple[0], endHourTuple[1], 0, 0);
+                const visibleEventStart: Date = eventInfo.event.startTime > startDayEndHour
+                    ? DateService.addDays(eventStartDay, 1) : eventStartDay;
+                if (hasRestrictedStartHour && !isOverflowLeft && (eventInfo.event.startTime < visibleEventStart)) {
                     isOverflowLeft = true;
                 }
                 if (hasRestrictedEndHour && !isOverflowRight &&
@@ -126,18 +130,20 @@ export class PositioningService {
      * @param {ProcessedEventsData} eventInfo - The event information
      * @param {Date[]} renderDates - The dates being rendered in the current view
      * @param {boolean} groupByDate - Specifies whether to group events by date.
+     * @param {boolean} isTimelineYear - Specifies whether the event is rendered in a Timeline Year day cell.
      * @returns {CSSProperties} CSS properties for positioning
      */
     static calculatePositionStyles(
         eventInfo: ProcessedEventsData,
         renderDates: Date[],
-        groupByDate?: boolean
+        groupByDate?: boolean,
+        isTimelineYear?: boolean
     ): CSSProperties {
         // For spanned events
         if (eventInfo.totalSegments) {
             const styles: CSSProperties = {
                 top: `${eventInfo.positionIndex * (ALL_DAY_EVENT_HEIGHT + EVENTS_GAP)}px`,
-                width: this.calculateEventWidth(eventInfo, renderDates, groupByDate)
+                width: this.calculateEventWidth(eventInfo, renderDates, groupByDate, isTimelineYear)
             };
             return styles;
         }
@@ -244,12 +250,14 @@ export class PositioningService {
      * @param {ProcessedEventsData} eventInfo - The event information
      * @param {Date[]} renderDates - The dates being rendered
      * @param {boolean} groupByDate - Specifies whether to group events by date.
+     * @param {boolean} isTimelineYear - Specifies whether the event is rendered in a Timeline Year day cell.
      * @returns {string} The width as a CSS value
      */
     private static calculateEventWidth(
         eventInfo: ProcessedEventsData,
         renderDates: Date[],
-        groupByDate?: boolean
+        groupByDate?: boolean,
+        isTimelineYear?: boolean
     ): string {
         const eventStartDay: Date = DateService.normalizeDate(eventInfo.event.startTime);
         const eventEndDay: Date = DateService.normalizeDate(eventInfo.event.endTime);
@@ -261,36 +269,41 @@ export class PositioningService {
             return 'calc(100% - 4px)';
         }
 
+        // Timeline Year cells carry a 1px inline-end border; add it back per day and keep the 4px offset used by other views.
+        const cellsWidth: (days: number) => string = (days: number): string =>
+            `calc(${days * 100}% + ${days}px - 4px)`;
+
         if (eventInfo.isMonthEvent && eventInfo.event.isBlock && !eventInfo.event.isAllDay &&
             DateService.isFullDayEvent(eventInfo.startDate, eventInfo.endDate)) {
             return `${(eventInfo.totalSegments || 1) * 100}%`;
         }
 
         // When working with week-based renderDates
-        if (renderDates.length <= 7) {
-            const { visibleDayCount, startDayIndex } =
-                    DateService.getVisibleAndStartDays(renderDates, eventStartDay, eventEndDay, eventInfo.event);
+        const { visibleDayCount, startDayIndex } =
+                DateService.getVisibleAndStartDays(renderDates, eventStartDay, eventEndDay, eventInfo.event);
 
-            if (visibleDayCount > 0 && startDayIndex !== -1) {
-                const isMonthBlockEvent: boolean = eventInfo.isMonthEvent && eventInfo.event.isBlock;
-                return isMonthBlockEvent ? `${visibleDayCount * 100}%` : `calc(${visibleDayCount * 100}% - 4px)`;
+        if (visibleDayCount > 0 && startDayIndex !== -1) {
+            if (isTimelineYear) {
+                return cellsWidth(visibleDayCount);
             }
+            const isMonthBlockEvent: boolean = eventInfo.isMonthEvent && eventInfo.event.isBlock;
+            return isMonthBlockEvent ? `${visibleDayCount * 100}%` : `calc(${visibleDayCount * 100}% - 4px)`;
         }
 
         if (isOverflowLeft && isOverflowRight) {
-            return `${renderDates.length * 100}%`;
+            return isTimelineYear ? cellsWidth(renderDates.length) : `${renderDates.length * 100}%`;
         } else if (isOverflowLeft) {
             const visibleEndDay: Date = eventEndDay.getTime() <= lastRenderDate.getTime() ?
                 eventEndDay : lastRenderDate;
             const dayDiff: number = Math.floor(
                 (visibleEndDay.getTime() - firstRenderDate.getTime()) / MS_PER_DAY
             ) + 1;
-            return `${dayDiff * 100}%`;
+            return isTimelineYear ? cellsWidth(dayDiff) : `${dayDiff * 100}%`;
         } else if (isOverflowRight) {
             const dayDiff: number = Math.floor(
                 (lastRenderDate.getTime() - eventStartDay.getTime()) / MS_PER_DAY
             ) + 1;
-            return `${dayDiff * 100}%`;
+            return isTimelineYear ? cellsWidth(dayDiff) : `${dayDiff * 100}%`;
         } else {
             return `${eventInfo.totalSegments ? eventInfo.totalSegments * 100 : 100}%`;
         }

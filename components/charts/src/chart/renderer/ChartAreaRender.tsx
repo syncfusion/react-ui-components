@@ -1,5 +1,5 @@
 // ChartAreaRenderer.tsx
-import { useLayout } from '../layout/LayoutContext';
+import { useChartIdGetter, useLayout } from '../layout/LayoutContext';
 import { ChartAreaProps } from '../base/interfaces';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { useRegisterClipRectSetter, useUnregisterClipRectSetter } from '../hooks/useClipRect';
@@ -17,8 +17,9 @@ import { Chart, Rect } from '../chart-area/chart-interfaces';
 export const ChartAreaRenderer: React.FC<ChartAreaProps> = (props: ChartAreaProps) => {
     const { layoutRef, phase, setLayoutValue, reportMeasured, triggerRemeasure } = useLayout();
     const [clipRect, setClip] = useState<Rect | null>(null);
-    const registerClipRect: (fn: (clipRect: Rect) => void) => void = useRegisterClipRectSetter();
-    const unregisterClipRect: () => void = useUnregisterClipRectSetter();
+    const getChartId: () => string | undefined = useChartIdGetter();
+    const registerClipRect: (fn: (clipRect: Rect) => void, chartId?: () => string | undefined) => void = useRegisterClipRectSetter();
+    const unregisterClipRect: (fn?: (clipRect: Rect) => void) => void = useUnregisterClipRectSetter();
 
     /**
      * Sets the clipping rectangle for the chart area.
@@ -33,10 +34,11 @@ export const ChartAreaRenderer: React.FC<ChartAreaProps> = (props: ChartAreaProp
         };
 
     useEffect(() => {
-        registerClipRect(setClipRect);
+        // Registered for this chart only, so the axes of other charts on the page do not update this chart area.
+        registerClipRect(setClipRect, getChartId);
         return () => {
             // clear the stored setter on unmount to break retaining path
-            unregisterClipRect();
+            unregisterClipRect(setClipRect);
         };
     }, [registerClipRect]);
 

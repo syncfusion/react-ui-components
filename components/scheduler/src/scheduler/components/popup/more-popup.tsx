@@ -1,6 +1,6 @@
 import {
     forwardRef, useImperativeHandle, ReactElement, useCallback, ReactNode,
-    ForwardRefExoticComponent, RefAttributes, ForwardedRef, MouseEvent, KeyboardEvent, Fragment
+    ForwardRefExoticComponent, RefAttributes, ForwardedRef, MouseEvent, KeyboardEvent, Fragment, useRef, RefObject
 } from 'react';
 import { Popup, CollisionType } from '@syncfusion/react-popups';
 import { CSS_CLASSES } from '../../common/constants';
@@ -16,6 +16,8 @@ import { useSchedulerPropsContext } from '../../context/scheduler-context';
 import { ViewService } from '../../services/ViewService';
 import { EventService } from '../../services/EventService';
 import { useSchedulerPopupContext } from '../../context/scheduler-popup-state-context';
+import { MorePopupOpenArgs } from '../../types/internal-interface';
+import { InlineSubjectInput } from '../inline-subject-input';
 /**
  * Interface for the MorePopup component
  *
@@ -23,9 +25,21 @@ import { useSchedulerPopupContext } from '../../context/scheduler-popup-state-co
  */
 export interface IMorePopup {
     /**
-     * Open the popup to show more events
+     * Opens the popup to show the events of a date cell.
+     *
+     * @param {MorePopupOpenArgs} args - Date, initial events, anchor element, optional group order,
+     * and a resolver that returns the latest events for the same cell.
+     * @returns {void}
      */
-    open: (date: Date, events: EventModel[], element: HTMLElement, groupOrder?: (string | number)[]) => void;
+    open: (args: MorePopupOpenArgs) => void;
+    /**
+     * Re-runs the scoped resolver and updates the listed events. No-op when the popup
+     * is hidden, has no scope, has no resolver, or when the resolved list is identical
+     * to the current one. Called by `useMoreIndicator` when its row data settles.
+     *
+     * @returns {void}
+     */
+    refresh: () => void;
 }
 
 /**
@@ -45,17 +59,24 @@ export const MorePopup: ForwardRefExoticComponent<RefAttributes<IMorePopup>
         handleClose,
         handleEventClick,
         handleNavigation,
-        open
+        open,
+        refresh,
+        isEventActive
     } = useMorePopup();
 
-    const { eventTemplate, getAvailableViews, resources, eventSettings } = useSchedulerPropsContext();
+    const { eventTemplate, getAvailableViews, resources, eventSettings, isTimelineView } = useSchedulerPropsContext();
     const isDayViewAvailable: boolean = ViewService.isDayViewAvailable(getAvailableViews);
+    const isAgendaViewAvailable: boolean = ViewService.isAgendaViewAvailable(getAvailableViews);
+    const isTargetViewAvailable: boolean = isTimelineView ? isAgendaViewAvailable : isDayViewAvailable;
     const { morePopupVisible } = useSchedulerPopupContext();
+    const morePopupDateHeader: RefObject<HTMLDivElement> = useRef<HTMLDivElement>(null);
+    const morePopupOpen: () => void = useCallback((): void => { morePopupDateHeader?.current?.focus(); }, []);
 
     const { getString } = useSchedulerLocalization(locale || 'en-US');
     useImperativeHandle(ref, () => ({
         element: popupElement.current,
-        open
+        open,
+        refresh
     }));
 
     useOutsideClick(popupElement, morePopupVisible, handleClose);
@@ -75,6 +96,39 @@ export const MorePopup: ForwardRefExoticComponent<RefAttributes<IMorePopup>
     }, [eventTemplate, getString]);
 
     /**
+     * Handle keyboard event for date header
+     *
+     * @param {KeyboardEvent<HTMLDivElement>} e - Keyboard event
+     * @returns {void}
+     */
+    const handleDateHeaderKeyDown: (e: KeyboardEvent<HTMLDivElement>) => void = useCallback(
+        (e: KeyboardEvent<HTMLDivElement>): void => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                handleNavigation(e, isTargetViewAvailable);
+            }
+        },
+        [handleNavigation, isTargetViewAvailable]
+    );
+
+    /**
+     * Handle keyboard event for event item
+     *
+     * @param {EventModel} event - Event model
+     * @param {KeyboardEvent<HTMLDivElement>} e - Keyboard event
+     * @returns {void}
+     */
+    const handleEventKeyDown: (event: EventModel, e: KeyboardEvent<HTMLDivElement>) => void = useCallback(
+        (event: EventModel, e: KeyboardEvent<HTMLDivElement>): void => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                handleEventClick(event, e.currentTarget as HTMLElement, e);
+            }
+        },
+        [handleEventClick]
+    );
+
+    /**
      * Render the more popup content
      *
      * @returns {ReactElement} The more popup content
@@ -82,7 +136,7 @@ export const MorePopup: ForwardRefExoticComponent<RefAttributes<IMorePopup>
     const renderMorePopupContent: () => ReactElement = (): ReactElement => (
         <div ref={popupElement} className={CSS_CLASSES.MORE_EVENT_POPUP}>
             <div className={CSS_CLASSES.MORE_EVENT_HEADER}>
-                <div className={`${CSS_CLASSES.MORE_EVENT_DATE_HEADER} ${isDayViewAvailable ? CSS_CLASSES.LINK : ''}`} onClick={(e: MouseEvent<HTMLElement>) => handleNavigation(e, isDayViewAvailable)} tabIndex={0}>
+                <div ref={morePopupDateHeader} className={`${CSS_CLASSES.MORE_EVENT_DATE_HEADER} ${isTargetViewAvailable ? CSS_CLASSES.LINK : ''}`} onClick={(e: MouseEvent<HTMLElement>) => handleNavigation(e, isTargetViewAvailable)} onKeyDown={handleDateHeaderKeyDown} tabIndex={0} role="link">
                     {formatDate(date, { format: 'E', calendar: 'gregorian', locale: locale })} {formatDate(date, { format: 'd', calendar: 'gregorian', locale: locale })}
                 </div>
                 <div className='sf-more-event-close'>
@@ -90,27 +144,31 @@ export const MorePopup: ForwardRefExoticComponent<RefAttributes<IMorePopup>
                 </div>
             </div>
             <div className={CSS_CLASSES.MORE_EVENT_CONTENT}>
+                {events.length === 0 && <div className={CSS_CLASSES.MORE_EVENT_EMPTY}>{getString('noEventsOnDay')}</div>}
                 {events.map((event: EventModel): ReactElement => {
                     const resourceColor: string | undefined =
                         EventService.getResourceColor(event, resources, eventSettings?.resourceColorField, groupOrder);
+                    const isInlineEditing: boolean = isEventActive(event);
+                    const appointmentClassName: string =
+                        [CSS_CLASSES.APPOINTMENT, isInlineEditing ? CSS_CLASSES.INLINE_EDIT : null].filter(Boolean).join(' ');
                     return (
                         <div
-                            className={CSS_CLASSES.APPOINTMENT}
+                            className={appointmentClassName}
                             style={resourceColor ? { backgroundColor: resourceColor } : undefined}
-                            onClick={(e: MouseEvent<HTMLDivElement>) => handleEventClick(event, e.currentTarget as HTMLElement)}
-                            onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                    e.preventDefault();
-                                    handleEventClick(event, e.currentTarget as HTMLElement);
-                                }
-                            }}
+                            onClick={(e: MouseEvent<HTMLDivElement>) => handleEventClick(event, e.currentTarget as HTMLElement, e)}
+                            onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => handleEventKeyDown(event, e)}
                             data-id={`Appointment_${event.id}`}
                             data-guid={event.guid}
                             role="button"
                             tabIndex={0}
-                            key={`eventId-${event.id}`}
+                            key={`eventId-${event.guid ?? event.id}`}
                         >
-                            {renderEventContent(event)}
+                            {isInlineEditing ? (
+                                <InlineSubjectInput
+                                    initialValue={event.subject ?? ''}
+                                    ariaLabel={event.subject || getString('addTitle')}
+                                />
+                            ) : renderEventContent(event)}
                         </div>
                     );
                 })}
@@ -134,12 +192,13 @@ export const MorePopup: ForwardRefExoticComponent<RefAttributes<IMorePopup>
     return (
         <Popup
             open={morePopupVisible}
+            onOpen={morePopupOpen}
             relateTo={target}
-            popupAlign={{ horizontal: 'right', vertical: 'top' }}
-            anchorAlign={{ horizontal: 'right', vertical: 'top' }}
+            popupAlign={{ horizontal: 'left', vertical: 'top' }}
+            anchorAlign={{ horizontal: 'left', vertical: 'bottom' }}
             collision={{
                 X: CollisionType.Fit,
-                Y: CollisionType.Fit
+                Y: CollisionType.Flip
             }}
             autoReposition={true}
             onClose={handleClose}

@@ -1,6 +1,6 @@
 {
   "name": "@syncfusion/react-navigations",
-  "version": "34.1.29",
+  "version": "36.1.28",
   "description": "Syncfusion React Navigations with Toolbar and Context Menu for seamless page navigation",
   "author": "Syncfusion Inc.",
   "license": "SEE LICENSE IN license",
@@ -21,12 +21,12 @@
   "module": "./index.js",
   "readme": "README.md",
   "dependencies": {
-    "@syncfusion/react-base": "~34.1.29",
-    "@syncfusion/react-buttons": "~34.1.29",
-    "@syncfusion/react-data": "~34.1.29",
-    "@syncfusion/react-icons": "~34.1.29",
-    "@syncfusion/react-inputs": "~34.1.29",
-    "@syncfusion/react-popups": "~34.1.29"
+    "@syncfusion/react-base": "~36.1.28",
+    "@syncfusion/react-buttons": "~36.1.28",
+    "@syncfusion/react-data": "~36.1.28",
+    "@syncfusion/react-icons": "~36.1.28",
+    "@syncfusion/react-inputs": "~36.1.28",
+    "@syncfusion/react-popups": "~36.1.28"
   },
   "devDependencies": {
     "gulp": "4.0.2",

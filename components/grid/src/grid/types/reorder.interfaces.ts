@@ -170,6 +170,11 @@ export interface ReorderModuleOptions<T> {
     isStackedHeader: boolean;
     stackedFlattedColumnProps: ColumnProps<T>[];
     allStackedColumnProps?: ColumnProps<T>[];
+    /**
+     * When true, the row reorder module supplies hierarchy-aware drop semantics.
+     * Optional; when omitted the flat row reorder behaviour is used.
+     */
+    isTreeMode?: boolean;
 }
 
 /**

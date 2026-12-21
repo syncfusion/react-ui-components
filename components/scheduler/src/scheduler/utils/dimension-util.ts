@@ -14,15 +14,17 @@ import { ViewDimensions } from '../types/internal-interface';
  * positioning when CSS customizations are applied to cell dimensions.
  *
  * @param {HTMLElement | null} schedulerRef - Reference to the scheduler element
+ * @param {boolean} isTimeline - Whether to measure a timeline row.
  * @returns {ViewDimensions} The measured dimensions object with cellHeight and optional cellWidth
  * @private
  */
-export function getCellDimensions(schedulerRef: HTMLElement | null): ViewDimensions {
+export function getCellDimensions(schedulerRef: HTMLElement | null, isTimeline: boolean = false): ViewDimensions {
     if (!schedulerRef) {
         return { cellHeight: ROW_HEIGHT };
     }
-    let cellElement: Element | null = schedulerRef.querySelector('.sf-time-slots');
-    if (!cellElement) {
+    let cellElement: Element | null = isTimeline ? schedulerRef.querySelector('.sf-work-cells-row') :
+        schedulerRef.querySelector('.sf-time-slots');
+    if (!cellElement && !isTimeline) {
         cellElement = schedulerRef.querySelector('.sf-work-cells-row');
     }
     if (cellElement && cellElement instanceof HTMLElement) {

@@ -1,16 +1,18 @@
-import { useCallback, RefObject, Dispatch, SetStateAction, useState, useEffect } from 'react';
+import { useCallback, RefObject, Dispatch, SetStateAction, useState, useEffect, useRef } from 'react';
 import { ActionType } from '../types/enum';
 import { ValueType, IRow, UseDataResult } from '../types/interfaces';
 import { GroupedData } from '../types/grouping.interfaces';
 import { FocusedCellInfo, FocusStrategyResult, IFocusMatrix } from '../types/focus.interfaces';
 import { GridRef } from '../types/grid.interfaces';
 import { ColumnProps } from '../types/column.interfaces';
-import { EditSettings, EditState, CellEditEvent, HandleCellEditKeyDown, CellContext, CellEditModule, UseCellEditHook } from '../types/edit.interfaces';
+import { EditSettings, EditState, CellEditEvent, HandleCellEditKeyDown, CellContext, CellEditModule, UseCellEditHook, CellEditCommitStrategy, CellEditCommitResult } from '../types/edit.interfaces';
 import { UndoRedoAction, UndoRedoState, UseUndoRedoResult } from '../types/undoredo.interfaces';
 import { isNullOrUndefined } from '@syncfusion/react-base/src/util';
 import { PinningModuleResult, PinningSettings } from '../types/pinning.interfaces';
-import { DataManager } from '@syncfusion/react-data';
+import { DataManager, ReturnType } from '@syncfusion/react-data';
 import { isRowPinningEnabled } from '../utils/utils';
+import { ChangeHighlightService } from '../services/change-highlight.service';
+import { isTreeMetadataField } from '../utils/treeCellEditUtils';
 
 /**
  * Cell Edit Mode hook - manages cell-level editing functionality
@@ -30,6 +32,7 @@ import { isRowPinningEnabled } from '../utils/utils';
  * @param {PinningModuleResult} pinningModule - Optional row pinning module for pinned row support
  * @param {UseBatchEditResult} batchEditModule - Optional batch edit module for batch editing support
  * @param {UseUndoRedoResult} undoRedoModule - Optional undo/redo module for undo/redo support
+ * @param {CellEditCommitStrategy} commitStrategy - Optional strategy that owns the cell edit commit
  * @returns {CellEditModule<Object>} Cell edit methods and state
  */
 export const useCellEdit: UseCellEditHook = <T>(
@@ -46,11 +49,23 @@ export const useCellEdit: UseCellEditHook = <T>(
     setResponseData?: Dispatch<SetStateAction<Object>>,
     pinningModule?: PinningModuleResult<T>,
     batchEditModule?: import('../types/batch-edit.interfaces').UseBatchEditResult<T>,
-    undoRedoModule?: UseUndoRedoResult
+    undoRedoModule?: UseUndoRedoResult,
+    commitStrategy?: CellEditCommitStrategy
 ): CellEditModule => {
     const viewData: T[] = currentViewData;
     const [focusCell, setFocusCell] = useState<boolean>(false);
     const [saveCell, setSaveCell] = useState<boolean>(false);
+    const changeHighlightServiceRef: RefObject<ChangeHighlightService> = useRef<ChangeHighlightService>(new ChangeHighlightService());
+    // Holds the authoritative source snapshot returned by a commit strategy, so the
+    // undo history can record the source record instead of the rendered clone.
+    const commitSnapshotRef: RefObject<Object | null> = useRef<Object | null>(null);
+    // Holds the authoritative source snapshot taken before the commit, so the
+    // undo history restores the source value rather than a rendered clone.
+    const commitPreviousSnapshotRef: RefObject<Object | null> = useRef<Object | null>(null);
+
+    useEffect(() => () => {
+        changeHighlightServiceRef.current.clear();
+    }, []);
 
     useEffect(() => {
         if (focusCell) {
@@ -179,6 +194,14 @@ export const useCellEdit: UseCellEditHook = <T>(
                 return;
             }
 
+            // A TreeGrid supplies a commit strategy, and the internal tree metadata
+            // fields are owned by the normalizer. The guard only runs when a
+            // strategy is present, so a flat grid column named `index` or
+            // `treeKey` keeps working exactly as before.
+            if (commitStrategy && isTreeMetadataField(field)) {
+                return;
+            }
+
             // Fire onCellEditStart callback
             const startArgs: CellEditEvent<T> = {
                 cancel: false,
@@ -219,7 +242,7 @@ export const useCellEdit: UseCellEditHook = <T>(
                 detail: { isEdit: true, editRowIndex: rowIndex }
             });
             editGridElement?.dispatchEvent(editStateEvent);
-        }, [editSettings.mode, editSettings.allowEdit, getPrimaryKeyField, viewData, _gridRef, editState, batchEditModule]);
+        }, [editSettings.mode, editSettings.allowEdit, getPrimaryKeyField, viewData, _gridRef, editState, batchEditModule, commitStrategy]);
 
     /**
      * Saves changes made in Cell edit mode and exits edit state.
@@ -268,8 +291,12 @@ export const useCellEdit: UseCellEditHook = <T>(
         const previousCellValue: ValueType = Object.prototype.hasOwnProperty.call(editState.originalData ?? {}, field)
             ? editState.originalData[field as string]
             : row[field as string];
+        const latestCellValue: ValueType =
+            editDataRef.current && Object.prototype.hasOwnProperty.call(editDataRef.current as object, field)
+                ? (editDataRef.current as unknown as Record<string, ValueType>)[field as string]
+                : editState.editData?.[field as string];
         const previousRowData: T = { ...row, [field]: previousCellValue } as T;
-        const updatedRowData: T = { ...row, [field]: editState.editData[field as string] } as T;
+        const updatedRowData: T = { ...row, [field]: latestCellValue } as T;
 
         // Fire onDataChangeStart callback
         const saveArgs: { cancel: boolean; data: T; rowIndex: number; previousData: T; action: string } = {
@@ -288,8 +315,37 @@ export const useCellEdit: UseCellEditHook = <T>(
 
         setGridAction({});
 
+        // The commit strategy returns the authoritative source snapshot, which the
+        // undo history records instead of the rendered clone.
+        let commitSucceeded: boolean = true;
+        commitSnapshotRef.current = null;
+        commitPreviousSnapshotRef.current = null;
+
         if (editSettings.allowBatchSave) {
             await batchEditModule?.saveAndCloseEditor();
+        } else if (commitStrategy) {
+            // A TreeGrid owns the write to the authoritative hierarchical source,
+            // because the flat data manager only knows the flat root array. The
+            // validation, the events, the undo recording and the focus restoration
+            // stay in this hook, so both paths share them.
+            const commitArgs: Parameters<CellEditCommitStrategy['commit']>[0] & { skipTreeRefresh: boolean } = {
+                primaryKeyValue,
+                field,
+                // `editData` is the staged cell value the form produced. The record
+                // is keyed by the edited field.
+                // eslint-disable-next-line security/detect-object-injection
+                value: latestCellValue,
+                rowIndex,
+                rowUid,
+                previousValue: previousCellValue,
+                skipTreeRefresh: !(_gridRef.current?.filterSettings?.columns?.length ||
+                    _gridRef.current?.sortSettings?.columns?.length ||
+                    _gridRef.current?.searchSettings?.value?.length)
+            };
+            const strategyResult: CellEditCommitResult = await commitStrategy.commit(commitArgs);
+            commitSucceeded = strategyResult.success;
+            commitSnapshotRef.current = strategyResult.snapshot ?? null;
+            commitPreviousSnapshotRef.current = strategyResult.previousSnapshot ?? null;
         } else {
             // Check if custom binding is enabled
             const customBinding: boolean = dataOperations.dataManager && 'result' in dataOperations.dataManager;
@@ -299,6 +355,12 @@ export const useCellEdit: UseCellEditHook = <T>(
                 requestType: 'update',
                 data: saveArgs.data
             });
+        }
+
+        // A failed strategy commit leaves the collection untouched, so the edit
+        // state is kept and the caller is told the save did not happen.
+        if (!commitSucceeded) {
+            return false;
         }
 
         // Sync updates to the exact combined-row object so pinned/content clones remain aligned.
@@ -326,11 +388,24 @@ export const useCellEdit: UseCellEditHook = <T>(
         } else if (resolvedRowObject?.isPinned) {
             pinningModule?.updatePinnedRowObjectsData(resolvedRowObject, saveArgs, true);
         }
-        if (editSettings.allowBatchSave && setResponseData) {
+        if (setResponseData && (editSettings.allowBatchSave || _gridRef.current?.aggregates?.length)) {
             const primaryKeyField: string = getPrimaryKeyField();
             const customBinding: boolean = !!dataOperations.dataManager && 'result' in dataOperations.dataManager;
-            const sourceData: T[] = customBinding ? currentViewData : dataOperations.dataManager instanceof DataManager
-                ? dataOperations.dataManager.dataSource.json as T[] : currentViewData;
+            let sourceData: T[] = customBinding
+                ? _gridRef.current?.getCurrentViewRecords?.() ?? currentViewData
+                : currentViewData;
+            if (!customBinding && dataOperations.dataManager instanceof DataManager) {
+                const isFiltered: boolean = !dataOperations.isRemote() && (
+                    !!(_gridRef.current?.filterSettings?.enabled && _gridRef.current?.filterSettings?.columns?.length) ||
+                    !!_gridRef.current?.searchSettings?.value?.length
+                );
+                const dataSourceRows: T[] = dataOperations.dataManager.dataSource.json as T[];
+                sourceData = dataSourceRows?.length
+                    ? (isFiltered
+                        ? ((await (_gridRef.current?.getData(true, true) as Promise<ReturnType>)).result as T[])
+                        : dataSourceRows)
+                    : currentViewData;
+            }
             /* eslint-disable security/detect-object-injection */
             setResponseData((previousData: Object) => ({
                 ...previousData,
@@ -355,8 +430,17 @@ export const useCellEdit: UseCellEditHook = <T>(
 
         if (undoRedoModule && editSettings.allowUndoRedo && !editSettings.allowBatchSave &&
             previousCellValue !== saveArgs.data[field as string]) {
+            // A TreeGrid commit returns the authoritative source record, so the
+            // history stores the source values instead of the rendered clone. The
+            // flat path keeps its existing rendered-row snapshot.
+            const previousSnapshot: T = (commitStrategy && commitPreviousSnapshotRef.current
+                ? (commitPreviousSnapshotRef.current as T)
+                : saveArgs.previousData);
+            const currentSnapshot: T = (commitStrategy && commitSnapshotRef.current
+                ? (commitSnapshotRef.current as T)
+                : saveArgs.data);
             const previousState: UndoRedoState<T> = {
-                rows: [saveArgs.previousData],
+                rows: [previousSnapshot],
                 rowIndices: [rowIndex],
                 rowKeys: [primaryKeyValue],
                 cellField: field,
@@ -364,7 +448,7 @@ export const useCellEdit: UseCellEditHook = <T>(
                 cellCurrentValue: saveArgs.data[field as string]
             };
             const currentState: UndoRedoState<T> = {
-                rows: [saveArgs.data],
+                rows: [currentSnapshot],
                 rowIndices: [rowIndex],
                 rowKeys: [primaryKeyValue],
                 cellField: field,
@@ -381,6 +465,33 @@ export const useCellEdit: UseCellEditHook = <T>(
             undoRedoModule.recordAction(action);
         }
 
+        const currentCellValue: ValueType = saveArgs.data[field as string];
+        const highlightColumn: ColumnProps<unknown> = _gridRef.current?.getColumnByField?.(field);
+
+        // Capture highlight info before state change to ensure DOM consistency
+        let pendingHighlightInfo: {
+            rowElementUid: string | undefined;
+            columnUid: string | undefined;
+            shouldHighlight: boolean;
+        } | null = null;
+
+        if (highlightColumn?.enableCellChangeHighlight && !Object.is(previousCellValue, currentCellValue) && highlightColumn.uid) {
+            const rowElementUid: string | undefined = resolvedRowObject?.uid ?? rowUid;
+            pendingHighlightInfo = {
+                rowElementUid,
+                columnUid: highlightColumn.uid,
+                shouldHighlight: true
+            };
+        }
+
+        if (highlightColumn?.template && !Object.is(previousCellValue, currentCellValue) &&
+            (typeof primaryKeyValue === 'string' || typeof primaryKeyValue === 'number')) {
+            const gridId: string = _gridRef.current?.element?.id ?? '';
+            if (gridId) {
+                ChangeHighlightService.rememberTemplatePreviousValue(gridId, primaryKeyValue, field, previousCellValue);
+            }
+        }
+
         // Reset edit state
         setEditState((prev: EditState<T>) => ({
             ...prev,
@@ -391,6 +502,31 @@ export const useCellEdit: UseCellEditHook = <T>(
             validationErrors: {},
             editCellIndex: undefined
         }));
+
+        // Apply highlight after state reset, with multiple RAF calls to ensure DOM is ready
+        if (pendingHighlightInfo?.shouldHighlight) {
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                    const gridElement: HTMLDivElement | undefined = _gridRef.current?.element;
+                    const rowElement: Element | null | undefined = pendingHighlightInfo.rowElementUid ?
+                        gridElement?.querySelector(`[data-uid="${pendingHighlightInfo.rowElementUid}"]`) : undefined;
+                    const cellElement: Element | null | undefined = rowElement?.querySelector(`[data-mappinguid="${pendingHighlightInfo.columnUid}"]`);
+                    if (cellElement instanceof HTMLElement) {
+                        changeHighlightServiceRef.current.scheduleHighlight(
+                            primaryKeyValue,
+                            field,
+                            previousCellValue,
+                            currentCellValue,
+                            saveArgs.data,
+                            _gridRef.current?.changeHighlightSettings,
+                            _gridRef.current?.onCellChangeHighlightStart,
+                            _gridRef.current?.onCellChangeHighlightComplete,
+                            cellElement
+                        );
+                    }
+                });
+            });
+        }
 
         editDataRef.current = null;
 
@@ -542,6 +678,7 @@ export const useCellEdit: UseCellEditHook = <T>(
                 }
                 const direction: 'prevCell' | 'nextCell' = e.shiftKey ? 'prevCell' : 'nextCell';
                 navigateToNextCell(direction);
+                await commitStrategy?.waitForViewCommit?.();
 
                 requestAnimationFrame(() => {
                     const cellContext: CellContext<T> = getCellContext();
@@ -601,6 +738,7 @@ export const useCellEdit: UseCellEditHook = <T>(
         editState.isEdit,
         editState.editCellIndex,
         saveCellChanges,
+        commitStrategy,
         editCell,
         cancelCellChanges,
         updateEditData,

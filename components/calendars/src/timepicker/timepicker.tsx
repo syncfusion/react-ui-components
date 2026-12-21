@@ -554,8 +554,8 @@ export const TimePicker: React.ForwardRefExoticComponent<ITimePickerProps & Reac
                                                 }}
                                                 relateTo={document.body}
                                                 style={{ top: '0px', left: '0px', position: 'relative' }}
-                                                position={{ X: 'center', Y: 'center' }}
-                                                collision={{ X: CollisionType.Fit, Y: CollisionType.Fit }}
+                                                popupAlign={{ horizontal: 'center', vertical: 'center' }}
+                                                anchorAlign={{ horizontal: 'center', vertical: 'center' }}
                                                 aria-modal="true"
                                                 role="dialog"
                                                 aria-label="Time selection"
@@ -574,8 +574,9 @@ export const TimePicker: React.ForwardRefExoticComponent<ITimePickerProps & Reac
                                                 ensureSelectedVisible();
                                             }}
                                             relateTo={containerRef.current as HTMLElement}
-                                            position={{ X: 'left', Y: 'bottom' }}
                                             collision={{ X: CollisionType.Flip, Y: CollisionType.Flip }}
+                                            popupAlign={{ horizontal: 'left', vertical: 'top' }}
+                                            anchorAlign={{ horizontal: 'left', vertical: 'bottom' }}
                                             offsetY={4}
                                             aria-modal="true"
                                             role="dialog"

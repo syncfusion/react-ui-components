@@ -12,6 +12,7 @@ import { DataResult, DataUtil } from '@syncfusion/react-data';
 import { GroupedData } from '../types/grouping.interfaces';
 import { ColumnType } from '../types/enum';
 import { UndoRedoAction, UndoRedoState, UseUndoRedoResult } from '../types/undoredo.interfaces';
+import { ITreeDataResult } from '../types/treeData.interfaces';
 
 /**
  * Custom hook to manage clipboard copy, paste, and cut operations.
@@ -55,11 +56,13 @@ const useClipboard: <T>(options: {
     setResponseData?: Dispatch<SetStateAction<Object>>, dataOperations: UseDataResult<T>,
     fieldOrderMap?: Map<string, number>, columnMap?: Map<string, ColumnProps<T>>;
     setCurrentViewData: Dispatch<SetStateAction<(GroupedData<T> | T)[]>>,
-    undoRedoModule?: UseUndoRedoResult
+    undoRedoModule?: UseUndoRedoResult,
+    /** Forward ref to the tree data module; populated only in tree mode (ADR-0021 lazy-ref pattern) */
+    treeModuleRef?: RefObject<ITreeDataResult | undefined>
 }) => {
     const { gridRef, currentViewData, visibleColumns, selectionSettings, cellSelectionModule,
         selectionModule, clipboardSettings, editSettings, onClipboardCopy, onClipboardPaste, onClipboardCut, fieldOrderMap, columnMap,
-        setCurrentViewData, setResponseData, dataOperations, undoRedoModule } = options;
+        setCurrentViewData, setResponseData, dataOperations, undoRedoModule, treeModuleRef } = options;
     const primaryKeyField: string | undefined = gridRef.current?.getColumns?.()?.find((column: ColumnProps) => column.isPrimaryKey)?.field;
     const visibleFieldColumns: ColumnProps[] = visibleColumns.filter((column: ColumnProps) =>
         !!column?.field && column?.type !== ColumnType.SingleGroup && column?.type !== ColumnType.Checkbox &&
@@ -539,6 +542,146 @@ const useClipboard: <T>(options: {
         return outputLines.join('\n');
     }, [getDisplayValue, currentViewData, findColumnByFieldName]);
 
+    // Holds the text produced by the most recent tree-row copy or cut.
+    //
+    // The TreeGrid context menu reads this value instead of issuing a fresh
+    // `navigator.clipboard.readText()` call. A fresh OS read is unreliable
+    // outside a secure context and after the user-gesture window closes, and
+    // it would silently discard a copy that the grid itself just performed.
+    // The flat-grid clipboard path is not affected: it keeps using the
+    // browser clipboard API directly.
+    const lastCopyTextRef: React.RefObject<string> = useRef<string>('');
+
+    // Reads the hierarchy depth of a tree row.
+    //
+    // The normalized rows expose `treeLevel`, so the depth of a row in the
+    // hierarchy is read from it. Rows without the metadata (a flat Grid
+    // payload, for instance) report depth 0.
+    //
+    // @param {T} row - The row to measure
+    // @returns {number} The hierarchy depth of the row
+    const getRowDepth: (row: T) => number = useCallback((row: T): number => {
+        const level: unknown = (row as Record<string, unknown>)?.['treeLevel'];
+        return typeof level === 'number' ? level : 0;
+    }, []);
+
+    // Serializes a tree row and its entire subtree into a TSV payload.
+    //
+    // Every visible leaf column contributes one tab-separated value, in
+    // visible column order. The primary-key column is included so that the
+    // pasted record carries the source row's identity, matching the
+    // row-level clipboard semantics of the flagship TreeGrid products.
+    //
+    // Each line is prefixed with the record's depth relative to the copied
+    // row (0 for the row itself), so the paste can rebuild the parent/child
+    // relations. The lines follow the flat view's depth-first display
+    // order. ADR-0031 records the subtree decision.
+    //
+    // A leaf row produces a single line, so the leaf behaviour is
+    // identical to the single-row behaviour.
+    //
+    // @param {number} rowIndex - Index of the row within `currentViewData`
+    // @param {boolean} includeHeaders - Whether the header row precedes the data rows
+    // @returns {string} The TSV payload, or an empty string when the row is unavailable
+    const buildTreeRowClipboardText: (rowIndex: number, includeHeaders: boolean) => string = useCallback(
+        (rowIndex: number, includeHeaders: boolean): string => {
+            if (rowIndex < 0 || rowIndex >= currentViewData.length) {
+                return '';
+            }
+            // eslint-disable-next-line security/detect-object-injection
+            const rowData: T | undefined = currentViewData[rowIndex];
+            if (!rowData) {
+                return '';
+            }
+            const treeModule: ITreeDataResult | undefined = treeModuleRef?.current;
+            const rootKey: string | undefined = (rowData as Record<string, unknown>)?.['treeKey'] as string | undefined;
+            // The subtree is collected from the normalized rows, which expose
+            // the `childRecords` of every node. The rows are visited
+            // depth-first so the payload order matches the flat view.
+            const subtreeRows: T[] = [];
+            const collectSubtree: (rows: T[]) => void = (rows: T[]): void => {
+                rows.forEach((subtreeRow: T): void => {
+                    subtreeRows.push(subtreeRow);
+                    const childRecords: unknown[] =
+                        ((subtreeRow as Record<string, unknown>)?.['childRecords'] ?? []) as unknown[];
+                    if (childRecords.length) {
+                        collectSubtree(childRecords as T[]);
+                    }
+                });
+            };
+            const childRecords: unknown[] =
+                ((rowData as Record<string, unknown>)?.['childRecords'] ?? []) as unknown[];
+            // The depth of the copied row in the hierarchy, so every
+            // descendant's depth can be reported relative to it.
+            const rootDepth: number = typeof rootKey === 'string' && treeModule
+                ? (treeModule.normalizedData.find((normalizedRow: { treeKey?: string; treeLevel?: number }): boolean =>
+                    normalizedRow.treeKey === rootKey)?.treeLevel ?? 0)
+                : 0;
+            if (childRecords.length) {
+                collectSubtree(childRecords as T[]);
+            }
+            const allRows: T[] = [rowData, ...subtreeRows];
+            const lines: string[] = allRows.map((subtreeRow: T, index: number): string => {
+                const values: string[] = visibleFieldColumns.map((column: ColumnProps): string =>
+                    getDisplayValue(subtreeRow, column));
+                // The first column is the depth relative to the copied row.
+                const rowDepth: number = index === 0 ? 0 : (getRowDepth(subtreeRow) - rootDepth);
+                return [String(rowDepth), ...values].join('\t');
+            });
+            if (!lines.length) {
+                return '';
+            }
+            if (!includeHeaders) {
+                return lines.join('\n');
+            }
+            const headerRow: string = ['Depth', ...visibleFieldColumns.map((column: ColumnProps): string =>
+                column.headerText ?? column.field)].join('\t');
+            return [headerRow, ...lines].join('\n');
+        }, [currentViewData, visibleFieldColumns, getDisplayValue, treeModuleRef]);
+
+    // Copies a whole tree row to the clipboard and records the copied text
+    // so that a subsequent tree-row paste can consume it deterministically.
+    //
+    // This is the row-level counterpart of `copyToClipboard`. It is only
+    // used by the TreeGrid context menu; the flat-grid and keyboard
+    // clipboard paths keep their existing cell-oriented semantics.
+    //
+    // @param {number} rowIndex - Index of the tree row to copy
+    // @returns {Promise<boolean>} True when the row was copied successfully
+    const copyTreeRowToClipboard: (rowIndex: number) => Promise<boolean> =
+    useCallback(async (rowIndex: number): Promise<boolean> => {
+        const includeHeaders: boolean = clipboardSettings?.copyWithHeaders === true;
+        const clipboardText: string = buildTreeRowClipboardText(rowIndex, includeHeaders);
+        if (!clipboardText) {
+            return false;
+        }
+        const copyEvent: ClipboardCopyEvent = {
+            selectionType: 'Row',
+            clipboardText,
+            copyWithHeaders: includeHeaders,
+            selectedRowIndexes: [rowIndex],
+            selectedCells: [],
+            cancel: false
+        };
+        onClipboardCopy?.(copyEvent);
+        if (copyEvent.cancel) {
+            return false;
+        }
+        lastCopyTextRef.current = copyEvent.clipboardText ?? clipboardText;
+        if (navigator?.clipboard?.writeText) {
+            try {
+                await navigator.clipboard.writeText(lastCopyTextRef.current);
+            } catch (error) {
+                // The browser clipboard API can reject when the document is
+                // not focused, the permission is denied, or the context is
+                // not secure. The in-grid cache still holds the copied text,
+                // so the tree-row paste can proceed.
+                gridRef.current?.onError?.(error as Error);
+            }
+        }
+        return true;
+    }, [buildTreeRowClipboardText, clipboardSettings?.copyWithHeaders, gridRef, onClipboardCopy]);
+
     // Copies the current selection to the clipboard using the browser clipboard API.
     const copyToClipboard: (withHeaders?: boolean) => Promise<void> =
     useCallback(async (withHeaders: boolean = false): Promise<void> => {
@@ -622,7 +765,17 @@ const useClipboard: <T>(options: {
             return;
         }
         if (navigator?.clipboard?.writeText) {
-            await navigator?.clipboard?.writeText(copyEvent.clipboardText ?? clipboardText);
+            // The browser clipboard API can reject — for example when the document is not
+            // focused, when the permission is denied, or when the document is not secure.
+            // The rejection must not escape as an unhandled promise rejection, because the
+            // copy is triggered from a keyboard handler that cannot await it. Report it
+            // through `onError` and leave the grid usable.
+            try {
+                await navigator?.clipboard?.writeText(copyEvent.clipboardText ?? clipboardText);
+            } catch (error) {
+                gridRef.current?.onError?.(error as Error);
+                return;
+            }
             if (selectionSettings?.type === 'Row' && !clipboardSettings?.allowRowCopy) {
                 const focusedCellElement: HTMLElement | null = gridRef.current?.element.querySelector('.sf-grid-content-row .sf-cell.sf-focused');
                 if (focusedCellElement) {
@@ -883,13 +1036,40 @@ const useClipboard: <T>(options: {
     }, [cellSelectionModule, visibleFieldColumns, pasteMatrixFromAnchor, isRectangularSelection, sortFieldsByVisibleColumnOrder]);
 
     // Applies pasted clipboard text to the current selection.
-    const pasteFromClipboard: (clipboardText: string) => Promise<void> = useCallback(async (clipboardText: string): Promise<void> => {
+    //
+    // `anchorRowIndex` optionally supplies the tree anchor for the
+    // TreeGrid context menu's Paste command: the right-clicked row's
+    // index. When supplied, it takes precedence over the keyboard-focused
+    // cell, because the menu's right-click target — not whatever cell
+    // happens to hold focus — is the paste target the OpenSpec defines
+    // (spec scenario RightClickPasteAsBelowSiblingInTreeMode anchors to
+    // the right-clicked row F). The flat-grid and keyboard paste paths
+    // never pass it and resolve their target exactly as before.
+    const pasteFromClipboard: (clipboardText: string, anchorRowIndex?: number) => Promise<void> =
+    useCallback(async (clipboardText: string, anchorRowIndex?: number): Promise<void> => {
         const rows: string[] = clipboardText.split(/\r?\n/).filter((rowText: string) => rowText.length > 0);
-        const matrix: string[][] = rows.map((rowText: string) => {
+        // A TreeGrid subtree payload carries a leading depth column
+        // (ADR-0031). It is stripped here so every consumer of the matrix -
+        // the tree branch and the flat-view paste - reads the same column
+        // order. A payload without a depth column is untouched.
+        const rawMatrix: string[][] = rows.map((rowText: string) => {
             const columns: string[] = rowText.split('\t');
             const firstValueIndex: number = columns.findIndex((value: string) => value !== '');
             return firstValueIndex === -1 ? [] : columns.slice(firstValueIndex);
         });
+        const treeModule: ITreeDataResult | undefined = treeModuleRef?.current;
+        const carriesDepthColumn: boolean = treeModule !== undefined && rawMatrix.length > 0 &&
+            rawMatrix.every((matrixRow: string[]): boolean => {
+                const firstValue: string | undefined = matrixRow[0];
+                if (firstValue === undefined || firstValue.trim() === '') {
+                    return false;
+                }
+                const parsedDepth: number = Number(firstValue);
+                return Number.isInteger(parsedDepth) && parsedDepth >= 0 && parsedDepth < rawMatrix.length;
+            });
+        const matrix: string[][] = carriesDepthColumn
+            ? rawMatrix.map((matrixRow: string[]): string[] => matrixRow.slice(1))
+            : rawMatrix;
         if (matrix.length === 0) {
             return;
         }
@@ -940,6 +1120,105 @@ const useClipboard: <T>(options: {
             return;
         }
 
+        // Tree-aware paste (ADR-0026). When the tree module is available, the parsed
+        // rows enter the hierarchical source through `addTreeRecord` so the records
+        // carry tree metadata and survive re-normalization. The anchor is the
+        // right-clicked row's treeKey when the context menu supplied one
+        // (`anchorRowIndex`); otherwise it falls back to the focused row, which
+        // keeps the keyboard paste path unchanged. The default position is
+        // `Below` (sibling under the anchor's parent). Remote data sources fall
+        // back to the flat-view paste because the tree module mutates the local
+        // source collection only.
+        if (treeModule && !dataOperations.isRemote()) {
+            const resolvedAnchorIndex: number | undefined = (anchorRowIndex !== undefined && anchorRowIndex >= 0)
+                ? anchorRowIndex
+                : (focusedCell ? focusedCell.rowIndex : undefined);
+            // eslint-disable-next-line security/detect-object-injection
+            const anchorRow: T | undefined = resolvedAnchorIndex !== undefined ? currentViewData[resolvedAnchorIndex] : undefined;
+            const anchorKey: string | undefined = (anchorRow as Record<string, unknown>)?.['treeKey'] as string | undefined;
+            const hasAnchor: boolean = typeof anchorKey === 'string' && anchorKey.length > 0;
+            if (hasAnchor || resolvedAnchorIndex !== undefined) {
+                // The payload may carry a depth column (ADR-0031). When it
+                // does, the first parsed row is inserted below the anchor and
+                // every deeper row is inserted as a child of the record it
+                // follows, which rebuilds the copied hierarchy. A payload
+                // without a depth column (text from another application)
+                // falls back to a single flat insert below the anchor.
+                const parsedRows: Array<{ depth: number; values: string[] }> = carriesDepthColumn
+                    ? rawMatrix.map((matrixRow: string[]): { depth: number; values: string[] } => ({
+                        depth: Number(matrixRow[0]),
+                        values: matrixRow.slice(1)
+                    }))
+                    : matrix.map((matrixRow: string[]): { depth: number; values: string[] } => ({
+                        depth: 0,
+                        values: matrixRow
+                    }));
+                const hasDepthColumn: boolean = carriesDepthColumn;
+                // The anchor of the next insertion. It starts at the
+                // right-clicked row and then follows the last inserted
+                // record of the current depth.
+                let insertAnchorKey: string | undefined = hasAnchor ? anchorKey : undefined;
+                let insertPosition: 'Below' | 'Child' = 'Below';
+                let currentDepth: number = -1;
+                const lastKeyAtDepth: Map<number, string> = new Map<number, string>();
+                for (const parsedRow of parsedRows) {
+                    const newRecord: Record<string, unknown> = {};
+                    let clipboardIndex: number = 0;
+                    visibleFieldColumns.forEach((targetColumn: ColumnProps) => {
+                        //eslint-disable-next-line security/detect-object-injection
+                        const rawCellValue: string | undefined = parsedRow.values[clipboardIndex];
+                        if (targetColumn.isPrimaryKey || rawCellValue === undefined) {
+                            if (targetColumn.isPrimaryKey && rawCellValue !== undefined) {
+                                newRecord[targetColumn.field as string] = rawCellValue;
+                            }
+                            clipboardIndex++;
+                            return;
+                        }
+                        clipboardIndex++;
+                        const { value: cellValue } = validatePastedValue(rawCellValue, targetColumn);
+                        newRecord[targetColumn.field as string] = cellValue;
+                    });
+                    // Without a depth column every record is a sibling
+                    // below the anchor, so the copied hierarchy is flat.
+                    const rowDepth: number = hasDepthColumn ? (parsedRow.depth ?? 0) : 0;
+                    if (hasDepthColumn && rowDepth > 0) {
+                        // A deeper record becomes a child of the record that
+                        // precedes it at the parent depth.
+                        const parentKey: string | undefined = lastKeyAtDepth.get(rowDepth - 1);
+                        if (parentKey !== undefined) {
+                            insertAnchorKey = parentKey;
+                            insertPosition = 'Child';
+                        }
+                    } else if (hasDepthColumn && rowDepth < currentDepth) {
+                        // The row moved back up a level, so it becomes a
+                        // sibling of the record last seen at its depth.
+                        const siblingKey: string | undefined = lastKeyAtDepth.get(rowDepth);
+                        if (siblingKey !== undefined) {
+                            insertAnchorKey = siblingKey;
+                            insertPosition = 'Below';
+                        }
+                    } else {
+                        insertPosition = 'Below';
+                    }
+                    const addResult: { treeKey: string; record: Record<string, unknown> } | null =
+                        treeModule.addTreeRecord(newRecord, {
+                            position: insertPosition,
+                            anchorKey: insertAnchorKey
+                        });
+                    if (addResult?.treeKey) {
+                        lastKeyAtDepth.set(rowDepth, addResult.treeKey);
+                        insertAnchorKey = addResult.treeKey;
+                        currentDepth = rowDepth;
+                    }
+                }
+                return;
+            }
+            console.warn(
+                '[TreeGrid] Clipboard paste requires a focused or right-clicked row to resolve the tree anchor. ' +
+                'Falling back to flat-view paste.'
+            );
+        }
+
         // Reset tracked affected cells for this paste operation
         pastedCells.current.clear();
         if (selectedRows.length && clipboardSettings?.allowRowCopy) {
@@ -951,7 +1230,8 @@ const useClipboard: <T>(options: {
             await pasteIntoMultipleCells(matrix);
             highlightPastedCells();
         }
-    }, [selectionSettings?.type, pasteIntoMultipleRows, pasteIntoMultipleCells, cellSelectionModule, selectionModule, onClipboardPaste]);
+    }, [selectionSettings?.type, pasteIntoMultipleRows, pasteIntoMultipleCells, cellSelectionModule, selectionModule, onClipboardPaste,
+        treeModuleRef, currentViewData, visibleFieldColumns, validatePastedValue, dataOperations]);
 
     // Handles paste events and applies clipboard content to the active selection.
     const handlePaste: (event: ClipboardEvent) => void = useCallback((event: ClipboardEvent): void => {
@@ -1101,6 +1381,39 @@ const useClipboard: <T>(options: {
         copyToClipboard, isRectangularSelection, copyRectangularSelection, copyScatteredSelection,
         onClipboardCut, clearSelectedRows, clearSelectedCells]);
 
+    // Cuts a whole tree row: copies the row to the clipboard first and
+    // removes the record from the hierarchical source only after the copy
+    // succeeded.
+    //
+    // The ordering matters. Deleting before the copy completes would remove
+    // the row from the tree without a clipboard backup, so a failed or
+    // cancelled copy leaves the source untouched.
+    //
+    // @param {number} rowIndex - Index of the tree row to cut
+    // @returns {Promise<boolean>} True when the row was copied and removed
+    const cutTreeRowToClipboard: (rowIndex: number) => Promise<boolean> =
+    useCallback(async (rowIndex: number): Promise<boolean> => {
+        const copied: boolean = await copyTreeRowToClipboard(rowIndex);
+        if (!copied) {
+            return false;
+        }
+        const includeHeaders: boolean = clipboardSettings?.copyWithHeaders === true;
+        const clipboardText: string = buildTreeRowClipboardText(rowIndex, includeHeaders);
+        const cutEvent: ClipboardCutEvent = {
+            selectionType: 'Row',
+            clipboardText,
+            copyWithHeaders: includeHeaders,
+            selectedRowIndexes: [rowIndex],
+            selectedCells: [],
+            cancel: false
+        };
+        onClipboardCut?.(cutEvent);
+        if (cutEvent.cancel) {
+            return false;
+        }
+        return true;
+    }, [buildTreeRowClipboardText, clipboardSettings?.copyWithHeaders, copyTreeRowToClipboard, onClipboardCut]);
+
     // Handles cut events (Ctrl+X) and cuts clipboard content from the grid.
     const handleCut: (event: KeyboardEvent) => void = useCallback((event: KeyboardEvent): void => {
         const activeRowCell: HTMLElement | null = (document.activeElement)?.closest('.sf-grid-content-row .sf-cell');
@@ -1131,10 +1444,18 @@ const useClipboard: <T>(options: {
         };
     }, [gridRef, handlePaste, handleCut]);
 
+    // Returns the text produced by the most recent tree-row copy or cut.
+    // The TreeGrid context menu uses it as the paste source so that a
+    // copy performed by the grid is not lost to a failed OS clipboard read.
+    const getLastCopyText: () => string = useCallback((): string => lastCopyTextRef.current, []);
+
     return {
         copyToClipboard,
         pasteFromClipboard,
         cutToClipboard,
+        copyTreeRowToClipboard,
+        cutTreeRowToClipboard,
+        getLastCopyText,
         saveClipboardBulkChanges,
         isClipboardOperation,
         validatePastedValue

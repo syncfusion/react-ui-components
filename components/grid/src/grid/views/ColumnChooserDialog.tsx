@@ -9,6 +9,8 @@ import { Chip, ChipDeleteEvent, IChip } from '@syncfusion/react-buttons/src/chip
 import { Color, Variant } from '@syncfusion/react-base/src/enums';
 import { HelperEvent, useDraggable, DragEvent } from '@syncfusion/react-base/src/draggable';
 import { useGridComputedProvider, useGridMutableProvider } from '../contexts/GridProviders';
+import type { AdaptiveModuleType } from '../types/adaptive.interfaces';
+import { useAdaptiveDialogConfig } from '../hooks/useAdaptiveDialogConfig';
 import { ColumnProps } from '../types/column.interfaces';
 import { AggregateType } from '../types/enum';
 import { AggregateColumnProps, AggregateRowProps } from '../types/aggregate.interfaces';
@@ -21,16 +23,64 @@ import { closest } from '@syncfusion/react-base/src/dom';
 import { IL10n } from '@syncfusion/react-base/src/l10n';
 import { isNullOrUndefined } from '@syncfusion/react-base/src/util';
 import { InputBase, renderClearButton } from '@syncfusion/react-inputs/src/common/inputbase';
-import { ColumnChooserDialogProps } from '../types/column-chooser.interface';
+import { ColumnChooserDialogProps, ColumnChooserTreeNode } from '../types/column-chooser.interface';
 import { DataManager, Query } from '@syncfusion/react-data';
-import { getApplicableAggregateTypes } from '../utils/utils';
+import {
+    getApplicableAggregateTypes,
+    convertColumnsToTreeViewDataSource,
+    buildTreeViewSelectedIds,
+    extractVisibilityFromSelectedIds,
+    hasStackedColumns
+} from '../utils/utils';
+import {
+    TreeView,
+    TreeSelectionEvent,
+    TreeViewItemDragStartEvent,
+    TreeViewNodes,
+    TreeViewNode,
+    TreeViewItemToggle,
+    TreeViewItemCheckbox,
+    TreeViewItemLabel
+} from '@syncfusion/react-navigations/src/tree-view';
+import {
+    TreeViewItemDragEndEvent,
+    TreeViewItemDragEvent,
+    TreeItemTemplateContext
+} from '@syncfusion/react-navigations/src/tree-view/types';
+
+/**
+ * Resolves the Column Chooser external drop area (Grouping / Aggregates) under
+ * the given client coordinates, if any. Returns `null` when no drop area is
+ * under the pointer or the document APIs are unavailable (e.g. JSDOM).
+ *
+ * @param {number} clientX - The pointer's client X coordinate.
+ * @param {number} clientY - The pointer's client Y coordinate.
+ * @returns {HTMLElement | null} The drop area element under the pointer, or `null`.
+ * @private
+ */
+const getExternalDropAreaAt: (clientX?: number, clientY?: number) => HTMLElement | null =
+    (clientX?: number, clientY?: number): HTMLElement | null => {
+        if (clientX === undefined || clientY === undefined || typeof document === 'undefined') {
+            return null;
+        }
+        // The floating drag helper sits on top of the page, so the drop area is not
+        // necessarily the first element in the stack: scan the whole stack for it.
+        const stack: Element[] = typeof document.elementsFromPoint === 'function'
+            ? document.elementsFromPoint(clientX, clientY)
+            : (document.elementFromPoint(clientX, clientY) ? [document.elementFromPoint(clientX, clientY) as Element] : []);
+        const area: HTMLElement | null = (stack.find((el: Element) => el.classList?.contains('sf-columnchooser-drop-area')) as HTMLElement | null) ?? null;
+        return area;
+    };
 
 export const ColumnChooserDialog: <T>(props: ColumnChooserDialogProps<T>) => JSX.Element | null = <T, >(props:
 ColumnChooserDialogProps<T>): JSX.Element | null => {
     const { isOpen, onClose, columns, embedded = false, position, settings, onBeforeOpen, onApply } = props;
     const { getParentElement, cssClass, setColumnChooserState, uiColumns, columnWidthInfo, setColumnWidthState,
-        editModule, reorderModule, groupModule, aggregateSelection } = useGridMutableProvider();
-    const { id, serviceLocator, isStackedHeader, allStackedColumnProps, groupSettings, aggregates, refresh } = useGridComputedProvider();
+        editModule, reorderModule, groupModule, aggregateSelection, adaptiveModule } = useGridMutableProvider();
+    const AdaptiveDialogShell: AdaptiveModuleType['AdaptiveDialogShell'] = adaptiveModule?.AdaptiveDialogShell;
+    const { id, serviceLocator, isStackedHeader, allStackedColumnProps, groupSettings, aggregates, refresh,
+        columns: nestedColumns } = useGridComputedProvider();
+    const { dialogStyle, dialogTarget, isAdaptive } = useAdaptiveDialogConfig();
     const localization: IL10n = serviceLocator?.getService<IL10n>('localization');
     const dialogRef: React.RefObject<IDialog> = useRef<IDialog>(null);
     const searchInputRef: React.RefObject<HTMLInputElement> = useRef<HTMLInputElement>(null);
@@ -57,6 +107,7 @@ ColumnChooserDialogProps<T>): JSX.Element | null => {
     const [searchInputValue, setSearchInputValue] = useState<string>('');
     const [searchValue, setSearchValue] = useState<string>('');
     const draggedColumnKeyRef: React.RefObject<string | null> = useRef<string | null>(null);
+    const pressedColumnKeyRef: React.RefObject<string | null> = useRef<string | null>(null);
     const [dragCloneText, setDragCloneText] = useState<string>('');
     const [dragCloneNotAllowed, setDragCloneNotAllowed] = useState<boolean>(false);
     const [columnOrderVersion, setColumnOrderVersion] = useState<number>(0);
@@ -236,18 +287,33 @@ ColumnChooserDialogProps<T>): JSX.Element | null => {
     /**
      * Optimized: Initialize column visibility from current state.
      * Uses col.uid as the map key when col.field is absent (e.g. command columns).
+     *
+     * The `columns` prop identity churns between renders (the prepared-column
+     * array is rebuilt by the host grid), which would re-run this effect and
+     * clobber the user's staged visibility right after every checkbox toggle.
+     * Re-initialize only when the chooser (re)opens or the column set itself
+     * actually changed — never while a session is already staged.
      */
+    const initializedKeysRef: React.RefObject<string> = useRef<string>('');
     useEffect(() => {
-        if (isOpen) {
-            const visibility: Map<string, boolean> = new Map<string, boolean>();
-            columns.forEach((col: Partial<ColumnProps<T>>) => {
-                const key: string = col.field || col.uid;
-                if (col.showInColumnChooser !== false && key) {
-                    visibility.set(key, isNullOrUndefined(col.visible) ? true : col.visible);
-                }
-            });
-            setColumnVisibility(visibility);
+        if (!isOpen) {
+            initializedKeysRef.current = '';
+            return;
         }
+        const keys: string = columns.map((col: Partial<ColumnProps<T>>) => col.field || col.uid || '')
+            .filter((key: string) => key).join(',');
+        if (initializedKeysRef.current === keys) {
+            return;
+        }
+        initializedKeysRef.current = keys;
+        const visibility: Map<string, boolean> = new Map<string, boolean>();
+        columns.forEach((col: Partial<ColumnProps<T>>) => {
+            const key: string = col.field || col.uid;
+            if (col.showInColumnChooser !== false && key) {
+                visibility.set(key, isNullOrUndefined(col.visible) ? true : col.visible);
+            }
+        });
+        setColumnVisibility(visibility);
     }, [isOpen, columns]);
 
     /**
@@ -300,6 +366,271 @@ ColumnChooserDialogProps<T>): JSX.Element | null => {
     }, [columnVisibility, columns]);
 
     /**
+     * Determine if TreeView should be used for stacked headers
+     */
+    const useTreeView: boolean = useMemo(
+        () => Boolean(isStackedHeader && allStackedColumnProps?.length &&
+            hasStackedColumns<T>((uiColumns.current?.length ? uiColumns.current : nestedColumns ?? []) as Partial<ColumnProps<T>>[])),
+        [isStackedHeader, allStackedColumnProps, nestedColumns, uiColumns]
+    );
+
+    const treeViewSourceColumns: Partial<ColumnProps<T>>[] = useMemo(
+        () => useTreeView
+            ? ((uiColumns.current?.length ? uiColumns.current : nestedColumns ?? []) as Partial<ColumnProps<T>>[])
+            : [],
+        [useTreeView, nestedColumns, uiColumns]
+    );
+
+    const treeViewData: ColumnChooserTreeNode[] = useMemo(
+        () => useTreeView
+            ? convertColumnsToTreeViewDataSource<T>((uiColumns.current?.length ? uiColumns.current :
+                (nestedColumns ?? [])) as Partial<ColumnProps<T>>[], columnVisibility)
+            : [],
+        [useTreeView, uiColumns, nestedColumns, columnVisibility, columnOrderVersion]
+    );
+
+    /**
+     * Filter TreeView data based on search input
+     */
+    const filteredTreeViewData: ColumnChooserTreeNode[] = useMemo(() => {
+        if (!searchValue) {
+            return treeViewData;
+        }
+        const matchingColumnKeys: Set<string> = new Set(filteredColumns.map(
+            (column: Partial<ColumnProps<T>>) => column.field || column.uid
+        ));
+        const filterNodes: (nodes: ColumnChooserTreeNode[]) => ColumnChooserTreeNode[] =
+            (nodes: ColumnChooserTreeNode[]): ColumnChooserTreeNode[] => nodes.reduce(
+                (result: ColumnChooserTreeNode[], node: ColumnChooserTreeNode) => {
+                    if (node.children?.length) {
+                        const children: ColumnChooserTreeNode[] = filterNodes(node.children);
+                        if (children.length) {
+                            result.push({ ...node, children });
+                        }
+                    } else if (matchingColumnKeys.has(node.field || node.id)) {
+                        result.push(node);
+                    }
+                    return result;
+                }, []
+            );
+        return filterNodes(treeViewData);
+    }, [treeViewData, filteredColumns, searchValue]);
+
+    const treeViewSelectedIds: string[] = useMemo(
+        () => useTreeView ? buildTreeViewSelectedIds(treeViewData, columnVisibility) : [],
+        [useTreeView, treeViewData, columnVisibility]
+    );
+
+    const treeViewParentIds: string[] = useMemo(() => {
+        const ids: string[] = [];
+        const walk: (nodes: ColumnChooserTreeNode[]) => void = (nodes: ColumnChooserTreeNode[]): void => {
+            for (const node of nodes) {
+                if (node.children?.length) {
+                    ids.push(node.id);
+                    walk(node.children);
+                }
+            }
+        };
+        walk(treeViewData);
+        return ids;
+    }, [treeViewData]);
+
+    /**
+     * Handle TreeView selection change event to update column visibility.
+     */
+    const handleTreeSelectedChange: (event: TreeSelectionEvent) => void =
+        useCallback((event: TreeSelectionEvent): void => {
+            const nextVisibility: Map<string, boolean> = extractVisibilityFromSelectedIds(
+                treeViewData,
+                event.selectedIds
+            );
+            setColumnVisibility(nextVisibility);
+            if (mode === 'immediate' && Array.from(nextVisibility.values()).some((value: boolean) => value === true)) {
+                applyImmediateVisibility(nextVisibility);
+            }
+        }, [treeViewData, mode]);
+
+    /**
+     * Apply TreeView reordering to the stacked columns structure.
+     * The TreeView reordering updates allStackedColumnProps in place to reflect the new node order.
+     */
+    const pendingTreeOrder: React.RefObject<{ draggedId: string; targetId: string; position: 'before' | 'after' } | null> = useRef<{ draggedId: string; targetId: string; position: 'before' | 'after' } | null>(null);
+    const applyTreeViewReordering: (reorderedData: { draggedId: string; targetId: string; position: 'before' | 'after' }) => void =
+        useCallback((reorderedData: { draggedId: string; targetId: string; position: 'before' | 'after' }): void => {
+            if (!treeViewSourceColumns.length || !useTreeView) {
+                return;
+            }
+
+            // Resolve the source and target column objects from the flat stacked list and
+            // commit through the grid's durable reorder pipeline: populate reorderState
+            // (resolved by uid, since parent groups carry no orderIndex) and bump the
+            // chooser state so prepareColumns applies reorderStackedColumns, the same
+            // leaf-splicing reorder the header drag uses.
+            const dragged: ColumnProps | undefined = allStackedColumnProps?.find(
+                (col: ColumnProps) => col.uid === reorderedData.draggedId);
+            const target: ColumnProps | undefined = allStackedColumnProps?.find(
+                (col: ColumnProps) => col.uid === reorderedData.targetId);
+            if (dragged && target && reorderModule?.reorderState) {
+                reorderModule.reorderState.current = {
+                    column: dragged as ColumnProps,
+                    targetColumn: target as ColumnProps,
+                    fromIndex: (dragged.orderIndex as number) ?? -1,
+                    toIndex: (target.orderIndex as number) ?? -1,
+                    target: null as unknown as HTMLElement
+                };
+            }
+            // prepareColumns rebuilds uiColumns in place during the same commit; bump the
+            // chooser's reactivity so the TreeView re-derives from the reordered tree and
+            // stays in sync with the grid (the uiColumns ref identity never changes).
+            setColumnChooserState({});
+            setColumnOrderVersion((version: number) => version + 1);
+        }, [treeViewSourceColumns, useTreeView, reorderModule, allStackedColumnProps, setColumnChooserState]);
+    /**
+     * Handle TreeView drag-and-drop reordering.
+     * Applies the reordered node structure to the underlying columns array.
+     */
+    const draggedTreeIdRef: React.RefObject<string | number | null> = useRef<string | number | null>(null);
+    const treeDropInfoRef: React.RefObject<{ targetId: string; position: 'before' | 'after' } | null> = useRef<{ targetId: string; position: 'before' | 'after' } | null>(null);
+    const treeExternalDropTypeRef: React.RefObject<string | null> = useRef<string | null>(null);
+    // True while a TreeView drag is in progress; suppresses the outside-click close.
+    const treeDragActiveRef: React.RefObject<boolean> = useRef<boolean>(false);
+    const handleTreeDragStart: (event: TreeViewItemDragStartEvent) => void =
+        useCallback((event: TreeViewItemDragStartEvent): void => {
+            // The checkbox selection mode puts every checked node in the drag set;
+            // resolve the actual grabbed row from the mouse event target.
+            const target: HTMLElement | null = (event.event as MouseEvent | TouchEvent | undefined)?.target as HTMLElement | null;
+            const row: HTMLElement | null = target?.closest?.('.sf-treeview-item') as HTMLElement | null;
+            const id: string | null = row?.getAttribute('data-id') || null;
+            draggedTreeIdRef.current = id;
+            treeDropInfoRef.current = null;
+            treeDragActiveRef.current = true;
+            if (!id) {
+                event.cancel = true;
+                treeDragActiveRef.current = false;
+            }
+        }, []);
+    const handleTreeDrag: (event: TreeViewItemDragEvent) => void =
+        useCallback((event: TreeViewItemDragEvent): void => {
+            const pointer: MouseEvent | TouchEvent | undefined = event.event as MouseEvent | TouchEvent | undefined;
+            const clientX: number = pointer && 'clientX' in pointer ? pointer.clientX : 0;
+            const clientY: number = pointer && 'clientY' in pointer ? pointer.clientY : 0;
+            // External drop: track the group/aggregate area under the pointer.
+            const externalArea: HTMLElement | null = getExternalDropAreaAt(clientX, clientY);
+            treeExternalDropTypeRef.current = externalArea?.getAttribute('data-drop-type') || null;
+            // Resolve the drop row and before/after slot from the live pointer position,
+            // bypassing the TreeView's multi-node validation. The stack can contain the
+            // row's inner elements (label/content) before the row itself, so climb each
+            // element to its .sf-treeview-item instead of using the matched element
+            // directly (inner elements carry no data-id). Skip elements inside the
+            // floating drag helper.
+            const stack: Element[] = Array.from(document.elementsFromPoint(clientX, clientY));
+            const row: HTMLElement | null = (stack.map((el: Element): Element | null =>
+                (el as HTMLElement).closest?.('.sf-treeview-item') ?? null)
+                .find((item: Element | null): boolean =>
+                    item !== null && !(item as HTMLElement).closest?.('.sf-treeview-drag-helper')) as HTMLElement | null) ?? null;
+            const targetId: string | null = row?.getAttribute('data-id') || null;
+            const draggedId: string | number | null = draggedTreeIdRef.current;
+            if (externalArea || !targetId || !draggedId || String(targetId) === String(draggedId)) {
+                treeDropInfoRef.current = null;
+                return;
+            }
+            const rect: DOMRect = row.getBoundingClientRect();
+            const position: 'before' | 'after' = clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+            treeDropInfoRef.current = { targetId, position };
+        }, []);
+    const handleTreeDragEnd: (event: TreeViewItemDragEndEvent) => void =
+        useCallback((event: TreeViewItemDragEndEvent): void => {
+            const draggedId: string | number | null = draggedTreeIdRef.current;
+            const dropInfo: { targetId: string; position: 'before' | 'after' } | null = treeDropInfoRef.current;
+            const externalDropType: string | null = treeExternalDropTypeRef.current;
+            draggedTreeIdRef.current = null;
+            treeDropInfoRef.current = null;
+            treeExternalDropTypeRef.current = null;
+            // Keep the drag-active flag until the click event settles so the
+            // post-drop click (which may target the detached drag helper) is ignored.
+            window.setTimeout((): void => { treeDragActiveRef.current = false; }, 0);
+            // External drop onto the group/aggregate area: resolve the leaf column by uid and apply.
+            if (draggedId && externalDropType && !event.cancel) {
+                // Resolve from the tree's own source columns so the uid matches the row's data-id.
+                const findLeaf: (list: Partial<ColumnProps<T>>[]) => Partial<ColumnProps<T>> | undefined =
+                    (list: Partial<ColumnProps<T>>[]): Partial<ColumnProps<T>> | undefined => {
+                        for (const column of list) {
+                            if (column.uid === String(draggedId)) {
+                                return column;
+                            }
+                            const nested: Partial<ColumnProps<T>> | undefined = column.columns?.length
+                                ? findLeaf(column.columns as Partial<ColumnProps<T>>[])
+                                : undefined;
+                            if (nested) {
+                                return nested;
+                            }
+                        }
+                        return undefined;
+                    };
+                const draggedColumn: Partial<ColumnProps<T>> | undefined = findLeaf(treeViewSourceColumns);
+                if (draggedColumn && canDropColumn(draggedColumn, externalDropType)) {
+                    handleDropIntoArea(draggedColumn, externalDropType);
+                }
+                event.cancel = true;
+                return;
+            }
+            if (event.cancel || !canReorderChooser || !draggedId || !dropInfo) {
+                event.cancel = true;
+                return;
+            }
+            // Reject a self-drop or a drop onto the dragged node's own subtree.
+            // All other targets (any level, any parent) are accepted and committed
+            // through reorderStackedColumns — the same leaf-splicing reorder the
+            // header drag uses — so the chooser matches header reorder behavior
+            // exactly (e.g. S.No after Employee ID yields two Employee Details).
+            type LocatedNode = { list: ColumnChooserTreeNode[]; index: number; parent: ColumnChooserTreeNode | null };
+            const locate: (nodes: ColumnChooserTreeNode[], id: string, parent: ColumnChooserTreeNode | null) => LocatedNode | null =
+                (nodes: ColumnChooserTreeNode[], id: string, parent: ColumnChooserTreeNode | null): LocatedNode | null => {
+                    for (let index: number = 0; index < nodes.length; index++) {
+                        const current: ColumnChooserTreeNode = nodes[index as number];
+                        if (String(current.id) === id) {
+                            return { list: nodes, index, parent };
+                        }
+                        const nested: LocatedNode | null = current.children
+                            ? locate(current.children as ColumnChooserTreeNode[], id, current)
+                            : null;
+                        if (nested) {
+                            return nested;
+                        }
+                    }
+                    return null;
+                };
+            const source: LocatedNode | null = locate(treeViewData, String(draggedId), null);
+            const sourceNode: ColumnChooserTreeNode | undefined =
+                source ? source.list[source.index] : undefined;
+            const isWithin: (node: ColumnChooserTreeNode | undefined, id: string) => boolean =
+                (node: ColumnChooserTreeNode | undefined, id: string): boolean => {
+                    if (!node) {
+                        return false;
+                    }
+                    if (String(node.id) === id) {
+                        return true;
+                    }
+                    return node.children?.some((child: ColumnChooserTreeNode) => isWithin(child, id)) || false;
+                };
+            if (!sourceNode || isWithin(sourceNode, String(dropInfo.targetId))) {
+                event.cancel = true;
+                return;
+            }
+            event.cancel = true;
+            const move: { draggedId: string; targetId: string; position: 'before' | 'after' } = {
+                draggedId: String(draggedId),
+                targetId: String(dropInfo.targetId),
+                position: dropInfo.position
+            };
+            if (mode === 'immediate') {
+                applyTreeViewReordering(move);
+            } else {
+                pendingTreeOrder.current = move;
+            }
+        }, [canReorderChooser, applyTreeViewReordering, mode, treeViewData, treeViewSourceColumns,
+            canDropColumn, handleDropIntoArea]);
+    /**
      * Handle cancel action - close dialog and reset state
      */
     const handleCancel: () => void = useCallback((): void => {
@@ -307,6 +638,7 @@ ColumnChooserDialogProps<T>): JSX.Element | null => {
             window.clearTimeout(immediateVisibilityTimer.current);
             immediateVisibilityTimer.current = undefined;
         }
+        pendingTreeOrder.current = null;
         setSearchInputValue('');
         setSearchValue('');
         onClose?.();
@@ -370,6 +702,10 @@ ColumnChooserDialogProps<T>): JSX.Element | null => {
      */
     const handleOk: () => void = useCallback(async (): Promise<void> => {
         if (allColumnsHidden || !await applyColumnVisibility(columnVisibility)) { return; }
+        if (pendingTreeOrder.current) {
+            applyTreeViewReordering(pendingTreeOrder.current);
+            pendingTreeOrder.current = null;
+        }
         // Fire onApply event with column visibility changes
         if (onApply) {
             onApply({
@@ -385,7 +721,7 @@ ColumnChooserDialogProps<T>): JSX.Element | null => {
         setSearchValue('');
         onClose?.();
         setInternalOpen(false);
-    }, [allColumnsHidden, applyColumnVisibility, columnVisibility, onClose, onApply, settings]);
+    }, [allColumnsHidden, applyColumnVisibility, applyTreeViewReordering, columnVisibility, onClose, onApply, settings]);
 
     /**
      * Optimized: Handle individual column checkbox toggle
@@ -402,11 +738,15 @@ ColumnChooserDialogProps<T>): JSX.Element | null => {
         (column: Partial<ColumnProps<T>>): string => column.field || column.uid;
 
     const helper: (args: HelperEvent) => HTMLElement | null = useCallback((args: HelperEvent): HTMLElement | null => {
-        const listItem: HTMLElement | null = (args.sender?.target as HTMLElement)?.closest('.sf-columnchooser-listitem');
-        const columnKey: string | undefined = listItem?.getAttribute('data-column-key');
+        // Resolve the source row from the pressed list item captured at mousedown. The
+        // sender event is the threshold-crossing mousemove, whose target can be a
+        // different row when the pointer moved before the drag distance was crossed.
+        const pressedKey: string | null = pressedColumnKeyRef.current;
+        const columnKey: string | null = pressedKey ??
+            ((args.sender?.target as HTMLElement)?.closest('.sf-columnchooser-listitem')?.getAttribute('data-column-key') || null);
         const column: Partial<ColumnProps<T>> | undefined = columns.find((item: Partial<ColumnProps<T>>) =>
             getColumnKey(item) === columnKey);
-        if (!listItem || !column) {
+        if (!columnKey || !column) {
             return null;
         }
         draggedColumnKeyRef.current = getColumnKey(column);
@@ -434,9 +774,6 @@ ColumnChooserDialogProps<T>): JSX.Element | null => {
         if (!cloneHelper) {
             return;
         }
-        const dropAreas: NodeListOf<HTMLElement> = chooserContentRef.current?.querySelectorAll('.sf-columnchooser-drop-area') ||
-            document.querySelectorAll('.sf-columnchooser-drop-area');
-        dropAreas.forEach((dropArea: HTMLElement) => dropArea.classList.remove('sf-columnchooser-drop-area-hover'));
         const targetItem: HTMLElement | null = args.target?.closest('.sf-columnchooser-listitem');
         const targetDropArea: HTMLElement | null = getDropArea(args);
         const sourceColumn: Partial<ColumnProps<T>> | undefined = columns.find((column: Partial<ColumnProps<T>>) =>
@@ -445,9 +782,6 @@ ColumnChooserDialogProps<T>): JSX.Element | null => {
         const canDrop: boolean = Boolean(
             (targetItem && sourceColumn?.allowReorder !== false) ||
             (targetDropArea && canDropColumn(sourceColumn, dropType)));
-        if (targetDropArea && sourceColumn && canDropColumn(sourceColumn, dropType)) {
-            targetDropArea.classList.add('sf-columnchooser-drop-area-hover');
-        }
         cloneHelper.classList.toggle('sf-cursor-not-allowed', !canDrop);
     }, [canDropColumn, columns, getDropArea]);
 
@@ -470,15 +804,26 @@ ColumnChooserDialogProps<T>): JSX.Element | null => {
                 setColumnOrderVersion((version: number) => version + 1);
             });
         }
-        const dropAreas: NodeListOf<HTMLElement> = chooserContentRef.current?.querySelectorAll('.sf-columnchooser-drop-area') ||
-            document.querySelectorAll('.sf-columnchooser-drop-area');
-        dropAreas.forEach((dropArea: HTMLElement) => {
-            dropArea.classList.remove('sf-columnchooser-drop-area-hover');
-        });
         draggedColumnKeyRef.current = null;
         setDragCloneNotAllowed(false);
         setDragCloneText('');
     }, [canReorderChooser, columns, getDropArea, handleDropIntoArea, reorderModule]);
+
+    // Capture the pressed list item at mousedown so the drag helper resolves the
+    // source row the user actually grabbed (the mousemove target can be a different row).
+    // Re-attach when the dialog opens because the content mounts only then.
+    useEffect((): (() => void) => {
+        const content: HTMLDivElement | null = chooserContentRef.current;
+        if (!content) {
+            return (): void => { /* no listener attached */ };
+        }
+        const onMouseDown: (event: MouseEvent) => void = (event: MouseEvent): void => {
+            const item: HTMLElement | null = (event.target as HTMLElement)?.closest?.('.sf-columnchooser-listitem');
+            pressedColumnKeyRef.current = item?.getAttribute('data-column-key') || null;
+        };
+        content.addEventListener('mousedown', onMouseDown);
+        return (): void => content.removeEventListener('mousedown', onMouseDown);
+    }, [isOpen, internalOpen]);
 
     useDraggable(chooserContentRef, {
         dragTarget: canReorderChooser ? '.sf-columnchooser-listitem' : undefined,
@@ -488,8 +833,7 @@ ColumnChooserDialogProps<T>): JSX.Element | null => {
         onDrag: canReorderChooser ? drag : undefined,
         onDragStop: canReorderChooser ? handleDragStop : undefined,
         isReplaceDragEle: canReorderChooser,
-        enableTailMode: canReorderChooser,
-        cursorAt: { left: 20, top: 10 }
+        enableTailMode: canReorderChooser
     });
 
     /**
@@ -608,18 +952,33 @@ ColumnChooserDialogProps<T>): JSX.Element | null => {
      * Handle keyboard navigation with comprehensive support for Arrow keys, Tab, Enter, and Escape
      */
     const keyUpHandler: (e: React.KeyboardEvent | KeyboardEvent) => void = useCallback((e: React.KeyboardEvent | KeyboardEvent) => {
+        // Enter / Space: ignore events whose origin is outside the dialog.
+        // Pressing Enter on the focused toolbar button (or anywhere outside
+        // the open dialog) would otherwise both open AND immediately OK the
+        // dialog via this handler. Escape, Tab, and Arrow keys still work
+        // from anywhere — the guard is scoped to the Enter/Space OK path
+        // only, not the entire handler.
+        if (e.key === 'Enter' || e.key === ' ') {
+            const enterTarget: HTMLElement = e.target as HTMLElement;
+            const insideDialog: Element | null = closest(enterTarget, '.sf-column-chooser-dialog, .sf-adaptive-dialog');
+            if (!insideDialog) {
+                return;
+            }
+            if (e.key === 'Enter' && enterTarget.tagName !== 'INPUT') {
+                handleOk();
+            }
+            return;
+        }
         if (e.key === 'Escape') {
             handleCancel();
-        } else if (e.key === 'Enter' && (e.target as HTMLElement).tagName !== 'INPUT') {
-            handleOk();
         } else if ((e.key === 'Tab' && e.shiftKey) || e.key === 'Tab') {
             // Default tab behavior with focus highlighting
-            const currentElement: HTMLElement = e.target as HTMLElement;
-            const focusClass: string = currentElement.classList.contains('sf-checkboxfiltertext') ? 'sf-checkbox-focus' : 'sf-menu-focus';
-            const target: Element = currentElement.classList.contains('sf-checkboxfiltertext')
-                ? closest(currentElement, '.sf-columnchooser-listitem, .sf-columnchooser-selectall')
-                : currentElement;
-            setFocusElement(target, focusClass);
+            const tabTarget: HTMLElement = e.target as HTMLElement;
+            const focusClass: string = tabTarget.classList.contains('sf-checkboxfiltertext') ? 'sf-checkbox-focus' : 'sf-menu-focus';
+            const focusEl: Element = tabTarget.classList.contains('sf-checkboxfiltertext')
+                ? closest(tabTarget, '.sf-columnchooser-listitem, .sf-columnchooser-selectall')
+                : tabTarget;
+            setFocusElement(focusEl, focusClass);
         } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.altKey) {
             e.preventDefault();
             const focusableElements: HTMLElement[] = Array.from(dialogRef.current?.element.querySelectorAll(
@@ -632,8 +991,14 @@ ColumnChooserDialogProps<T>): JSX.Element | null => {
      * Handle clicks inside/outside the dialog with focus management
      */
     const clickHandler: (e: MouseEvent) => void = useCallback((e: MouseEvent) => {
+        // A TreeView drag-and-drop produces a synthetic click whose target can be
+        // outside the dialog (the floating drag helper attached to document.body).
+        // Ignore those clicks so the chooser does not close itself on internal drags.
+        if (treeDragActiveRef.current) {
+            return;
+        }
         const target: Element = e.target as Element;
-        const popup: Element = closest(target, '.sf-column-chooser-dialog');
+        const popup: Element = closest(target, '.sf-column-chooser-dialog, .sf-adaptive-dialog');
         const toolbarButton: Element = closest(target, '.sf-toolbar-item');
         const elem: Element = closest(target, '.sf-columnchooser-listitem, .sf-columnchooser-selectall');
 
@@ -863,6 +1228,47 @@ ColumnChooserDialogProps<T>): JSX.Element | null => {
                         <div className="sf-columnchooser-empty">
                             {localization?.getConstant('noMatches')}
                         </div>
+                    ) : useTreeView ? (
+                        <div className='sf-columnchooser-treeview' key={`chooser-tree-${columnOrderVersion}`}>
+                            <TreeView
+                                dataSource={filteredTreeViewData}
+                                fields={{ id: 'id', label: 'text', children: 'children' }}
+                                selectionMode='Checkbox'
+                                autoCheck={true}
+                                checkOnClick={true}
+                                tailMode={true}
+                                selectedIds={treeViewSelectedIds}
+                                defaultExpandedIds={treeViewParentIds}
+                                onSelectedChange={handleTreeSelectedChange}
+                                draggable={canReorderChooser}
+                                onItemDragStart={canReorderChooser ? handleTreeDragStart : undefined}
+                                onItemDrag={canReorderChooser ? handleTreeDrag : undefined}
+                                onItemDragEnd={canReorderChooser ? handleTreeDragEnd : undefined}
+                            >
+                                <TreeViewNodes>{(ctx: TreeItemTemplateContext) => {
+                                    const item: ColumnChooserTreeNode = ctx.item as ColumnChooserTreeNode;
+                                    return (
+                                        <TreeViewNode>
+                                            <TreeViewItemToggle />
+                                            <TreeViewItemCheckbox />
+                                            {canReorderChooser && (
+                                                <span
+                                                    className='sf-columnchooser-drag-handle sf-icons'
+                                                    aria-label='Drag to reorder column'
+                                                    title='Drag to reorder column'
+                                                >
+                                                    <DragAndDropIcon width={16} height={16} />
+                                                </span>
+                                            )}
+                                            <TreeViewItemLabel
+                                                className="sf-ellipsis"
+                                                title={item?.text}
+                                            />
+                                        </TreeViewNode>
+                                    );
+                                }}</TreeViewNodes>
+                            </TreeView>
+                        </div>
                     ) : (
                         filteredColumns.map((col: Partial<ColumnProps<T>>, index: number) => {
                             const colKey: string = col.field || col.uid || String(index);
@@ -905,7 +1311,7 @@ ColumnChooserDialogProps<T>): JSX.Element | null => {
                             <RowGroupicon />
                             <span>{localization?.getConstant('groupDropAreaTitle')}</span>
                         </div>
-                        <div className={'sf-columnchooser-drop-area' + (groupedFields.length ? ' sf-columnchooser-drop-area-filled' : '')}
+                        <div className={'sf-columnchooser-drop-area sf-droppable' + (groupedFields.length ? ' sf-columnchooser-drop-area-filled' : '')}
                             data-drop-type='group'
                             role='region'
                             aria-label={localization?.getConstant('groupDropAreaLabel')}
@@ -925,7 +1331,7 @@ ColumnChooserDialogProps<T>): JSX.Element | null => {
                             <SumIcon />
                             <span>{localization?.getConstant('aggregateDropAreaTitle')}</span>
                         </div>
-                        <div className={'sf-columnchooser-drop-area' + (aggregateColumns.length ? ' sf-columnchooser-drop-area-filled' : '')}
+                        <div className={'sf-columnchooser-drop-area sf-droppable' + (aggregateColumns.length ? ' sf-columnchooser-drop-area-filled' : '')}
                             data-drop-type='aggregate'
                             role='region'
                             aria-label={localization?.getConstant('aggregateDropAreaLabel')}
@@ -968,20 +1374,41 @@ ColumnChooserDialogProps<T>): JSX.Element | null => {
     }
 
     return (
-        <>{internalOpen && <Dialog
-            id={id + '_ColumnChooser'}
-            ref={dialogRef}
-            className={cssClass + ' sf-column-chooser-dialog'}
-            open={internalOpen}
-            modal={false}
-            target={getParentElement()}
-            closeIcon={false}
-            header={renderHeader()}
-            style={{ width: '280px', maxHeight: '500px', zIndex: 10000, position: 'absolute' }}
-            footer={renderFooter()}
-        >
-            {renderContent()}
-        </Dialog>}
+        <>{internalOpen && (isAdaptive ? (
+            <AdaptiveDialogShell
+                dialogId="_adaptive_chooser"
+                title={localization?.getConstant('chooseColumns') ?? 'Choose Column'}
+                onClose={handleCancel}
+                headerRight={
+                    <Button
+                        variant={Variant.Standard}
+                        color={Color.Primary}
+                        className={cssClass}
+                        disabled={allColumnsHidden}
+                        onClick={handleOk}
+                    >
+                        {localization?.getConstant('okButtonLabel') ?? 'OK'}
+                    </Button>
+                }
+            >
+                {renderContent()}
+            </AdaptiveDialogShell>
+        ) : (
+            <Dialog
+                id={id + '_ColumnChooser'}
+                ref={dialogRef}
+                className={cssClass + ' sf-column-chooser-dialog'}
+                open={internalOpen}
+                modal={false}
+                target={dialogTarget ?? getParentElement()}
+                closeIcon={false}
+                header={renderHeader()}
+                style={dialogStyle ?? { width: '280px', maxHeight: '500px', zIndex: 10000, position: 'absolute' }}
+                footer={renderFooter()}
+            >
+                {renderContent()}
+            </Dialog>
+        ))}
         {dragClone}
         </>
     );

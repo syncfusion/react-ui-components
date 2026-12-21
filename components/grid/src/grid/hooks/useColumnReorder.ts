@@ -4,6 +4,7 @@ import { ColumnProps } from '../types/column.interfaces';
 import { isNullOrUndefined } from '@syncfusion/react-base';
 import { getEffectiveOrderIndex } from '../utils/utils';
 import { useRowReorder } from './useDragAndDrop';
+import { useTreeRowReorder } from './useTreeDragAndDrop';
 
 /* eslint-disable valid-jsdoc */
 /**
@@ -173,57 +174,59 @@ const useColumnReorder: <T>(options: ReorderModuleOptions<T>) => ColumnReorderMo
          * @private
          * @returns {void}
          */
-        const finishPointerReorder: () => Promise<void> = useCallback(async (): Promise<void> => {
-            const target: HTMLElement = reorderState.current.target;
+        const finishPointerReorder: () => Promise<void> =
+            useCallback(async (): Promise<void> => {
+                const target: HTMLElement = reorderState.current.target;
 
-            if (target?.closest('.sf-grid') && target?.closest('.sf-grid-header-row') && target?.closest('.sf-cell')) {
-                const column: ColumnProps<T> = getColumnFromTarget(target.closest('.sf-cell'));
+                if (target?.closest('.sf-grid') && target?.closest('.sf-grid-header-row') && target?.closest('.sf-cell')) {
+                    const column: ColumnProps<T> = getColumnFromTarget(target.closest('.sf-cell'));
 
-                const dropEvent: ColumnReorderEndEvent<T> = {
-                    column: reorderState.current.column as ColumnProps<T>,
-                    fromIndex: reorderState.current.fromIndex,
-                    toIndex: column?.orderIndex,
-                    cancel: false
-                };
-                optionsRef.current.onColumnReorderEnd?.(dropEvent);
+                    const dropEvent: ColumnReorderEndEvent<T> = {
+                        column: reorderState.current.column as ColumnProps<T>,
+                        fromIndex: reorderState.current.fromIndex,
+                        toIndex: column?.orderIndex,
+                        cancel: false
+                    };
+                    optionsRef.current.onColumnReorderEnd?.(dropEvent);
 
-                if (!dropEvent.cancel && reorderState.current.column?.uid !== column?.uid) {
-                    const shouldAllowUndoRedoClear: boolean = optionsRef.current.gridRef.current?.editModule?.editSettings?.allowUndoRedo ?
-                        await optionsRef.current.gridRef.current.editModule.confirmUndoRedoClear() : true;
-                    if (shouldAllowUndoRedoClear) {
-                        reorderState.current.targetColumn = column;
-                        if (!isStackedHeader) {
-                            reorderColumn(dropEvent.column, dropEvent.fromIndex, dropEvent.toIndex);
+                    if (!dropEvent.cancel && reorderState.current.column?.uid !== column?.uid) {
+                        const shouldAllowUndoRedoClear: boolean =
+                            optionsRef.current.gridRef.current?.editModule?.editSettings?.allowUndoRedo ?
+                                await optionsRef.current.gridRef.current.editModule.confirmUndoRedoClear() : true;
+                        if (shouldAllowUndoRedoClear) {
+                            reorderState.current.targetColumn = column;
+                            if (!isStackedHeader) {
+                                reorderColumn(dropEvent.column, dropEvent.fromIndex, dropEvent.toIndex);
+                            }
+
+                            const draggedColumn: ColumnProps<T> = reorderState.current.column as ColumnProps<T>;
+                            const targetColumn: ColumnProps<T> = column;
+
+                            if (draggedColumn && targetColumn && targetColumn.pinDirection) {
+                                draggedColumn.pinDirection = targetColumn.pinDirection;
+                            }
+                            options.setColumnReorderState({});
+                            optionsRef.current.gridRef.current?.clearUndoRedoHistory?.();
                         }
-
-                        const draggedColumn: ColumnProps<T> = reorderState.current.column as ColumnProps<T>;
-                        const targetColumn: ColumnProps<T> = column;
-
-                        if (draggedColumn && targetColumn && targetColumn.pinDirection) {
-                            draggedColumn.pinDirection = targetColumn.pinDirection;
-                        }
-                        options.setColumnReorderState({});
-                        optionsRef.current.gridRef.current?.clearUndoRedoHistory?.();
                     }
                 }
-            }
 
-            if (autoScrollFrame !== null) {
-                cancelAnimationFrame(autoScrollFrame);
-                autoScrollFrame = null;
-            }
+                if (autoScrollFrame !== null) {
+                    cancelAnimationFrame(autoScrollFrame);
+                    autoScrollFrame = null;
+                }
 
-            setReorderHelper({
-                reordering: false,
-                left: '0px',
-                top: '0px',
-                bottom: '0px'
-            });
+                setReorderHelper({
+                    reordering: false,
+                    left: '0px',
+                    top: '0px',
+                    bottom: '0px'
+                });
 
-            document.removeEventListener('pointermove', handlePointerMove);
-            document.removeEventListener('pointerup', finishPointerReorder);
+                document.removeEventListener('pointermove', handlePointerMove);
+                document.removeEventListener('pointerup', finishPointerReorder);
             // reorderState.current = { column: null, fromIndex: -1, toIndex: -1, target: null };
-        }, [options, getColumnFromTarget]);
+            }, [options, getColumnFromTarget]);
 
         /**
          * Handles horizontal scrolling during column reorder drag.
@@ -347,7 +350,7 @@ const useColumnReorder: <T>(options: ReorderModuleOptions<T>) => ColumnReorderMo
             useCallback((event: React.PointerEvent): void => {
                 const column: ColumnProps<T> = getColumnFromTarget((event.target as HTMLElement).closest('.sf-cell'));
 
-                if (!column.allowReorder) { return; }
+                if (!column?.allowReorder) { return; }
 
                 const startEvent: ColumnReorderStartEvent<T> = {
                     column,
@@ -495,8 +498,8 @@ const useColumnReorder: <T>(options: ReorderModuleOptions<T>) => ColumnReorderMo
             reorderHelper,
             reorderColumnByIndex,
             reorderColumns,
-            rowReorderModule: useRowReorder
-        }), [options.reorderSettings, onColumnPointerDown, reorderHelper, reorderColumnByIndex, reorderColumns]);
+            rowReorderModule: options.isTreeMode ? useTreeRowReorder : useRowReorder
+        }), [options.reorderSettings, options.isTreeMode, onColumnPointerDown, reorderHelper, reorderColumnByIndex, reorderColumns]);
     };
 
 export { useColumnReorder as ReorderModule };

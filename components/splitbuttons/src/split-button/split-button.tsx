@@ -1,8 +1,11 @@
-import { useRef, forwardRef, useImperativeHandle, Ref, useEffect, useMemo, ButtonHTMLAttributes } from 'react';
+import { useRef, forwardRef, useImperativeHandle, Ref, useEffect, useMemo, ButtonHTMLAttributes, ReactNode } from 'react';
 import { Button, Position, Color, Size, Variant, IButton } from '@syncfusion/react-buttons';
 import { preRender, useProviderContext } from '@syncfusion/react-base';
+import { ChevronDownFillIcon } from '@syncfusion/react-icons';
 import { DropDownButton, IDropDownButton, ButtonSelectEvent, ItemModel, PopupSettings } from '../dropdown-button/dropdown-button';
 import * as React from 'react';
+
+const DEFAULT_DROPDOWN_ICON: ReactNode = <ChevronDownFillIcon />;
 
 /**
  * Split Button properties used to customize its behavior and appearance.
@@ -100,6 +103,13 @@ export interface SplitButtonProps {
      * @default -
      */
     trailingButtonProps?: Partial<IDropDownButton & React.ButtonHTMLAttributes<HTMLButtonElement>>;
+
+    /**
+     * Specifies the dropdown icon element. Customize the default chevron icon.
+     *
+     * @default ChevronDownFillIcon
+     */
+    dropdownIcon?: ReactNode;
 }
 
 /**
@@ -161,6 +171,7 @@ export const SplitButton: React.ForwardRefExoticComponent<ISplitButtonProps & Re
             color,
             variant,
             size = Size.Medium,
+            dropdownIcon = DEFAULT_DROPDOWN_ICON,
             onOpen,
             onClose,
             onSelect,
@@ -181,8 +192,9 @@ export const SplitButton: React.ForwardRefExoticComponent<ISplitButtonProps & Re
             popupSettings,
             color,
             variant,
-            size
-        }), [iconPosition, icon, items, lazyOpen, itemTemplate, popupSettings, color, variant, size]);
+            size,
+            dropdownIcon
+        }), [iconPosition, icon, items, lazyOpen, itemTemplate, popupSettings, color, variant, size, dropdownIcon]);
 
         useEffect(() => {
             preRender('splitButton');
@@ -236,6 +248,7 @@ export const SplitButton: React.ForwardRefExoticComponent<ISplitButtonProps & Re
                     onOpen={onOpen}
                     onClose={onClose}
                     onSelect={onSelect}
+                    dropdownIcon={dropdownIcon}
                     {...trailingButtonProps}
                 >
                 </DropDownButton>

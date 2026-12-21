@@ -1,5 +1,6 @@
 import { RefObject, useEffect, useRef } from 'react';
 import { createElement, DragEvent } from '@syncfusion/react-base';
+import { DataUtil } from '@syncfusion/react-data';
 import { useGridComputedProvider, useGridMutableProvider } from '../contexts';
 import { ContentTableRef, GroupedData, RowDragEventArgs } from '../types';
 import { isGroupedData } from '../utils/utils';
@@ -12,7 +13,12 @@ const CSS_ROW_DRAG_CLONE: string = 'sf-row-dragclone';
 const CSS_ROW_DRAG_COUNT: string = 'sf-row-drag-count';
 const CSS_GRID_DRAG_SOURCE: string = 'sf-grid-drag-source';
 
-interface DragGridEndpoint<T> {
+/**
+ * Registered drag-and-drop endpoint for a grid, used to resolve cross-grid drops.
+ *
+ * @template T - Data type for grid rows
+ */
+export interface DragGridEndpoint<T> {
     currentViewData: () => (T | GroupedData<T>)[];
     currentDataSource: () => (T | GroupedData<T>)[];
     updateDataSource: (recordsToRemove: T[], recordsToAdd?: T[], targetRecord?: T, insertAfterTarget?: boolean) => void;
@@ -21,9 +27,35 @@ interface DragGridEndpoint<T> {
     expandedGroupCountRef?: RefObject<number>;
     currentPage?: number;
     pageSize?: number;
+    /**
+     * Optional: replaces the endpoint's authoritative source array with a newly computed
+     * collection and republishes the endpoint's rendered view from it.
+     *
+     * This is a generic array replacement that carries no hierarchy semantics. The base
+     * hook never calls it; it exists so an alternative drop implementation can commit a
+     * fully precomputed next state instead of a record-by-record mutation.
+     *
+     * @param {(T | GroupedData<T>)[]} next - The next authoritative source collection.
+     */
+    replaceSourceData?: (next: (T | GroupedData<T>)[]) => void;
 }
 
 const dragGridEndpoints: Map<string, DragGridEndpoint<unknown>> = new Map();
+
+/**
+ * Returns the registered drag endpoint of a grid.
+ *
+ * A grid that exposes an alternative drop implementation uses this to reach the generic
+ * capabilities of a sibling grid — for example to replace that grid's authoritative source
+ * collection. The lookup is generic and carries no hierarchy semantics.
+ *
+ * @template T - Data type for grid rows.
+ * @param {string} id - Id of the grid to look up.
+ * @returns {DragGridEndpoint<T> | undefined} The endpoint, when the grid registered one.
+ */
+export function getDragGridEndpoint<T>(id: string): DragGridEndpoint<T> | undefined {
+    return dragGridEndpoints.get(id) as DragGridEndpoint<T> | undefined;
+}
 
 /**
  * Defines the row drag-and-drop handlers used by the content panel.
@@ -37,14 +69,97 @@ export interface DragAndDropHandlers {
 }
 
 /**
+ * Describes the row currently under the pointer during a drag operation.
+ *
+ * Supplied to the optional drag-and-drop overrides so an alternative implementation
+ * (for example hierarchical TreeGrid drag and drop) can resolve its own drop semantics.
+ *
+ * @template T - Data type for grid rows
+ */
+export interface DragOverrideContext<T> {
+    /** Flat rendered-view index of the dragged row, or -1 when unknown. */
+    fromIndex: number;
+    /** Top-level dragged records or selected moving roots. */
+    draggedRecords: T[];
+    /** Rendered-view index of the row under the pointer, or -1 when there is no valid target. */
+    dropIndex: number;
+    /** Row element under the pointer, or null when there is no valid target. */
+    targetRow: Element | null;
+    /** Grid element under the pointer, or null when the pointer is outside a grid. */
+    targetGrid: Element | null;
+    /** Id of the grid under the pointer, or null when unavailable. */
+    targetGridId: string | null;
+    /** Id of the grid that owns the dragged row. */
+    sourceGridId: string;
+    /** True when the pointer is over a different connected grid. */
+    isCrossGrid: boolean;
+    /** True when the pointer is over the same grid that owns the dragged row. */
+    isSameGrid: boolean;
+    /** True when the pointer is over a pinned row, which is never a valid target. */
+    isPinnedTarget: boolean;
+    /** Native mouse event associated with the current drag operation. */
+    event: MouseEvent;
+}
+
+/**
+ * Context passed to an override when it applies a drop.
+ *
+ * @template T - Data type for grid rows
+ */
+export interface DropOverrideContext<T> extends DragOverrideContext<T> {
+    /** Registered endpoint of the destination grid when the drop crosses grids. */
+    targetEndpoint?: DragGridEndpoint<T>;
+}
+
+/**
+ * Optional, opt-in extension point allowing an alternative row drag-and-drop
+ * implementation to intercept drop resolution, application, and indicator cleanup.
+ *
+ * The base hook owns drag transport (which row is dragged, the drag clone, autoscroll and the
+ * event lifecycle). An override supplies drop semantics only. Every member is optional and the
+ * entire object is optional, so omitting it preserves the existing flat behavior exactly.
+ *
+ * This contract is intentionally free of any hierarchy or TreeGrid-specific logic.
+ *
+ * @template T - Data type for grid rows
+ */
+export interface DragAndDropOverrides<T> {
+    /**
+     * Called while the pointer moves to resolve a drop target for the current position.
+     *
+     * @param {DragOverrideContext} context - Current drag context.
+     * @returns {Element | null} Row element that should display a drop indicator, or null to clear indicators.
+     */
+    resolveDropTarget?: (context: DragOverrideContext<T>) => Element | null;
+    /**
+     * Called on drop with the resolved context.
+     *
+     * Return a truthy value when the override has fully handled the drop. A truthy return
+     * suppresses the base flat datasource mutation, letting the caller own the resulting data.
+     *
+     * @param {DropOverrideContext} context - Drop context.
+     * @returns {boolean | Promise<boolean>} True when the drop was handled by the override.
+     */
+    applyDrop?: (context: DropOverrideContext<T>) => boolean | Promise<boolean>;
+    /**
+     * Called when drag state is cleared so the override can remove any indicators it applied.
+     */
+    clearIndicators?: () => void;
+}
+
+/**
  * Manages row drag-and-drop state and reordering behavior.
  *
  * @template T - Data type for grid rows
  * @param {RefObject<ContentTableRef<T>>} contentTableRef - Reference to the content table
+ * @param {DragAndDropOverrides<T>} [overrides] - Optional opt-in drop-semantics override. When omitted,
+ * the hook performs its existing flat reorder behaviour unchanged.
  * @returns {DragAndDropHandlers<T>} Drag-and-drop handlers for the content panel
  */
-export const useDragAndDrop: <T>(contentTableRef: RefObject<ContentTableRef<T>>) => DragAndDropHandlers = <T, >(
-    contentTableRef: RefObject<ContentTableRef<T>>
+export const useDragAndDrop: <T>(contentTableRef: RefObject<ContentTableRef<T>>, overrides?: DragAndDropOverrides<T>) =>
+DragAndDropHandlers = <T, >(
+    contentTableRef: RefObject<ContentTableRef<T>>,
+    overrides?: DragAndDropOverrides<T>
 ): DragAndDropHandlers => {
     const { id, dataSource, dragAndDropSettings, groupSettings, filterSettings, sortSettings, searchSettings, onRowDragStart, onRowDrag,
         onRowDrop, setCurrentViewData, selectionSettings, setTotalRecordsCount, currentPage, pageSettings, expandedGroupCountRef } =
@@ -65,8 +180,9 @@ export const useDragAndDrop: <T>(contentTableRef: RefObject<ContentTableRef<T>>)
     const dragSourceGridZIndexRef: RefObject<string> = useRef<string>('');
     const currentViewDataRef: RefObject<(T | GroupedData<T>)[]> = useRef<(T | GroupedData<T>)[]>(currentViewData);
     const dataSourceRef: RefObject<unknown> = useRef<unknown>(dataSource);
-    let autoScrollFrameVertical: number = null;
-    let lastMoveEventVertical: DragEvent = null;
+    const mouseMovementTracker: RefObject<((event: MouseEvent) => void) | null> = useRef<((event: MouseEvent) => void) | null>(null);
+    const lastMouseEvent: RefObject<MouseEvent | null> = useRef<MouseEvent | null>(null);
+    const intervalRef: RefObject<number | null> = useRef<number | null>(null);
     currentViewDataRef.current = currentViewData;
     dataSourceRef.current = dataSource;
 
@@ -82,7 +198,8 @@ export const useDragAndDrop: <T>(contentTableRef: RefObject<ContentTableRef<T>>)
             setTotalRecordsCount: setTotalRecordsCount as (value: number | ((prev: number) => number)) => void,
             expandedGroupCountRef: expandedGroupCountRef as RefObject<number>,
             currentPage: pageSettings?.currentPage ?? currentPage,
-            pageSize: pageSettings?.pageSize
+            pageSize: pageSettings?.pageSize,
+            replaceSourceData
         };
         dragGridEndpoints.set(id, endpoint as DragGridEndpoint<unknown>);
         return () => {
@@ -196,7 +313,7 @@ export const useDragAndDrop: <T>(contentTableRef: RefObject<ContentTableRef<T>>)
                             return true;
                         }
                         return !movedRecordsSet.has(child as T) &&
-                            (child as Record<string, unknown>)[item.field as string] === item.key;
+                            DataUtil.getObject(item.field as string, child as Record<string, unknown>) === item.key;
                     });
                     const nextGroup: GroupedData<T> = { ...item, items: filteredChildren };
                     if (targetGroup && item.flattedKey === targetGroup.flattedKey) {
@@ -241,7 +358,7 @@ export const useDragAndDrop: <T>(contentTableRef: RefObject<ContentTableRef<T>>)
                 }
             } else if (typeof targetItem === 'object') {
                 for (const field of groupSettings.columns) {
-                    const value: string | unknown = (targetItem as Record<string, unknown>)[field as string];
+                    const value: unknown = DataUtil.getObject(field, targetItem as Record<string, unknown>);
                     if (value !== undefined && value !== null) {
                         targetGroupValues[field as string] = value;
                     }
@@ -255,7 +372,7 @@ export const useDragAndDrop: <T>(contentTableRef: RefObject<ContentTableRef<T>>)
                     continue;
                 }
                 for (const field of Object.keys(targetGroupValues)) {
-                    (record as Record<string, unknown>)[field as string] = targetGroupValues[field as string];
+                    DataUtil.setValue(field, targetGroupValues[field as string], record as Record<string, unknown>);
                 }
             }
         };
@@ -277,6 +394,41 @@ export const useDragAndDrop: <T>(contentTableRef: RefObject<ContentTableRef<T>>)
             remainingData.splice(insertionIndex, 0, ...recordsToAdd);
             dataManager.dataSource.json = remainingData;
         }
+    };
+
+    /**
+     * Replaces the authoritative source collection with a fully computed next collection and
+     * republishes the rendered view from it.
+     *
+     * The write target is the same `dataManager.dataSource.json` used by `updateDataSource`,
+     * so the endpoint keeps a single authoritative source. This is a generic array
+     * replacement with no hierarchy semantics.
+     *
+     * The collection is updated in place when it is already an array, so the caller's own
+     * array — the one the grid was constructed from — observes the change. Replacing the
+     * array instead would leave the caller's copy stale, and the next time the grid is
+     * seeded from that copy the change would be lost.
+     *
+     * @param {(T | GroupedData<T>)[]} next - The next authoritative source collection.
+     * @returns {void}
+     */
+    const replaceSourceData: (next: (T | GroupedData<T>)[]) => void = (next: (T | GroupedData<T>)[]): void => {
+        const dataManager: { dataSource?: { json?: (T | GroupedData<T>)[] } } = dataSourceRef.current as
+            { dataSource?: { json?: (T | GroupedData<T>)[] } };
+        if (!dataManager?.dataSource || !Array.isArray(next)) {
+            return;
+        }
+        const current: (T | GroupedData<T>)[] | undefined = dataManager.dataSource.json;
+        if (Array.isArray(current)) {
+            // Update the existing array in place so every holder of that reference — the
+            // DataManager, the tree normalizer and the caller — observes the new content.
+            current.splice(0, current.length, ...next);
+            dataManager.dataSource.json = current;
+        } else {
+            dataManager.dataSource.json = next;
+        }
+        setCurrentViewData?.(getPageSizedViewData(next, pageSettings?.pageSize,
+                                                  pageSettings?.currentPage ?? currentPage));
     };
 
     const dragHelper: (args: { sender?: MouseEvent & TouchEvent }) => HTMLElement | null =
@@ -352,59 +504,35 @@ export const useDragAndDrop: <T>(contentTableRef: RefObject<ContentTableRef<T>>)
             return draggedCloneTable;
         };
 
-    /**
-     * Handles vertical scrolling during row drag.
-     * Scrolls the content container vertically when pointer reaches the top or bottom edge of the viewport.
-     * Uses edge threshold detection and auto-scroll via requestAnimationFrame when at grid edges.
-     * Only scrolls when there is more content available in that direction.
-     *
-     * @private
-     * @param {DragEvent} moveEvent - Drag event from document drag handler.
-     * @returns {void}
-     */
-    const handleVerticalScroll: (moveEvent: DragEvent) => void = (moveEvent: DragEvent): void => {
-        if (!draggedRowRef.current || !dragSourceGridRef.current) { return; }
-        lastMoveEventVertical = moveEvent;
+    const handleVerticalScroll: () => void = (): void => {
+        if (!draggedRowRef.current || !dragSourceGridRef.current || !lastMouseEvent.current) { return; }
         const contentContainer: HTMLElement = dragSourceGridRef.current?.querySelector('.sf-grid-content-container') as HTMLElement;
         const verticalTarget: HTMLElement = contentContainer?.querySelector('.sf-grid-content');
         const verticalBounds: DOMRect = verticalTarget?.getBoundingClientRect();
+        const topPinnedContainer: HTMLElement = dragSourceGridRef.current?.querySelector('.sf-pinned-rows-top-container') as HTMLElement;
+        const topPinnedBounds: DOMRect = topPinnedContainer?.getBoundingClientRect();
         const bottomPinnedContainer: HTMLElement = dragSourceGridRef.current?.querySelector('.sf-pinned-rows-bottom-container') as HTMLElement;
         const bottomPinnedBounds: DOMRect = bottomPinnedContainer?.getBoundingClientRect();
-        const scrollBottom: number = bottomPinnedBounds && verticalBounds &&
+        const scrollTopBoundary: number = topPinnedBounds && verticalBounds &&
+            topPinnedBounds.bottom > verticalBounds.top && topPinnedBounds.bottom < verticalBounds.bottom
+            ? topPinnedBounds.bottom : verticalBounds?.top;
+        const scrollBottomBoundary: number = bottomPinnedBounds && verticalBounds &&
             bottomPinnedBounds.top > verticalBounds.top && bottomPinnedBounds.top < verticalBounds.bottom
             ? bottomPinnedBounds.top : verticalBounds?.bottom;
         const edgeThreshold: number = 32;
         const scrollStep: number = 6;
-        const clientY: number = (moveEvent.event as MouseEvent)?.clientY ?? 0;
+        const clientY: number = lastMouseEvent.current?.clientY ?? 0;
+        const isBelowTopPinnedRows: boolean = !topPinnedBounds || clientY > topPinnedBounds.bottom;
         const isAboveBottomPinnedRows: boolean = !bottomPinnedBounds || clientY < bottomPinnedBounds.top;
 
         if (verticalTarget && verticalBounds && clientY > 0) {
-            // Scroll up only if there's content above to scroll to
-            if (clientY < verticalBounds.top + edgeThreshold && verticalTarget.scrollTop > 0) {
+            if (isBelowTopPinnedRows && clientY < scrollTopBoundary + edgeThreshold && verticalTarget.scrollTop > 0) {
                 verticalTarget.scrollTop -= scrollStep;
             }
-            // Scroll down only if there's content below to scroll to
-            else if (isAboveBottomPinnedRows && clientY > scrollBottom - edgeThreshold &&
+            else if (isAboveBottomPinnedRows && clientY > scrollBottomBoundary - edgeThreshold &&
                      verticalTarget.scrollTop < verticalTarget.scrollHeight - verticalTarget.clientHeight) {
                 verticalTarget.scrollTop += scrollStep;
             }
-        }
-
-        // Check if we can still scroll in either direction and pointer is at edge
-        const canScrollUp: boolean = verticalTarget && verticalTarget.scrollTop > 0;
-        const canScrollDown: boolean = verticalTarget
-            && verticalTarget.scrollTop < verticalTarget.scrollHeight - verticalTarget.clientHeight;
-        const isAtVerticalEdge: boolean = !!(verticalBounds && clientY > 0 &&
-            ((clientY < verticalBounds.top + edgeThreshold && canScrollUp) ||
-             (isAboveBottomPinnedRows && clientY > scrollBottom - edgeThreshold && canScrollDown)));
-
-        if (isAtVerticalEdge && autoScrollFrameVertical === null) {
-            autoScrollFrameVertical = requestAnimationFrame(() => {
-                autoScrollFrameVertical = null;
-                if (lastMoveEventVertical) {
-                    handleVerticalScroll(lastMoveEventVertical);
-                }
-            });
         }
     };
 
@@ -415,27 +543,80 @@ export const useDragAndDrop: <T>(contentTableRef: RefObject<ContentTableRef<T>>)
             return;
         }
         onRowDragStart?.(getEventArgs(args.event as MouseEvent, -1, null));
+
+        if (mouseMovementTracker.current) {
+            document.removeEventListener('mousemove', mouseMovementTracker.current as EventListener);
+        }
+        if (intervalRef.current !== null) {
+            clearInterval(intervalRef.current);
+        }
+
+        mouseMovementTracker.current = (event: MouseEvent): void => {
+            lastMouseEvent.current = event;
+        };
+        document.addEventListener('mousemove', mouseMovementTracker.current as EventListener);
+        intervalRef.current = window.setInterval(() => {
+            handleVerticalScroll();
+        }, 10);
     };
 
     const drag: (args: DragEvent) => void = (args: DragEvent): void => {
         if (!draggedRowRef.current) { return; }
-        handleVerticalScroll(args);
         const targetRow: HTMLTableRowElement = (args.target as Element)?.closest(CSS_CONTENT_ROW) as HTMLTableRowElement;
-        dragTargetRef.current?.classList.remove(CSS_ROW_DRAG_INDICATOR);
+        const hasOverride: boolean = !!overrides?.resolveDropTarget;
+        // When a TreeGrid override is active, the base hook must not touch any
+        // `sf-row-drag-*` indicator class. The tree hook owns Above/Below/Child
+        // and the not-allowed state exclusively.
         const isPinnedTarget: boolean = targetRow?.classList.contains('sf-pinned-row-top') ||
             targetRow?.classList.contains('sf-pinned-row-bottom');
         const dropIndex: number = targetRow && !isPinnedTarget && !targetRow.classList.contains('sf-grid-groupcaptionrow')
             ? getContentRowIndex(targetRow) : -1;
         const rowCount: number = dragSelectionRef.current ? totalRecordsCount : currentViewDataRef.current.length;
-        if (dropIndex >= 0 && dropIndex < rowCount) {
-            if (dragSelectionRef.current !== true) {
+        if (!hasOverride) {
+            if (dropIndex >= 0 && dropIndex < rowCount && dragSelectionRef.current !== true) {
+                if (dragTargetRef.current && dragTargetRef.current !== targetRow) {
+                    dragTargetRef.current.classList.remove(CSS_ROW_DRAG_INDICATOR);
+                }
                 targetRow.classList.add(CSS_ROW_DRAG_INDICATOR);
+                dragTargetRef.current = targetRow;
+            } else {
+                dragTargetRef.current?.classList.remove(CSS_ROW_DRAG_INDICATOR);
+                dragTargetRef.current = null;
             }
+        } else if (dropIndex >= 0 && dropIndex < rowCount) {
             dragTargetRef.current = targetRow;
         } else {
             dragTargetRef.current = null;
+        }        // Selection-drag bookkeeping (extend the selection range). Run before the
+        // override branch so a tree-mode override still gets to resolve the drop
+        // position on every mouse move, not just the first.
+        const updateSelectionRange: boolean = dragSelectionRef.current && dropIndex >= 0;
+        if (overrides?.resolveDropTarget) {
+            const targetGrid: Element = (args.target as Element)?.closest('[role="grid"]');
+            const targetGridId: string | null = targetGrid?.getAttribute('id') ?? null;
+            const resolvedTarget: Element | null = overrides.resolveDropTarget({
+                fromIndex: dragFromIndexRef.current,
+                draggedRecords: [...dragDataRef.current],
+                dropIndex,
+                targetRow: dropIndex >= 0 ? targetRow : null,
+                targetGrid,
+                targetGridId,
+                sourceGridId: id,
+                isCrossGrid: !!targetGridId && targetGridId !== id,
+                isSameGrid: targetGridId === id,
+                isPinnedTarget,
+                event: args.event as MouseEvent
+            });
+            dragTargetRef.current = resolvedTarget?.matches(CSS_CONTENT_ROW)
+                ? resolvedTarget as HTMLTableRowElement
+                : null;
+            onRowDrag?.(getEventArgs(args.event as MouseEvent, dropIndex, dropIndex >= 0 ? targetRow : null));
+            if (updateSelectionRange) {
+                selectionModule?.selectRowByRange(dragSelectionAnchorRef.current, dropIndex);
+            }
+            return;
         }
-        if (dragSelectionRef.current && dropIndex >= 0) {
+        if (updateSelectionRange) {
             selectionModule?.selectRowByRange(dragSelectionAnchorRef.current, dropIndex);
             return;
         }
@@ -454,16 +635,28 @@ export const useDragAndDrop: <T>(contentTableRef: RefObject<ContentTableRef<T>>)
         const clearDragState: () => void = (): void => {
             draggedRowRef.current?.classList.remove(CSS_ROW_DRAGGING);
             draggedRowRef.current?.removeAttribute('aria-grabbed');
-            dragTargetRef.current?.classList.remove(CSS_ROW_DRAG_INDICATOR);
+            // When a TreeGrid override is active the tree hook owns every indicator
+            // (including the not-allowed class) and will clear them itself via
+            // `clearIndicators`. The base hook must never strip those classes or it
+            // will leak stale state (e.g. a not-allowed row that survived a
+            // release-over-invalid-target).
+            if (!overrides?.clearIndicators) {
+                dragTargetRef.current?.classList.remove(CSS_ROW_DRAG_INDICATOR);
+            }
             draggedCloneTableRef.current?.remove();
             clearDragSourceGridStyle();
-            if (autoScrollFrameVertical !== null) {
-                cancelAnimationFrame(autoScrollFrameVertical);
-                autoScrollFrameVertical = null;
+            if (intervalRef.current !== null) {
+                clearInterval(intervalRef.current);
+                intervalRef.current = null;
             }
+            if (mouseMovementTracker.current) {
+                document.removeEventListener('mousemove', mouseMovementTracker.current as EventListener);
+                mouseMovementTracker.current = null;
+            }
+            lastMouseEvent.current = null;
         };
 
-        const targetRow: HTMLTableRowElement = (args.target as Element)?.closest(CSS_CONTENT_ROW) as HTMLTableRowElement;
+        let targetRow: HTMLTableRowElement = (args.target as Element)?.closest(CSS_CONTENT_ROW) as HTMLTableRowElement;
         const targetGrid: Element = (args.target as Element)?.closest('[role="grid"]');
         const targetGridId: string = targetGrid?.getAttribute('id');
         const isCrossGridDrop: boolean = !!dragAndDropSettings?.enabled && !!dragAndDropSettings.targetID &&
@@ -471,6 +664,9 @@ export const useDragAndDrop: <T>(contentTableRef: RefObject<ContentTableRef<T>>)
         const targetEndpoint: DragGridEndpoint<T> = isCrossGridDrop ?
             dragGridEndpoints.get(targetGridId) as DragGridEndpoint<T> : undefined;
         const isSameGridDrop: boolean = targetGridId === id;
+        if (!targetRow && overrides?.applyDrop && (isSameGridDrop || isCrossGridDrop)) {
+            targetRow = dragTargetRef.current as HTMLTableRowElement;
+        }
         const isPinnedTarget: boolean = targetRow?.classList.contains('sf-pinned-row-top') ||
             targetRow?.classList.contains('sf-pinned-row-bottom');
         let dropIndex: number = targetRow && !isPinnedTarget && !targetRow.classList.contains('sf-grid-groupcaptionrow')
@@ -484,7 +680,44 @@ export const useDragAndDrop: <T>(contentTableRef: RefObject<ContentTableRef<T>>)
         const shouldAllowUndoRedoClear: boolean = editModule?.editSettings?.allowUndoRedo ?
             await editModule.confirmUndoRedoClear() : true;
         if (movedRecordCount && (dropIndex >= 0 || isCrossGridDrop) && !shouldAllowUndoRedoClear) {
+            overrides?.clearIndicators?.();
             clearDragState();
+            return;
+        }
+
+        if (overrides?.applyDrop) {
+            const dropHandled: boolean = await overrides.applyDrop({
+                fromIndex,
+                draggedRecords: movedRecords,
+                dropIndex,
+                targetRow: dropIndex >= 0 ? targetRow : null,
+                targetGrid,
+                targetGridId,
+                sourceGridId: id,
+                isCrossGrid: isCrossGridDrop,
+                isSameGrid: isSameGridDrop,
+                isPinnedTarget,
+                event: args.event as MouseEvent,
+                targetEndpoint
+            });
+            clearDragState();
+            overrides.clearIndicators?.();
+            // The override owns the drop end-to-end. It reports `false` when it rejected
+            // the drop or could not apply it, and in that case the drop never happened,
+            // so the notification event must not fire.
+            if (dropHandled !== false) {
+                onRowDrop?.(eventArgs);
+            }
+            dragFromIndexRef.current = -1;
+            draggedRowRef.current = null;
+            draggedRowsRef.current = [];
+            draggedIndexesRef.current = [];
+            draggedCloneRowRef.current = null;
+            draggedCloneTableRef.current = null;
+            dragDataRef.current = [];
+            dragTargetRef.current = null;
+            // A supplied override owns drop application end-to-end, so the base flat
+            // datasource mutation below is skipped regardless of its return value.
             return;
         }
 
@@ -610,4 +843,5 @@ export const useDragAndDrop: <T>(contentTableRef: RefObject<ContentTableRef<T>>)
     return { dragHelper, dragStart, drag, dragStop };
 };
 
-export const useRowReorder: <T>(contentTableRef: RefObject<ContentTableRef<T>>) => DragAndDropHandlers = useDragAndDrop;
+export const useRowReorder: <T>(contentTableRef: RefObject<ContentTableRef<T>>, overrides?: DragAndDropOverrides<T>) =>
+DragAndDropHandlers = useDragAndDrop;

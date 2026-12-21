@@ -1,7 +1,7 @@
 //LayoutContext.tsx
 import { createContext, JSX, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ChartContext } from './ChartProvider';
-import { Chart, PieBaseSelection, Points, SeriesProperties } from '../base/internal-interfaces';
+import { Chart, PieBaseSelection, Points, SeriesProperties, BaseLegend } from '../base/internal-interfaces';
 import { ChartRenderer } from '../renderer/ChartRenderer';
 import { ChartTitleRenderer } from '../renderer/ChartTitleRenderer';
 import { ChartSubTitleRenderer } from '../renderer/ChartSubtitleRender';
@@ -19,6 +19,8 @@ import { highlightChart, PieHighlightRenderer } from '../renderer/PieHighlightRe
 import PieChartAnnotationRenderer, { renderPieChartAnnotations } from '../renderer/PieChartAnnotationRenderer';
 import { isHtmlContent } from '../../common/annotation';
 import { NoDataTemplateRenderer } from '../renderer/series-renderer/NoDataTemplateRenderer';
+import { Index } from '../renderer/series-renderer/series-helper';
+import { renderLegendLabelTemplates } from '../renderer/LegendRenderer/LegendLabelTemplateHelper';
 
 /**
  * React context for managing layout-related state and operations.
@@ -304,15 +306,13 @@ export const LayoutProvider: React.FC = () => {
 
         const element: Element | null = evt.target as Element | null;
         const id: string = element?.id as string;
-        const pointIndex: number = indexFinder(id) as number;
-        if (isNullOrUndefined(pointIndex) || Number.isNaN(pointIndex)) {
+        const index: Index = indexFinder(id, true) as Index;
+        if (isNullOrUndefined(index) || Number.isNaN(index.series) || Number.isNaN(index.point)) {
             return;
         }
-        const series: SeriesProperties | undefined = chart.visibleSeries?.[0];
+        const series: SeriesProperties | undefined = chart.visibleSeries?.[index.series];
         if (!series) { return; }
-
-        const points: Points[] = series.points as Points[];
-        const point: Points | undefined = points[pointIndex as number];
+        const point: Points | undefined = series.points[index.point as number];
 
         const pointData: PointData = { point, series };
 
@@ -383,7 +383,7 @@ export const LayoutProvider: React.FC = () => {
             parentElement.availableSize = arg.currentSize = chart.availableSize;
             triggerRemeasure();
             chartProps.onResize?.(arg);
-        }, 100);
+        }, 10);
 
         return false;
     };
@@ -596,7 +596,7 @@ export const LayoutProvider: React.FC = () => {
      * @returns {void} This function does not return a value.
      */
     const removeKeyboardNavigationStyle: () => void = () => {
-        const currentElement: NodeList = document.querySelectorAll(`path[id*=_Series_0_Point_], [id*=${layoutRef.current.element.id}], [id*=_ChartBorder], text[id*=_title],g[id*=_chart_legend]`);
+        const currentElement: NodeList = document.querySelectorAll(`path[id*=_Series_][id*=_Point_], [id*=${layoutRef.current.element.id}], [id*=_ChartBorder], text[id*=_title],g[id*=_chart_legend]`);
         if (currentElement) {
             currentElement.forEach((element: Node) => {
                 if (element instanceof HTMLElement || element instanceof SVGElement) {
@@ -924,9 +924,10 @@ export const LayoutProvider: React.FC = () => {
                     }
                 }
                 chart.currentPointIndex = getActualIndex(chart.currentPointIndex as number, total);
-                const nextPointId: string = `${chart.element.id}_Series_0_Point_${chart.currentPointIndex}`;
+                const activeSeriesIndex: number = +(targetId.split('_Series_')[1].split('_Point_')[0]);
+                const nextPointId: string = `${chart.element.id}_Series_${activeSeriesIndex}_Point_${chart.currentPointIndex}`;
                 const pointElement: HTMLElement = document.getElementById(nextPointId) as HTMLElement;
-                const nextSeriesIndex: number = +(nextPointId.split('_Series_')[1].split('_Point_')[0]);
+                const nextSeriesIndex: number = activeSeriesIndex;
                 const nextPointIndex: number = +(nextPointId.split('_Series_')[1].replace('_Symbol', '').split('_Point_')[1]);
                 const nextPoint: Points = layoutRef.current.visibleSeries?.[nextSeriesIndex as number]?.points?.[nextPointIndex as number];
 
@@ -1088,15 +1089,12 @@ export const LayoutProvider: React.FC = () => {
 
         // Percentage widths (e.g. '100%', '90%') are resolved from the container's
         // clientWidth, which only updates when the container element itself is resized.
-        // A layout change that isn't accompanied by a window 'resize' event — for example,
-        // toggling a sibling panel that reflows the flex/grid layout the chart sits in —
-        // never fires the listener above, so the chart width stays stale until the window
-        // itself is resized. Observing the container directly catches those layout-only
-        // width changes too. This only runs for percentage widths; fixed/pixel widths do
-        // not depend on the container's measured size, so that scenario is left untouched.
         let containerResizeObserver: ResizeObserver | undefined;
         if (typeof ResizeObserver !== 'undefined' && chartProps.width && chartProps.width.indexOf('%') > -1) {
             let previousObservedWidth: number = chartContainer.clientWidth;
+            if (previousObservedWidth && previousObservedWidth !== availableSize.width) {
+                chartResize();
+            }
             containerResizeObserver = new ResizeObserver((entries: ResizeObserverEntry[]) => {
                 const currentObservedWidth: number = entries[0]?.contentRect?.width ?? chartContainer.clientWidth;
                 if (currentObservedWidth !== previousObservedWidth) {
@@ -1138,6 +1136,8 @@ export const LayoutProvider: React.FC = () => {
             >
                 {htmlAnnotationElement}
                 <NoDataTemplateRenderer />
+                {chartLegend.visible && layoutRef.current.chartLegend &&
+                 renderLegendLabelTemplates((layoutRef.current.chartLegend as BaseLegend))}
                 {chartTooltip.template && chartTooltip.enable && (
                     <div id={`${parentElement?.element?.id}_tooltip`}>
                         <PieChartTooltipRenderer {...chartTooltip} />
@@ -1185,6 +1185,22 @@ export const LayoutProvider: React.FC = () => {
 export const useLayout: () => LayoutContextType = () => {
     const ctx: LayoutContextType = useContext(LayoutContext) as LayoutContextType;
     return ctx;
+};
+
+/**
+ * Returns a stable function that gives the id of the Pie Chart element the calling component belongs to.
+ * The id is read when the function is called, so it stays correct when the chart `id` changes at runtime.
+ * Used to subscribe to chart specific render notifications, so that an interaction or an animation in one
+ * Pie Chart does not re-render the other Pie Charts on the page.
+ *
+ * @returns {Function} A function that returns the chart element id.
+ * @private
+ */
+export const useChartIdGetter: () => () => string | undefined = () => {
+    const { parentElement } = useContext(ChartContext);
+    const elementRef: React.MutableRefObject<HTMLElement | undefined> = useRef<HTMLElement | undefined>(parentElement?.element);
+    elementRef.current = parentElement?.element;
+    return useCallback((): string | undefined => elementRef.current?.id || undefined, []);
 };
 
 /**

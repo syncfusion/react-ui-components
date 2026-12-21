@@ -1,4 +1,4 @@
-import { Dispatch, FC, JSX, MemoExoticComponent, SetStateAction } from 'react';
+import { Dispatch, FC, JSX, MemoExoticComponent, MutableRefObject, SetStateAction } from 'react';
 import { FilterType, FilterMode, ActionType, IndicatorType } from '../types/enum';
 import { ColumnProps, IColumnBase } from '../types/column.interfaces';
 import { ICustomOptr, ValueType, ServiceLocator } from '../types/interfaces';
@@ -307,6 +307,27 @@ export interface FilterDialogAfterOpenEvent extends GridActionEvent {
 
 
 /**
+ * Defines the start and end dates of a date range filter.
+ *
+ * @private
+ */
+interface DateRangeFilterValue {
+    /**
+     * Specifies the inclusive start date of the range. When null, the range is open-ended at the start.
+     *
+     * @default null
+     */
+    start?: Date | null;
+
+    /**
+     * Specifies the inclusive end date of the range. When null, the range is open-ended at the end.
+     *
+     * @default null
+     */
+    end?: Date | null;
+}
+
+/**
  * Configures filter predicates for individual columns in the Data Grid component.
  * Defines the criteria, operators, and behavior for filtering data in a specific column.
  * Supports filtering scenarios with logical conditions.
@@ -346,6 +367,33 @@ export interface FilterPredicates {
      * @default -
      */
     value?: ValueType | ValueType[];
+
+    /**
+     * Indicates that this predicate is a date range filter created by the DateRangePicker.
+     *
+     * @type {boolean}
+     * @default false
+     * @private
+     */
+    isRangeFilter?: boolean;
+
+    /**
+     * Specifies the start and end dates when `isRangeFilter` is true.
+     *
+     * @type {DateRangeFilterValue}
+     * @default -
+     * @private
+     */
+    rangeValue?: DateRangeFilterValue;
+
+    /**
+     * Specifies the column type used to normalize range boundaries (`dateonly` uses whole-day boundaries).
+     *
+     * @type {string}
+     * @default 'date'
+     * @private
+     */
+    columnType?: 'date' | 'dateonly';
 
     /**
      * Determines whether string filtering is case-sensitive.
@@ -875,6 +923,40 @@ export type ExcelFilterDialogProps = {
     options?: ExcelFilterArgs;
     embedded?: boolean;
     onCancel?: () => void;
+    /**
+     * When true, the embedded filter renders without its own footer action
+     * buttons (used by the adaptive filter dialog, which owns the actions).
+     *
+     * @private
+     */
+    hideFooter?: boolean;
+    /**
+     * Operator to pre-select in the custom filter's first operator dropdown;
+     * omitting it keeps the column's default operator.
+     *
+     * @private
+     */
+    initialOperator?: string;
+    /**
+     * When true, the embedded filter starts in the advanced (custom filter)
+     * operator/value view instead of the checkbox value list.
+     *
+     * @private
+     */
+    startInAdvanced?: boolean;
+    /**
+     * Invoked when the user activates the filter's apply (OK) action.
+     *
+     * @private
+     */
+    onApply?: () => void;
+    /**
+     * When provided, the filter registers its apply (OK) handler on this ref
+     * so a host header action can invoke it without DOM traversal.
+     *
+     * @private
+     */
+    applyRef?: MutableRefObject<(() => void) | null>;
 };
 
 /**
@@ -901,6 +983,18 @@ export interface FilterAPI {
     filterByColumn(fieldName: string, filterOperator: string,
         filterValue: ValueType | ValueType[],
         predicate?: string, caseSensitive?: boolean, ignoreAccent?: boolean): void;
+
+    /**
+     * Applies a date range filter to a `date` or `dateonly` column.
+     *
+     * @param {string} fieldName - The column field.
+     * @param {Date | null} start - Inclusive start date.
+     * @param {Date | null} end - Inclusive end date.
+     * @param {string} [columnType] - Column type, `date` or `dateonly`.
+     * @returns {void}
+     * @private
+     */
+    filterByDateRange?(fieldName: string, start: Date | null, end: Date | null, columnType?: 'date' | 'dateonly'): void;
 
     /**
      * Clears all filter conditions from the grid or specific columns.

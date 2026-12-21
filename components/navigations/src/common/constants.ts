@@ -20,7 +20,8 @@ export const COMMON_CLASSES: Record<string, string> = {
     HAS_SUBMENU: 'sf-has-submenu',
     ITEM: 'sf-menu-item',
     ITEM_LABEL: 'sf-menu-item-label',
-    UL: 'sf-menu-ul'
+    UL: 'sf-menu-ul',
+    EXTERNAL_DROPPABLE: 'sf-droppable'
 };
 
 export const MENU_CLASSES: Record<string, string> = {
@@ -70,10 +71,11 @@ export const TABS_CLASSES: Record<string, string> = {
     POPUP_ITEMS: 'sf-tabs-popup-items',
     OVERFLOW_ITEM: 'sf-tab-overflow-item',
     OVERFLOW_ITEM_ACTIVE: 'sf-tab-overflow-item-active',
+    OVERFLOW_WRAPPER: 'sf-tabs-overflow-wrapper',
     PANELS: 'sf-tabpanels',
     PANEL: 'sf-tabpanel',
     PANEL_ACTIVE: 'sf-tabpanel-active',
-    PANEL_ANIMATING: 'sf-tabpanel-animating',
+    DISPLAY_NONE: 'sf-display-none',
     INDICATOR: 'sf-tab-indicator',
     INDICATOR_HORIZONTAL: 'sf-tab-indicator-horizontal',
     INDICATOR_HORIZONTAL_BOTTOM: 'sf-tab-indicator-horizontal-bottom',
@@ -90,7 +92,9 @@ export const TABS_CLASSES: Record<string, string> = {
     OVERFLOW_AUTO: 'sf-overflow-auto',
     CURSOR_NOT_ALLOWED: 'sf-cursor-not-allowed',
     CURSOR_POINTER: 'sf-cursor-pointer',
-    TAB_LABEL: 'sf-tab-label'
+    TAB_LABEL: 'sf-tab-label',
+    TAB_ACTIVE_INDICATOR: 'sf-tab-active-indicator',
+    TAB_DRAGGING: 'sf-tab-dragging'
 };
 
 export const TREE_VIEW_CLASSES: Record<string, string> = {
@@ -125,5 +129,16 @@ export const TREE_VIEW_CLASSES: Record<string, string> = {
     ITEM_LINK: 'sf-treeview-item-link sf-link',
     ITEM_LABEL_NO_WRAP: 'sf-nowrap',
     ITEM_LINK_FULL_ROW: 'sf-treeview-link-full-row',
-    ROW_SURFACE: 'sf-treeview-row-surface sf-pos-relative'
+    ROW_SURFACE: 'sf-treeview-row-surface sf-pos-relative',
+    DRAGGABLE: 'sf-treeview-draggable',
+    DRAG_HELPER: 'sf-treeview-drag-helper',
+    DRAG_HELPER_INNER: 'sf-treeview-drag-helper-inner',
+    DRAG_HELPER_ICON: 'sf-treeview-drag-helper-icon',
+    DRAG_HELPER_COUNT: 'sf-treeview-drag-helper-count',
+    DROP_BEFORE: 'sf-treeview-drop-before',
+    DROP_AFTER: 'sf-treeview-drop-after',
+    DROP_CHILD: 'sf-treeview-drop-child',
+    DROP_INVALID: 'sf-treeview-drop-restrict',
+    DRAG_SOURCE: 'sf-treeview-drag-source',
+    DROP_TARGET: 'sf-treeview-drop-target'
 };

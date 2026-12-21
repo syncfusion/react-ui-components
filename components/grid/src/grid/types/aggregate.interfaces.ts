@@ -3,9 +3,9 @@ import { AggregateType } from './enum';
 import { DateFormatOptions, NumberFormatOptions } from '@syncfusion/react-base/src/internationalization';
 import { CellClassProps } from './column.interfaces';
 import { GroupedData } from './grouping.interfaces';
-export { CustomSummaryType, aggregateModule, AggregatesComponent, AggregateData } from './interfaces';
 import { Query } from '@syncfusion/react-data';
 import { AggregateData } from './interfaces';
+export type { CustomSummaryType, aggregateModule, AggregatesComponent, AggregateData } from './interfaces';
 
 /**
  * Represents the input structure for the `customAggregate` function used in data grid aggregation.

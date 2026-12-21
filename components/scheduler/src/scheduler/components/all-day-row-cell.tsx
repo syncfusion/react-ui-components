@@ -8,6 +8,7 @@ import { Browser, useProviderContext } from '@syncfusion/react-base';
 import { DateService } from '../services/DateService';
 import { useCellInteraction } from '../hooks/useCellInteraction';
 import { useResourceGroupingContext } from '../context/resource-grouping-context';
+import { InlineCellAppointment } from './inline-cell-appointment';
 
 interface AllDayRowCellProps {
     /**
@@ -45,7 +46,8 @@ export const AllDayRowCell: FC<AllDayRowCellProps> = (props: AllDayRowCellProps)
         onMoreIndicatorClick
     } = props;
 
-    const { timeScale } = useSchedulerPropsContext();
+    const { timeScale, inlineEditing, dateRange } = useSchedulerPropsContext();
+    const isDisabled: boolean = !DateService.isDateWithinRange(date, dateRange);
     const { locale } = useProviderContext();
     const { getString } = useSchedulerLocalization(locale || 'en-US');
     const { handleCellClick, handleCellDoubleClick } = useCellInteraction();
@@ -102,7 +104,8 @@ export const AllDayRowCell: FC<AllDayRowCellProps> = (props: AllDayRowCellProps)
 
     return (
         <div
-            className={CSS_CLASSES.ALL_DAY_CELL}
+            className={isDisabled ? `${CSS_CLASSES.ALL_DAY_CELL} ${CSS_CLASSES.DISABLED}` : CSS_CLASSES.ALL_DAY_CELL}
+            aria-disabled={isDisabled ? true : undefined}
             key={DateService.generateDateKey(date)}
             data-date={date.getTime()}
             data-group-index={groupIndex}
@@ -121,6 +124,13 @@ export const AllDayRowCell: FC<AllDayRowCellProps> = (props: AllDayRowCellProps)
                     {renderMoreIndicator()}
                 </>
             )}
+            <InlineCellAppointment
+                surface='allDay'
+                date={date}
+                groupIndex={groupIndex}
+                className={`${CSS_CLASSES.ALL_DAY_APPOINTMENT} ${CSS_CLASSES.INLINE_APPOINTMENT}`}
+                enabled={inlineEditing}
+            />
         </div>
     );
 };

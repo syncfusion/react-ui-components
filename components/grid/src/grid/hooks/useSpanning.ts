@@ -2,7 +2,8 @@ import { ReactElement } from 'react';
 import { GroupedData } from '../types/grouping.interfaces';
 import { ICell } from '../types/interfaces';
 import { ColumnProps, CellSpanArgs, FlattenedColumn } from '../types/column.interfaces';
-import { getObject } from '../utils/utils';
+import { ColumnPinDirection } from '../types/enum';
+import { getObject, resolvePinDirection } from '../utils/utils';
 
 /**
  * Resolves the span value from configuration property or function.
@@ -116,6 +117,8 @@ export const computeSpanMatrix: <T, >(
             () => ({ visible: true, colSpan: 1, rowSpan: 1 } as ICell<ColumnProps<T>>)
         )
     );
+    const pinDirections: ColumnPinDirection[] = columnsArray.map((column: ColumnProps<T>) =>
+        resolvePinDirection<T>(column.pinDirection, column));
     const skipped: boolean[][] = Array.from({ length: rowCount }, () => Array(columnCount).fill(false));
 
     // const listOfColumns = Object.entries(renderedData[0 as number]).map(([key, value]) => ({ key,value }));
@@ -126,7 +129,12 @@ export const computeSpanMatrix: <T, >(
             const rowDataKey: string | undefined = (rowData as GroupedData<T>)?.flattedKey;
             const groupColumnMatch: boolean = groupColumn?.uid !== columnsArray?.[colIndex as number]?.uid && colIndex === 0;
             if (isSkipped || (groupColumn && rowDataKey && groupColumnMatch)) {
-                matrix[rowIndex as number][colIndex as number] = { visible: false, colSpan: 1, rowSpan: 1 };
+                matrix[rowIndex as number][colIndex as number] = {
+                    visible: false,
+                    colSpan: 1,
+                    rowSpan: 1,
+                    column: columnsArray[colIndex as number]
+                };
                 continue;
             }
             const columnProps: ColumnProps<T> = columnsArray[colIndex as number];
@@ -167,6 +175,9 @@ export const computeSpanMatrix: <T, >(
                     if (compareSpan === false) {
                         break;
                     }
+                    if (pinDirections[compareIndex as number] !== pinDirections[colIndex as number]) {
+                        break;
+                    }
                     const compareValue: unknown = getObject(compareColumnProps.field, rowData);
                     if (!areValuesEqual(value, compareValue)) {
                         break;
@@ -202,7 +213,7 @@ export const computeSpanMatrix: <T, >(
                 }
             }
 
-            matrix[rowIndex as number][colIndex as number] = { visible: true, colSpan, rowSpan };
+            matrix[rowIndex as number][colIndex as number] = { visible: true, colSpan, rowSpan, column: columnProps };
             if (rowSpan > 1 || colSpan > 1) {
                 for (let rowPointer: number = rowIndex; rowPointer < rowIndex + rowSpan && rowPointer < rowCount; rowPointer++) {
                     for (let columnPointer: number = colIndex; columnPointer < colIndex + colSpan &&

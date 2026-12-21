@@ -63,7 +63,8 @@ export const TreeViewNode: (props: TreeViewNodeProps) => ReactNode = memo((props
         onKeyDown,
         onFocus,
         registerNode,
-        fullRowSelect
+        fullRowSelect,
+        dragDrop
     } = useTreeViewContext();
     const { ripple } = useProviderContext();
     const { Ripple, rippleMouseDown } = useRippleEffect(ripple);
@@ -143,8 +144,11 @@ export const TreeViewNode: (props: TreeViewNodeProps) => ReactNode = memo((props
         isLoading ? TREE_VIEW_CLASSES.LOADING : '',
         isEditing ? TREE_VIEW_CLASSES.EDITING : '',
         state.focusedId === node.id ? TREE_VIEW_CLASSES.FOCUSED : '',
-        isLeaf && node.parentId === null ? TREE_VIEW_CLASSES.ROOT_LEAF_ITEM : ''
-    ].filter(Boolean).join(' '), [fullRowSelect, isExpanded, isSelected, selectionMode, checkState, isDisabled, isLeaf, isLoading, isEditing, state.focusedId, node.id]);
+        isLeaf && node.parentId === null ? TREE_VIEW_CLASSES.ROOT_LEAF_ITEM : '',
+        dragDrop.draggingIds.has(node.id) ? TREE_VIEW_CLASSES.DRAG_SOURCE : '',
+        dragDrop.dropTarget && dragDrop.dropTarget.id === node.id ? TREE_VIEW_CLASSES.DROP_TARGET : '',
+        dragDrop.indicatorClassName(node.id) || ''
+    ].filter(Boolean).join(' '), [fullRowSelect, isExpanded, isSelected, selectionMode, checkState, isDisabled, isLeaf, isLoading, isEditing, state.focusedId, node.id, dragDrop]);
 
     const finalClassName: string = useMemo((): string =>
         className ? `${stateClassName} ${className}` : stateClassName,

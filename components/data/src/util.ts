@@ -2409,12 +2409,12 @@ export class DataUtil {
             where.filter((pred: Predicate) => {
                 if (isNullOrUndefined(pred.condition)) {
                     query.where(pred.field, pred.operator, (pred.value as ValueType), pred.ignoreCase,
-                                pred.ignoreAccent);
+                                pred.ignoreAccent, false, false, pred.filterComparer);
                 } else {
                     let predicateList: Predicate[] = [];
                     if ((pred as Predicate).field) {
                         predicateList.push(new Predicate(pred.field, pred.operator, pred.value, pred.ignoreCase,
-                                                         pred.ignoreAccent));
+                                                         pred.ignoreAccent, false, false, pred.filterComparer));
                     } else {
                         predicateList = predicateList.concat(this.getPredicate(pred.predicates));
                     }
@@ -2461,7 +2461,7 @@ export class DataUtil {
             const e: Predicate = pred[i];
             if (e.field) {
                 mainPred.push(new Predicate(e.field, e.operator, e.value, e.ignoreCase,
-                                            e.ignoreAccent));
+                                            e.ignoreAccent, false, false, e.filterComparer));
             } else {
                 const childPred: Predicate[] = [];
                 // tslint:disable-next-line:typedef

@@ -1,4 +1,4 @@
-﻿export * from './tabs';
+export * from './tabs';
 export * from './rendering/tab';
 export * from './rendering/tab-list';
 export * from './rendering/tab-panels';

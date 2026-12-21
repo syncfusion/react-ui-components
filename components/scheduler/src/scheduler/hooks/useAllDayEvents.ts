@@ -1,6 +1,6 @@
 import { useMemo, useCallback } from 'react';
 import { EventModel } from '../types/scheduler-types';
-import { ProcessedEventsData, CellData } from '../types/internal-interface';
+import { ProcessedEventsData, CellData, ResourceDateEventsSource } from '../types/internal-interface';
 import { EventService, ALL_DAY_EVENT_HEIGHT, EVENTS_GAP } from '../services/EventService';
 import { ResourceLevel } from '../services/ResourceGroupingService';
 import { DateService } from '../services/DateService';
@@ -10,6 +10,12 @@ import { useSchedulerRenderDatesContext } from '../context/scheduler-render-date
 import { useSchedulerEventsContext } from '../context/scheduler-events-context';
 import { useResourceGroupingContext } from '../context/resource-grouping-context';
 import { MAX_EVENTS_STACK_ALLDAY } from '../utils/default-props';
+import { CSS_CLASSES } from '../common/constants';
+import { useVerticalViewVirtualizer } from '../context/vertical-virtual-context';
+import { LazyResourceDateEvents } from '../classes/lazy-resource-date-events';
+import {
+    getLeafRangeEvents, getMaxEventsPerCell, getSharedResourceEventIndex, mapLeavesByGroupIndex
+} from '../virtualization/vertical-resource-utils';
 
 type ResourceEventsByDate = Map<number, Map<string, ProcessedEventsData[]>>;
 
@@ -137,22 +143,24 @@ export const useAllDayEvents: (
     const { eventsData } = useSchedulerEventsContext();
     const { leafResources, isGroupingEnabled, groupConfig } = useResourceGroupingContext();
     const isAllDayPlacement: boolean = eventSettings.spannedEventPlacement === 'AllDayRow';
+    const isAllDayEligible: (event: EventModel) => boolean = useCallback((event: EventModel): boolean => {
+        if (!event.startTime || !event.endTime || event.isBlock) {
+            return false;
+        }
+        if (event.isAllDay) {
+            return true;
+        }
+        return isAllDayPlacement && !DateService.isLessthan24Hours(event.startTime, event.endTime) &&
+            EventService.isMultiDayEvent(event);
+    }, [isAllDayPlacement]);
+    const isVirtualized: boolean = useVerticalViewVirtualizer().enabled && isGroupingEnabled;
     const eligibleEvents: EventModel[] = useMemo((): EventModel[] => {
         if (!renderDates?.length || !eventsData?.length) {
             return [];
         }
 
-        return EventService.filterEventsByDateRange(eventsData, renderDates).filter((event: EventModel): boolean => {
-            if (!event.startTime || !event.endTime || event.isBlock) {
-                return false;
-            }
-            if (event.isAllDay) {
-                return true;
-            }
-            return isAllDayPlacement && !DateService.isLessthan24Hours(event.startTime, event.endTime) &&
-                EventService.isMultiDayEvent(event);
-        });
-    }, [eventsData, renderDates, isAllDayPlacement]);
+        return EventService.filterEventsByDateRange(eventsData, renderDates).filter(isAllDayEligible);
+    }, [eventsData, renderDates, isAllDayEligible]);
 
     const processAllDayCollection: (
         sourceEvents: EventModel[],
@@ -168,6 +176,7 @@ export const useAllDayEvents: (
         const positionMap: Map<string, boolean[]> = sharedPositionMap;
         const processedEvents: ProcessedEventsData[] = [];
         const sortedEventsByTime: EventModel[] = DateService.sortByTimeAndSpan(sourceEvents);
+        const isCellLocalPositioning: boolean = isGroupingEnabled && groupConfig?.byDate === true;
 
         sortedEventsByTime.forEach((event: EventModel): void => {
             if (!event.startTime || !event.endTime) {
@@ -181,9 +190,18 @@ export const useAllDayEvents: (
                 DateService.addDays(endDate, -1) : endDate;
             const totalSegments: number = isMultiDay ? DateService.getDaysCount(event.startTime, event.endTime, event.isAllDay) : 1;
 
-            const positionIndex: number = findNonConflictingPosition(
-                renderDates, startDate, renderEndDate, positionMap
-            );
+            const spanPositionIndex: number = isCellLocalPositioning ? 0 :
+                findNonConflictingPosition(renderDates, startDate, renderEndDate, positionMap);
+
+            const resolveLane: (date: Date, spanIndex: number) => number =
+                (date: Date, spanIndex: number): number => {
+                    if (isCellLocalPositioning) {
+                        return findNonConflictingPosition(
+                            [date], date, date, positionMap
+                        );
+                    }
+                    return spanIndex;
+                };
 
             const eventClasses: string[] = ['sf-appointment'];
 
@@ -192,7 +210,7 @@ export const useAllDayEvents: (
             }
 
             if (event.isReadonly) {
-                eventClasses.push('sf-read-only');
+                eventClasses.push(CSS_CLASSES.READ_ONLY);
             }
 
             if (isMultiDay) {
@@ -207,6 +225,8 @@ export const useAllDayEvents: (
                     if (currentDate < startDate || currentDate > renderEndDate) {
                         continue;
                     }
+
+                    const positionIndex: number = resolveLane(currentDate, spanPositionIndex);
 
                     PositioningService.setIndexPosition(positionMap, date, positionIndex);
 
@@ -247,6 +267,7 @@ export const useAllDayEvents: (
                     });
                 }
             } else {
+                const positionIndex: number = resolveLane(startDate, spanPositionIndex);
                 PositioningService.setIndexPosition(positionMap, startDate, positionIndex);
                 const eventKey: string = typeof groupIndex === 'number' ?
                     `${startDate.toISOString()}-${event.id}-${groupIndex}` : `${startDate.toISOString()}-${event.id}`;
@@ -268,12 +289,12 @@ export const useAllDayEvents: (
             const bIndex: number = b.positionIndex ?? 0;
             return aIndex - bIndex;
         });
-    }, [renderDates, groupConfig?.byDate]);
+    }, [renderDates, groupConfig?.byDate, isGroupingEnabled]);
 
     const eventsByResource: ResourceEventsByDate = useMemo((): ResourceEventsByDate => {
         const result: ResourceEventsByDate = new Map();
 
-        if (!isGroupingEnabled || !leafResources?.length || !renderDates?.length) {
+        if (isVirtualized || !isGroupingEnabled || !leafResources?.length || !renderDates?.length) {
             return result;
         }
 
@@ -294,7 +315,33 @@ export const useAllDayEvents: (
         });
 
         return result;
-    }, [isGroupingEnabled, leafResources, renderDates, eligibleEvents, resources, processAllDayCollection]);
+    }, [isVirtualized, isGroupingEnabled, leafResources, renderDates, eligibleEvents, resources, processAllDayCollection]);
+
+    // Virtualized: a mounted leaf's all-day events come from the shared resource index on demand; the all-leaf maximum is counted.
+    const resourceEventIndex: Map<string, EventModel[]> = useMemo(
+        () => (isVirtualized ? getSharedResourceEventIndex(eventsData, resources) : new Map<string, EventModel[]>()),
+        [isVirtualized, eventsData, resources]
+    );
+    const leafByGroupIndex: Map<number, ResourceLevel> = useMemo(
+        () => (isVirtualized ? mapLeavesByGroupIndex(leafResources) : new Map<number, ResourceLevel>()),
+        [isVirtualized, leafResources]
+    );
+    const lazyEventsByResource: ResourceDateEventsSource | undefined = useMemo(() => {
+        if (!isVirtualized) { return undefined; }
+        return new LazyResourceDateEvents<Map<string, ProcessedEventsData[]> | undefined>((groupIndex: number) => {
+            const leaf: ResourceLevel | undefined = leafByGroupIndex.get(groupIndex);
+            if (!leaf || !renderDates?.length) { return undefined; }
+            const resourceEvents: EventModel[] = getLeafRangeEvents(resourceEventIndex, eventsData, leaf.groupOrder, resources, renderDates)
+                .filter(isAllDayEligible);
+            return EventService.getEventsMap(renderDates, processAllDayCollection(resourceEvents, groupIndex));
+        });
+    }, [isVirtualized, leafByGroupIndex, resourceEventIndex, eventsData, resources, renderDates, isAllDayEligible,
+        processAllDayCollection]);
+    const virtualizedMaxEvents: number = useMemo(() => (isVirtualized
+        ? getMaxEventsPerCell({
+            leaves: leafResources, resources, eventsData, index: resourceEventIndex, renderDates, mode: 'allDay', isEligible: isAllDayEligible
+        })
+        : 0), [isVirtualized, leafResources, resources, eventsData, resourceEventIndex, renderDates, isAllDayEligible]);
 
     // Group events by date
     const eventsByDate: Map<string, ProcessedEventsData[]> = useMemo((): Map<string, ProcessedEventsData[]> => {
@@ -318,12 +365,15 @@ export const useAllDayEvents: (
         if (!resourceLeaf || typeof resourceLeaf.groupIndex !== 'number') {
             return [];
         }
-        return eventsByResource.get(resourceLeaf.groupIndex)?.get(dateKey) || [];
-    }, [isGroupingEnabled, eventsByDate, eventsByResource]);
+        return (lazyEventsByResource ?? eventsByResource).get(resourceLeaf.groupIndex)?.get(dateKey) || [];
+    }, [isGroupingEnabled, eventsByDate, eventsByResource, lazyEventsByResource]);
 
     const maxEventsInAnyColumn: number = useMemo((): number => {
         if (!isGroupingEnabled) {
             return EventService.getMaxEventsInCell(eventsByDate, renderDates);
+        }
+        if (isVirtualized) {
+            return virtualizedMaxEvents;
         }
         let maxPerResource: number = 0;
 
@@ -336,7 +386,7 @@ export const useAllDayEvents: (
             });
         });
         return maxPerResource;
-    }, [isGroupingEnabled, eventsByDate, renderDates, eventsByResource]);
+    }, [isGroupingEnabled, eventsByDate, renderDates, eventsByResource, isVirtualized, virtualizedMaxEvents]);
 
     const hasEventsExceedingMaxCount: boolean = useMemo((): boolean => {
         if (isGroupingEnabled) {
@@ -380,7 +430,9 @@ export const useAllDayEvents: (
             const sortedEvents: ProcessedEventsData[] = [...filteredEvents].sort(
                 (a: ProcessedEventsData, b: ProcessedEventsData): number => (a.positionIndex ?? 0) - (b.positionIndex ?? 0)
             );
-            return sortedEvents.slice(0, visibleEventLimit);
+            return sortedEvents.filter(
+                (eventInfo: ProcessedEventsData): boolean => (eventInfo.positionIndex ?? 0) < visibleEventLimit
+            );
         },
         [getResourceScopedEvents, visibleEventLimit, resources, eventSettings?.resourceColorField]
     );
@@ -388,7 +440,9 @@ export const useAllDayEvents: (
     const getHiddenEventCount: (dateKey: string, resourceLeaf?: CellData | ResourceLevel) => number = useCallback(
         (dateKey: string, resourceLeaf?: CellData | ResourceLevel): number => {
             const scopedEvents: ProcessedEventsData[] = getResourceScopedEvents(dateKey, resourceLeaf);
-            return Math.max(0, scopedEvents.length - visibleEventLimit);
+            return scopedEvents.filter(
+                (eventInfo: ProcessedEventsData): boolean => (eventInfo.positionIndex ?? 0) >= visibleEventLimit
+            ).length;
         },
         [getResourceScopedEvents, visibleEventLimit]
     );

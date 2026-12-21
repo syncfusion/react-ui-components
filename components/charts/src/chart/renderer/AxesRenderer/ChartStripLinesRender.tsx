@@ -4,7 +4,7 @@ import { DataUtil } from '@syncfusion/react-data/src/util';
 import { logBase, measureText, withIn } from '../../utils/helper';
 import { isNullOrUndefined, getDateParser, getDateFormat, VerticalAlignment, HorizontalAlignment } from '@syncfusion/react-base';
 import { DateFormatOptions } from '../../chart-axis/base';
-import { useLayout } from '../../layout/LayoutContext';
+import { useLayout, useAnimationProgress, useChartIdGetter } from '../../layout/LayoutContext';
 import { StripLineSizeUnit, ZIndex } from '../../base/enum';
 import { ChartStripLineProps } from '../../base/interfaces';
 import { Rect, AxisModel, Chart, ChartSizeProps, TextStyleModel, StriplineOptions, VisibleRangeProps, SeriesProperties } from '../../chart-area/chart-interfaces';
@@ -26,9 +26,11 @@ interface StripLineRendererProps {
  * @returns {React.ReactNode | null} The rendered stripline elements or null when not in rendering phase.
  */
 export const StripLineBeforeRenderer: React.FC<StripLineRendererProps> = ({ axes }: { axes: AxisModel[] }) => {
-    const { layoutRef, reportMeasured, phase, animationProgress } = useLayout();
+    const { layoutRef, reportMeasured, phase } = useLayout();
+    const animationProgress: number = useAnimationProgress();
     const [, setStriplineBehindElements] = useState<number>(0);
-    const axisBehindInfo: { version: number; id: string } = useAxisRenderVersion();
+    const getChartId: () => string | undefined = useChartIdGetter();
+    const axisBehindInfo: { version: number; id: string } = useAxisRenderVersion(getChartId);
     useLayoutEffect(() => {
         if (phase === 'measuring') {
             const chart: Chart = layoutRef.current.chart as Chart;
@@ -132,9 +134,11 @@ export const StripLineBeforeRenderer: React.FC<StripLineRendererProps> = ({ axes
  * @returns {React.ReactNode | null} The rendered stripline elements or null when not in rendering phase.
  */
 export const StripLineAfterRenderer: React.FC<StripLineRendererProps> = ({ axes }: { axes: AxisModel[] }) => {
-    const { layoutRef, reportMeasured, phase, animationProgress } = useLayout();
+    const { layoutRef, reportMeasured, phase } = useLayout();
+    const animationProgress: number = useAnimationProgress();
     const [, setStriplineOverElements] = useState<number>(0);
-    const axisOverInfo: { version: number; id: string } = useAxisRenderVersion();
+    const getChartId: () => string | undefined = useChartIdGetter();
+    const axisOverInfo: { version: number; id: string } = useAxisRenderVersion(getChartId);
     useLayoutEffect(() => {
         if (phase === 'measuring') {
             const chart: Chart = layoutRef.current.chart as Chart;
@@ -283,23 +287,33 @@ function renderStripLineElements(chart: Chart, axes: AxisModel[], position: ZInd
             if (stripLine.repeat?.enable && stripLine.repeat?.every !== undefined &&
                 stripLine.range?.size !== undefined && stripLine.range?.sizeType !== 'Pixel') {
                 limit = stripLine.repeat?.until !== undefined ?
-                    (axis.valueType === 'DateTime' ?
-                        dateToMilliSeconds(stripLine.repeat?.until) :
-                        +stripLine.repeat?.until) :
+                    (axis.valueType === 'DateTime' || axis.valueType === 'DateTimeCategory' ?
+                        getStripLineDateValue(stripLine.repeat.until, validAxis) :
+                        +stripLine.repeat.until) :
                     validAxis.actualRange.maximum;
-                startValue = axis.valueType === 'DateTime' && isCoreDate(stripLine.range.start as number) ?
-                    dateToMilliSeconds(stripLine.range.start as number) :
-                    stripLine.range.start as number;
-                if ((stripLine.range.shouldStartFromAxis && axis.valueType === 'DateTime' && stripLine.range.sizeType === 'Auto') ||
-                    (stripLine.range.start === undefined) || (stripLine.range.start as number < validAxis.visibleRange.minimum)) {
+                startValue = axis.valueType === 'DateTimeCategory' ?
+                    (stripLine.range.start === undefined ? validAxis.visibleRange.minimum :
+                        getDateTimeCategoryValue(stripLine.range.start, validAxis)) :
+                    axis.valueType === 'DateTime' && (stripLine.range.start instanceof Date ||
+                        isCoreDate(stripLine.range.start as string)) ?
+                        dateToMilliSeconds(stripLine.range.start as Date | number | Object) :
+                        stripLine.range.start as number;
+                if (!Number.isFinite(limit)) {
+                    continue;
+                }
+                if ((stripLine.range.shouldStartFromAxis && (axis.valueType === 'DateTime' || axis.valueType === 'DateTimeCategory') && stripLine.range.sizeType === 'Auto') ||
+                    (stripLine.range.start === undefined) || (Number.isFinite(startValue) && startValue < validAxis.visibleRange.minimum)) {
                     startValue = validAxis.visibleLabels[0] &&
                         validAxis.visibleLabels[0].value === validAxis.visibleRange.minimum ?
                         validAxis.visibleRange.minimum :
                         validAxis.visibleLabels[0] && validAxis.visibleLabels[0].value -
                         (axis.valueType === 'DateTime' ? axis.dateTimeInterval : validAxis.visibleRange.interval);
                 }
-                startValue = stripLine.range.shouldStartFromAxis && axis.valueType !== 'DateTime' ?
-                    validAxis.visibleRange.minimum : startValue;
+                if (!Number.isFinite(startValue)) {
+                    continue;
+                }
+                startValue = stripLine.range.shouldStartFromAxis && axis.valueType !== 'DateTime' &&
+                    axis.valueType !== 'DateTimeCategory' ? validAxis.visibleRange.minimum : startValue;
                 while (startValue < limit) {
                     end = startValue + (axis.valueType === 'DateTime' ?
                         axis.dateTimeInterval * (stripLine.range.size !== undefined ? +stripLine.range.size : 0) :
@@ -490,16 +504,29 @@ function measureStripLine(axis: AxisModel, stripline: ChartStripLineProps, serie
     }
     const orientation: string = validAxis.orientation as string;
     const isDateTimeAxis: boolean = axis.valueType === 'DateTime';
+    const isDateTimeCategoryAxis: boolean = axis.valueType === 'DateTimeCategory';
     if (stripline.repeat?.enable && stripline.range?.size !== null) {
         actualStart = startValue as number;
         actualEnd = 0;
     } else {
-        actualStart = stripline.range?.start === 0 ? 0 : isDateTimeAxis &&
-            isCoreDate(stripline.range?.start as Date | number | Object | string) ?
-            dateToMilliSeconds(stripline.range?.start as Date | number | Object) : +(axis.valueType === 'Logarithmic' ? logBase(stripline.range?.start as number, axis.logBase as number) : stripline.range?.start as Date | number | Object);
-        actualEnd = stripline.range?.end === 0 ? 0 : isDateTimeAxis &&
-            isCoreDate(stripline.range?.start as Date | number | Object | string) ?
-            dateToMilliSeconds(stripline.range?.end as Date | number | Object) : +(axis.valueType === 'Logarithmic' ? logBase(stripline.range?.end as number, axis.logBase as number) : stripline.range?.end as Date | number | Object);
+        actualStart = stripline.range?.start === 0 ? 0 : isDateTimeCategoryAxis ?
+            getDateTimeCategoryValue(stripline.range?.start as Date | string | number, validAxis) :
+            isDateTimeAxis && (stripline.range?.start instanceof Date ||
+                isCoreDate(stripline.range?.start as string)) ?
+                dateToMilliSeconds(stripline.range?.start as Date | number | Object) :
+                +(axis.valueType === 'Logarithmic' ? logBase(stripline.range?.start as number, axis.logBase as number) : stripline.range?.start as Date | number | Object);
+        actualEnd = stripline.range?.end === 0 ? 0 : isDateTimeCategoryAxis ?
+            getDateTimeCategoryValue(stripline.range?.end as Date | string | number, validAxis) :
+            isDateTimeAxis && (stripline.range?.end instanceof Date ||
+                isCoreDate(stripline.range?.end as string)) ?
+                dateToMilliSeconds(stripline.range?.end as Date | number | Object) :
+                +(axis.valueType === 'Logarithmic' ? logBase(stripline.range?.end as number, axis.logBase as number) : stripline.range?.end as Date | number | Object);
+        const isAxisBasedSize: boolean = stripline.range?.shouldStartFromAxis === true &&
+            stripline.range?.size !== undefined;
+        if (stripline.range?.sizeType !== 'Pixel' && !isAxisBasedSize &&
+            (!Number.isFinite(actualStart) || !Number.isFinite(actualEnd))) {
+            return { x: 0, y: 0, width: 0, height: 0 };
+        }
     }
     const rect: { from: number, to: number } = getFromToValue(
         actualStart, actualEnd, stripline.range?.size as number, stripline.range?.shouldStartFromAxis || false,
@@ -512,10 +539,17 @@ function measureStripLine(axis: AxisModel, stripline: ChartStripLineProps, serie
         ((stripline.range?.sizeType === 'Pixel' ? rect.from : rect.to) * validAxis.rect.height));
     if (stripline.segment?.enable && stripline.segment.start != null && stripline.segment.end != null &&
         (stripline.range?.sizeType as string) !== 'Pixel' && validSegmentAxis) {
-        const start: number = isDateTimeAxis && isCoreDate(stripline.segment.start) ?
-            dateToMilliSeconds(stripline.segment.start) : +stripline.segment.start;
-        const end: number = isDateTimeAxis && isCoreDate(stripline.segment.end) ?
-            dateToMilliSeconds(stripline.segment.end) : +stripline.segment.end;
+        const start: number = isDateTimeCategoryAxis ?
+            getDateTimeCategoryValue(stripline.segment.start, validSegmentAxis) :
+            isDateTimeAxis && isCoreDate(stripline.segment.start) ?
+                dateToMilliSeconds(stripline.segment.start) : +stripline.segment.start;
+        const end: number = isDateTimeCategoryAxis ?
+            getDateTimeCategoryValue(stripline.segment.end, validSegmentAxis) :
+            isDateTimeAxis && isCoreDate(stripline.segment.end) ?
+                dateToMilliSeconds(stripline.segment.end) : +stripline.segment.end;
+        if (!Number.isFinite(start) || !Number.isFinite(end)) {
+            return { x: 0, y: 0, width: 0, height: 0 };
+        }
         const segRect: { from: number, to: number } = getFromToValue(start, end, 0, false, validSegmentAxis,
                                                                      stripline, chart.axisCollection, chart);
         if (validSegmentAxis.orientation === 'Vertical') {
@@ -571,6 +605,45 @@ function dateParse(value: Date | Object): Date {
  */
 function isCoreDate(value: string | number | Object | Date): boolean {
     return typeof value === 'string' ? true : false;
+}
+
+/**
+ * Resolves a date value to its category index for a DateTimeCategory axis.
+ * DateTimeCategory uses index-based positions rather than timestamp coordinates.
+ *
+ * @param {Date | string | number} value - The date represented by the strip line.
+ * @param {AxisModel} axis - The DateTimeCategory axis.
+ * @returns {number} The matching category index, or NaN when the date is invalid,
+ * outside the available categories, or no category labels are available. A NaN result
+ * prevents the corresponding stripline from being positioned using an invalid index.
+ * @private
+ */
+function getDateTimeCategoryValue(value: Date | string | number, axis: AxisModel): number {
+    const target: number = value instanceof Date ? value.getTime() : new Date(value).getTime();
+    if (!Number.isFinite(target) || !axis.labels?.length) {
+        return NaN;
+    }
+    // TODO: Cache normalized date-to-category indexes if repeated lookups become a performance bottleneck.
+    const categoryIndex: number = axis.labels.findIndex((label: string) => {
+        const numericLabel: number = Number(label);
+        const labelDate: number = Number.isFinite(numericLabel) ? numericLabel : new Date(label).getTime();
+        return labelDate === target;
+    });
+    return categoryIndex >= 0 ? categoryIndex : NaN;
+}
+
+/**
+ * Converts a strip-line date to the coordinate system used by the axis.
+ *
+ * @param {Date | string | number} value - The strip-line date value.
+ * @param {AxisModel} axis - The axis associated with the strip line.
+ * @returns {number} The date timestamp or category index.
+ * @private
+ */
+function getStripLineDateValue(value: Date | string | number, axis: AxisModel): number {
+    return axis.valueType === 'DateTimeCategory'
+        ? getDateTimeCategoryValue(value, axis)
+        : dateToMilliSeconds(value);
 }
 
 /**
@@ -739,6 +812,15 @@ function renderText(stripline: ChartStripLineProps, rect: Rect, id: string, char
         anchor = hAlign;
         anchor = chart.enableRtl ? (anchor === 'Right' ? 'Left' : anchor === 'Left' ? 'Right' : anchor) : anchor;
     }
+    // SVG text does not interpret HTML <br/> tags. Split the content and
+    // render each line as a tspan so multi-line stripline labels display correctly.
+    const textLines: string[] = (stripline.text?.content || '').split(/<br\s*\/?\s*>/i);
+    // Use measured text height so CSS font-size units (px, em, rem, pt, etc.) are respected.
+    const lineHeight: number = (textSize.height || 12) * 1.2;
+    const firstLineOffset: number = vAlign === 'Top'
+        ? 0
+        : -((textLines.length - 1) * lineHeight) / 2;
+
     return (
         <text
             key={id}
@@ -756,7 +838,15 @@ function renderText(stripline: ChartStripLineProps, rect: Rect, id: string, char
             dominantBaseline="middle"
             visibility={visibility}
         >
-            {stripline.text?.content}
+            {textLines.map((line: string, index: number) => (
+                <tspan
+                    key={`${id}_line_${index}`}
+                    x={tx}
+                    dy={index === 0 ? firstLineOffset : lineHeight}
+                >
+                    {line}
+                </tspan>
+            ))}
         </text>
     );
 }
@@ -853,15 +943,12 @@ function invertAlignment(anchor: VerticalAlignment): HorizontalAlignment {
  * @private
  */
 function getStartValue(axis: AxisModel, stripLine: ChartStripLineProps, startValue: number, chart: Chart): number {
+    const repeatEvery: number = stripLine.repeat?.every ? +stripLine.repeat.every : 0;
     if (axis.valueType === 'DateTime') {
-        return (getToValue(
-            0, startValue,
-            stripLine.repeat?.every ? +stripLine.repeat.every : 0,
-            axis, null, stripLine, chart
-        ));
-    } else {
-        return startValue + (stripLine.repeat?.every ? +stripLine.repeat.every : 0);
+        return getToValue(0, startValue, repeatEvery, axis, null, stripLine, chart);
     }
+    // DateTimeCategory already uses category indexes, so its repeat interval is a numeric index increment.
+    return startValue + repeatEvery;
 }
 
 /**

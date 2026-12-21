@@ -1,5 +1,5 @@
 ﻿import { SyntheticEvent } from 'react';
-import { TabValue, HeaderPlacement, TabCloseEvent } from './types';
+import { TabValue, HeaderPlacement } from './types';
 import { RenderMode } from '..';
 
 
@@ -12,7 +12,6 @@ export interface TabMeta {
     disabled: boolean;
     rect: DOMRect | null;
     closeable?: boolean;
-    onClose?: (event: TabCloseEvent) => void;
 }
 
 /**
@@ -21,6 +20,7 @@ export interface TabMeta {
 export interface TabsState {
     value: TabValue | null;
     focusedValue: TabValue | null;
+    previousValue: TabValue | null;
     tabOrder: ReadonlyArray<TabValue>;
     tabCount: number;
 }
@@ -33,7 +33,8 @@ export type TabsAction =
     | { type: 'SET_FOCUSED'; value: TabValue | null; event?: SyntheticEvent }
     | { type: 'REGISTER_TAB'; value: TabValue }
     | { type: 'UNREGISTER_TAB'; value: TabValue }
-    | { type: 'SET_DEFAULT'; value: TabValue | null };
+    | { type: 'SET_DEFAULT'; value: TabValue | null }
+    | { type: 'REORDER_TAB'; fromIndex: number; toIndex: number };
 
 /**
  * @private

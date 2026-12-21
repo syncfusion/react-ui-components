@@ -6,6 +6,7 @@ import { useSchedulerPropsContext } from '../context/scheduler-context';
 import { useSchedulerRenderDatesContext } from '../context/scheduler-render-dates-context';
 import { useSchedulerLocalization } from '../common/locale';
 import { clearAndSelectAppointment } from '../utils/actions';
+import { useSchedulerInlineEditController } from '../context/scheduler-inline-edit-context';
 import {
     getEventContent,
     getTimeSlotEventContent,
@@ -67,7 +68,7 @@ interface CommonEventHandlers {
      * Early-exits for blocked events; calls `clearAndSelectAppointment`
      * and fires the `onEventClick` callback otherwise.
      */
-    handleClick: (e: MouseEvent<HTMLDivElement>, event: EventModel, isBlocked: boolean) => void;
+    handleClick: (e: MouseEvent<HTMLDivElement>, event: EventModel, isBlocked: boolean, groupIndex?: number, eventKey?: string) => void;
     /**
      * Handles a double-click on an event element.
      * Early-exits for readonly / blocked events; hides the quick popup
@@ -132,8 +133,11 @@ DayEventRenderingResult | TimeSlotEventRenderingResult | CommonEventHandlers => 
         onEventClick,
         onEventDoubleClick,
         readOnly,
-        quickPopupRef
+        quickPopupRef,
+        inlineEditing
     } = useSchedulerPropsContext();
+
+    const { start, cancel } = useSchedulerInlineEditController();
 
     // ─── Shared handlers (created once — used by both variants) ─────────────
     //
@@ -142,7 +146,8 @@ DayEventRenderingResult | TimeSlotEventRenderingResult | CommonEventHandlers => 
     // so there is no need to duplicate these inside each builder.
 
     const handleClick: CommonEventHandlers['handleClick'] =
-        useCallback((e: MouseEvent<HTMLDivElement>, event: EventModel, isBlocked: boolean): void => {
+        useCallback((e: MouseEvent<HTMLDivElement>, event: EventModel, isBlocked: boolean,
+                     groupIndex?: number, eventKey?: string): void => {
             if (isBlocked) {
                 e?.preventDefault();
                 e?.stopPropagation();
@@ -157,8 +162,12 @@ DayEventRenderingResult | TimeSlotEventRenderingResult | CommonEventHandlers => 
                     element: e.currentTarget
                 };
                 onEventClick(eventClickArgs);
+                if (eventClickArgs.cancel) { return; }
             }
-        }, [onEventClick]);
+            if (inlineEditing && event?.guid && !event.isBlock && !event.isReadonly) {
+                start({ kind: 'event', guid: event.guid, groupIndex, eventKey });
+            }
+        }, [onEventClick, inlineEditing, start]);
 
     const handleDoubleClick: CommonEventHandlers['handleDoubleClick'] =
         useCallback((e: MouseEvent<HTMLDivElement>, event: EventModel, isBlocked: boolean): void => {
@@ -168,6 +177,7 @@ DayEventRenderingResult | TimeSlotEventRenderingResult | CommonEventHandlers => 
                 return;
             }
             e.stopPropagation();
+            cancel();
             if (onEventDoubleClick) {
                 quickPopupRef?.current?.hide();
                 const eventClickArgs: SchedulerEventClickEvent = {
@@ -177,7 +187,7 @@ DayEventRenderingResult | TimeSlotEventRenderingResult | CommonEventHandlers => 
                 };
                 onEventDoubleClick(eventClickArgs);
             }
-        }, [onEventDoubleClick, readOnly, quickPopupRef]);
+        }, [onEventDoubleClick, readOnly, quickPopupRef, cancel]);
 
     // ─── Early Return (Handlers Only) ────────────────────────────────────────
 

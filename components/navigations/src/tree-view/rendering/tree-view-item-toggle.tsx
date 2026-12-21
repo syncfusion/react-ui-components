@@ -82,7 +82,7 @@ export const TreeViewItemToggle: FC<ITreeViewItemToggleProps> = memo((props: ITr
     }, [children]);
 
     if (ctx.isLeaf) {
-        return;
+        return null;
     }
 
     return (

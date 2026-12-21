@@ -1,6 +1,6 @@
 import { forwardRef, useImperativeHandle, useMemo, useCallback, useRef, useEffect, MouseEvent as ReactMouseEvent, KeyboardEvent as ReactKeyboardEvent, SyntheticEvent, HTMLAttributes, RefObject, ForwardRefExoticComponent, Ref, RefAttributes, Children, ReactNode, isValidElement } from 'react';
 import { preRender, SortOrder, useProviderContext } from '@syncfusion/react-base';
-import { TreeViewProps, TreeNodeId, CheckState } from './types';
+import { TreeViewProps, TreeNodeId, CheckState, TreeViewItemDragStartEvent, TreeViewItemDragEvent, TreeViewItemDragEndEvent } from './types';
 import { TreeViewContextValue } from './tree-view-context';
 import { TREE_VIEW_CLASSES, COMMON_CLASSES } from '../common/constants';
 import { useTreeReducer } from './state/use-tree-reducer';
@@ -9,6 +9,7 @@ import { useTreeProjection } from './projection/flatten-tree';
 import { useTreeKeyboard } from './state/use-tree-keyboard';
 import { useTreeEdit, UseTreeEditResult } from './state/use-tree-edit';
 import { useTreeSelection, useSelectAll, useSelectRange } from './state/use-tree-selection';
+import { useTreeDragDrop } from './state/use-tree-drag-drop';
 import { TreeViewProvider } from './tree-view-context';
 import { TreeNodeList } from './rendering/tree-node-list';
 import { TreeViewEmptyState } from './tree-view-empty-state';
@@ -99,6 +100,12 @@ export const TreeView: ForwardRefExoticComponent<TreeViewComponentProps & RefAtt
             onSelectedChange,
             onError,
             onNodeEdit,
+            draggable = false,
+            tailMode = false,
+            dragArea,
+            onItemDragStart,
+            onItemDrag,
+            onItemDragEnd,
             children,
             ...rest
         } = props;
@@ -194,30 +201,6 @@ export const TreeView: ForwardRefExoticComponent<TreeViewComponentProps & RefAtt
                 }
             });
 
-        useImperativeHandle(ref, (): ITreeView => ({
-            dataSource,
-            fields,
-            sortOrder,
-            selectionMode,
-            expandOn,
-            defaultExpandedIds,
-            expandedIds,
-            selectedIds,
-            defaultSelectedIds,
-            query,
-            autoCheck,
-            checkDisabledChildren,
-            checkOnClick,
-            editable,
-            textWrap,
-            fullRowNavigable,
-            fullRowSelect,
-            expandAll,
-            collapseAll,
-            element: rootRef.current
-        }), [dataSource, fields, sortOrder, selectionMode, expandOn, defaultExpandedIds, expandedIds, selectedIds, defaultSelectedIds,
-            expandAll, collapseAll]);
-
         const onFocusHandler: (id: TreeNodeId | null, event?: SyntheticEvent) => void = useCallback((id: TreeNodeId | null,
                                                                                                      event?: SyntheticEvent): void => {
             if (state.focusedId === id) { return; }
@@ -248,6 +231,48 @@ export const TreeView: ForwardRefExoticComponent<TreeViewComponentProps & RefAtt
             isRemote: isRemote,
             updateNodeLabel: updateNodeLabel
         });
+
+        const dragDrop: ReturnType<typeof useTreeDragDrop> = useTreeDragDrop({
+            enabled: draggable,
+            tailMode: tailMode,
+            state: state,
+            dispatch: dispatch,
+            nodeMap: nodeMap,
+            childIndex: childIndex,
+            rootRef: rootRef,
+            selectedIds: state.selectedIds,
+            dataSource: isRemote ? null : (Array.isArray(dataSource) ? dataSource : null),
+            fields: fields,
+            mode: (fields && fields.children) ? 'hierarchical' : 'self-referential',
+            dragArea: dragArea,
+            onItemDragStart: onItemDragStart as ((event: TreeViewItemDragStartEvent) => void) | undefined,
+            onItemDrag: onItemDrag as ((event: TreeViewItemDragEvent) => void) | undefined,
+            onItemDragEnd: onItemDragEnd as ((event: TreeViewItemDragEndEvent) => void) | undefined
+        });
+
+        useImperativeHandle(ref, (): ITreeView => ({
+            dataSource,
+            fields,
+            sortOrder,
+            selectionMode,
+            expandOn,
+            defaultExpandedIds,
+            expandedIds,
+            selectedIds,
+            defaultSelectedIds,
+            query,
+            autoCheck,
+            checkDisabledChildren,
+            checkOnClick,
+            editable,
+            textWrap,
+            fullRowNavigable,
+            fullRowSelect,
+            expandAll,
+            collapseAll,
+            element: rootRef.current
+        }), [dataSource, fields, sortOrder, selectionMode, expandOn, defaultExpandedIds, expandedIds, selectedIds, defaultSelectedIds,
+            expandAll, collapseAll]);
 
         useEffect((): void => {
             if (!ensureChildren) { return; }
@@ -381,11 +406,12 @@ export const TreeView: ForwardRefExoticComponent<TreeViewComponentProps & RefAtt
             registerNode: registerNode,
             onExpandedChange,
             onSelectedChange,
-            rowTemplate: rowTemplate
+            rowTemplate: rowTemplate,
+            dragDrop: dragDrop
         }), [dataSource, fields, nodeMap, childIndex, state, dispatch, selectionMode, expandOn, autoCheck,
             checkDisabledChildren, checkOnClick, editable, onNodeEdit, editApi, checkStateMap, toggleCheck, expandAll, collapseAll,
             onItemClickHandler, onItemDoubleClickHandler, onItemToggleClickHandler, onItemKeyDown, onFocusHandler,
-            registerNode, onExpandedChange, onSelectedChange, rowTemplate, textWrap, fullRowNavigable, fullRowSelect]);
+            registerNode, onExpandedChange, onSelectedChange, rowTemplate, textWrap, fullRowNavigable, fullRowSelect, dragDrop]);
 
         const onRootFocus: (e: React.FocusEvent<HTMLUListElement>) => void =
             useCallback((e: React.FocusEvent<HTMLUListElement>): void => {
@@ -431,9 +457,10 @@ export const TreeView: ForwardRefExoticComponent<TreeViewComponentProps & RefAtt
                 TREE_VIEW_CLASSES.ROOT,
                 COMMON_CLASSES.CONTROL,
                 dir === 'rtl' ? COMMON_CLASSES.RTL : '',
-                disabled ? COMMON_CLASSES.DISABLED : ''
+                disabled ? COMMON_CLASSES.DISABLED : '',
+                draggable ? TREE_VIEW_CLASSES.DRAGGABLE : ''
             ].filter(Boolean).join(' ');
-        }, [dir, className, disabled]);
+        }, [dir, className, disabled, draggable]);
 
         const multiselectable: boolean | undefined = useMemo(() =>
             selectionMode === 'Multiple' || selectionMode === 'Checkbox' || undefined, [selectionMode]);

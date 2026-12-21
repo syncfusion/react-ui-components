@@ -1,4 +1,4 @@
-﻿import { MouseEvent as ReactMouseEvent, KeyboardEvent as ReactKeyboardEvent, SyntheticEvent, HTMLAttributes, RefAttributes } from 'react';
+import { MouseEvent as ReactMouseEvent, KeyboardEvent as ReactKeyboardEvent, SyntheticEvent, HTMLAttributes, RefAttributes } from 'react';
 import { TabProps, TabPanelProps } from './rendering';
 import { RenderMode } from '..';
 /**
@@ -22,19 +22,84 @@ export type HeaderPlacement = 'Top' | 'Bottom' | 'Left' | 'Right';
 /**
  * Specifies how tabs overflow the host viewport.
  *
- * - 'Scrollable' (default) — Tabs that exceed the host's inline-size are navigated via prev/next buttons of an HScroll/VScroll wrapper.
- * - 'Popup' — Tabs that exceed the host's inline-size are listed inside a popup menu accessed via a "more" trigger button.
+ * - 'Scrollable' (default) — Allows overflowing tabs to be navigated using previous and next buttons.
+ * - 'Popup' — Displays overflowing tabs in a popup menu accessible through an overflow button.
  */
 export type TabOverflowMode = 'Scrollable' | 'Popup';
 
 /**
+ * Specifies the transition effect applied to a tab panel.
+ *
+ * - `'None'` (default) — No animation; the panel changes instantly.
+ * - `'SlideLeft'` — The panel slides in from, or out to, the left edge of the panels container.
+ * - `'SlideRight'` — The panel slides in from, or out to, the right edge of the panels container.
+ */
+export type TabTransitionEffect = 'None' | 'SlideLeft' | 'SlideRight';
+
+/**
+ * Specifies the direction in which the user moved between tabs.
+ *
+ * - `'Forward'` — The newly activated tab appears later in the tab list (Tab 1 to Tab 2).
+ * - `'Backward'` — The newly activated tab appears earlier in the tab list (Tab 2 to Tab 1).
+ */
+export type TabsDirection = 'Forward' | 'Backward';
+
+/**
+ * Specifies the transition settings applied to a tab panel.
+ *
+ */
+export interface TabTransitionProps {
+    /**
+     * Specifies the transform effect shown when the panel enters or leaves the viewport.
+     *
+     * @default 'SlideLeft'
+     */
+    effect?: TabTransitionEffect;
+
+    /**
+     * Specifies the time duration in milliseconds for the transition animation.
+     *
+     * @default 400
+     */
+    duration?: number;
+
+    /**
+     * Specifies the easing effect applied during the transition animation.
+     *
+     * @default 'ease'
+     */
+    easing?: string;
+}
+
+/**
+ * Specifies the animation settings applied to the tab panel transitions.
+ *
+ *
+ */
+export interface TabAnimationProps {
+    /**
+     * Specifies the animation settings applied when the panel that is losing activation leaves the viewport.
+     *
+     * @default { effect: 'SlideLeft', duration: 400, easing: 'ease' }
+     */
+    previous?: TabTransitionProps;
+
+    /**
+     * Specifies the animation settings applied when the panel that is becoming active enters the viewport.
+     *
+     * @default { effect: 'SlideRight', duration: 400, easing: 'ease' }
+     */
+    next?: TabTransitionProps;
+}
+
+/**
  * Specifies the visual treatment applied to the active tab.
  *
- * - 'default' (default) — The active tab renders a `::after` underline.
- * - 'fill' — The active tab renders a filled background instead of an underline.
- * - 'accent' — The active tab renders with an accent text color while keeping the `::after` underline.
+ * - `'Default'` (default) — Displays an underline on the active tab.
+ * - `'Fill'` — The active tab renders a filled background instead of an underline.
+ * - `'Accent'` — The active tab renders with an accent text color while keeping the `sf-tab-active-indicator` underline.
  */
-export type TabVariant = 'default' | 'fill' | 'accent';
+export type TabVariant = 'Default' | 'Fill' | 'Accent';
 
 /**
  * Specifies the detail for the tab close callback.
@@ -90,8 +155,33 @@ export interface TabsFocusEvent {
 }
 
 /**
+ * Specifies the detail for the `onDragStop` callback fired when a tab is dropped
+ * onto a new position inside the tab list.
+ *
+ */
+export interface TabReorderEvent {
+    /**
+     * Specifies the value of the tab that was dragged.
+     */
+    value: TabValue;
+    /**
+     * Specifies the original index of the dragged tab in the registered order.
+     */
+    fromIndex: number;
+    /**
+     * Specifies the new index the dragged tab was dropped onto.
+     */
+    toIndex: number;
+    /**
+     * Specifies the underlying browser event that triggered the drop.
+     */
+    event: Event | SyntheticEvent;
+}
+
+/**
  * Specifies the options for the public `useTabs` hook.
  *
+ * @private
  */
 export interface TabsOptions {
 
@@ -155,30 +245,52 @@ export interface TabsOptions {
     overflowMode?: TabOverflowMode;
 
     /**
-     * Specifies the pixel distance for one prev/next click on the scroll wrapper.
-     * `null` (default) means one viewport width/height.
+     * Specifies the distance, in pixels, to scroll when a previous or next navigation button is selected.
      *
-     * @default null
+     * @default -
      */
     scrollStep?: number | null;
 
     /**
      * Specifies the visual treatment applied to the active tab.
      *
-     * - 'default' — `::after` underline on the active tab.
-     * - 'fill' — Filled background on the active tab.
-     * - 'accent' — Accent text color on the active tab.
+     * - `'Default'` — Displays an underline on the active tab.
+     * - `'Fill'` — Displays a filled background on the active tab.
+     * - `'Accent'` — Displays the active tab with an accent text color and underline.
      *
-     * @default 'default'
+     * @default 'Default'
      */
     variant?: TabVariant;
 
     /**
-     * Triggers when a tab's close button is clicked or `Delete` is pressed on a focused closeable tab.
+     * Triggers when a tab is removed from the Tabs component.
      *
      * @event onClose
      */
     onClose?: (event: TabCloseEvent) => void;
+
+    /**
+     * Specifies whether tabs in the list are draggable. When `true`, every registered tab can be
+     * picked up and dropped onto another tab to reorder the list. The component is responsible
+     * only for emitting the drop event; the consumer must apply the new order to its `data` source.
+     *
+     * @default false
+     */
+    draggable?: boolean;
+
+    /**
+     * Triggers when a draggable tab is dropped onto a new position inside the tab list.
+     *
+     * @event onDragStop
+     */
+    onDragStop?: (event: TabReorderEvent) => void;
+
+    /**
+     * Specifies the animation settings applied to the tab panel transitions.
+     *
+     * @default { previous: { effect: 'SlideLeft', duration: 400, easing: 'ease' }, next: { effect: 'SlideRight', duration: 400, easing: 'ease' } }
+     */
+    animation?: TabAnimationProps;
 
 }
 
@@ -202,6 +314,14 @@ export interface TabsProps extends TabsOptions {
      * @default 'Active'
      */
     renderMode?: RenderMode;
+
+    /**
+     * Specifies whether tabs display a close icon. When enabled, users can close tabs using the built-in close button.
+     * Disabled tabs do not display the close icon.
+     *
+     * @default false
+     */
+    closable?: boolean;
 }
 /**
  * Specifies the props for containers that may have an optional id.

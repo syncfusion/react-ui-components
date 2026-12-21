@@ -218,6 +218,8 @@ The TextBox component provides a feature-rich input field for collecting user te
 
 - **[Form Support](https://react.syncfusion.com/react-ui/textbox/#form-support):** Integrates seamlessly with the `Form` component for validation and state management, driven by the `value`, `defaultValue`, and `onChange` properties.
 
+- **[Masked Input](https://react.syncfusion.com/react-ui/textbox/#input-mask):** Set the `mask` property to format and restrict structured input (such as phone numbers or dates), with `promptChar` for unfilled slots, `customCharacters` for custom token rules, `autoClear` on blur, and `unmaskedValue` and `completed` in `onChange`.
+
 **Usage**
 
 ```tsx
@@ -297,6 +299,95 @@ export default function App() {
 
 - [FileUpload Demo/Docs](https://react.syncfusion.com/react-ui/file-upload/)
 - [FileUpload API](https://react.syncfusion.com/api/file-upload/overview/)
+
+## React ColorPicker
+
+The ColorPicker component enables users to choose a color from a color area, hue and opacity sliders, numeric and hex inputs, or a palette of preset colors. It opens as a popup from a trigger swatch or renders inline on the page.
+
+### Key Features
+
+- **[Mode](https://react.syncfusion.com/react-ui/color-picker/#mode):** Set `mode` to `Picker` for the color area and sliders, or to `Palette` for the swatch grid. A composition that contains only a palette view starts in palette mode.
+
+- **[Columns](https://react.syncfusion.com/react-ui/color-picker/#columns):** Set `columns` to change the number of tiles per row in the palette. Only positive whole numbers are used; any other value falls back to 10.
+
+- **[No Color Button](https://react.syncfusion.com/react-ui/color-picker/#no-color-button):** Add `ColorPickerNoColorButton` above the palette to let users select no color. It is a standalone button, not a palette tile.
+
+- **[No Action Buttons and Opacity Slider](https://react.syncfusion.com/react-ui/color-picker/#no-action-buttons-and-opacity-slider):** Leave out `ColorPickerApplyButton` and `ColorPickerCancelButton` to remove the action buttons. Changes then commit immediately. Leave out `ColorPickerAlphaSlider` to remove the opacity slider.
+
+- **[Inline](https://react.syncfusion.com/react-ui/color-picker/#inline):** Set `inline` to render the picker in place. Every change commits at once. Without `inline`, the popup opens from the trigger swatch and closes when the user applies or cancels. Control it with `open` and `onOpenChange`.
+
+- **[Recent Colors](https://react.syncfusion.com/react-ui/color-picker/#recent-colors):** Add a `ColorPickerSwatchGroup` with `kind="recent"` to show recently chosen colors. Set `recentColorsLimit` to change how many are kept.
+
+- **[Custom Presets](https://react.syncfusion.com/react-ui/color-picker/#custom-presets):** Use `presets` to replace the default palette with your own labeled color groups.
+
+**Usage**
+
+```tsx
+import { ColorPicker, ColorPickerMode } from "@syncfusion/react-inputs";
+
+export default function App() {
+  return (
+    <ColorPicker
+      defaultValue="#ff0000ff"
+      mode={ColorPickerMode.Picker}
+      inputFormat="Rgb"
+      presets={[
+        { label: "Brand", colors: ["#0d6efd", "#6610f2", "#198754"] },
+        { label: "Neutral", colors: ["#212529", "#6c757d", "#f8f9fa"] },
+      ]}
+      columns={8}
+      recentColorsLimit={8}
+      onChange={(args) => console.log(args.value, args.opacity)}
+    />
+  );
+}
+```
+
+**Resources**
+
+- [ColorPicker Demo/Docs](https://react.syncfusion.com/react-ui/color-picker/)
+- [ColorPicker API](https://react.syncfusion.com/api/color-picker/overview/)
+
+## React Slider
+
+The Slider lets users pick a single value or a range of values by dragging one or two handles along a track, or by using the keyboard.
+
+### Key Features
+
+- **[Single and Range Selection](https://react.syncfusion.com/react-ui/slider/):** Pass a number to `value` or `defaultValue` for a single handle, or a two-item array for a range slider. Use `value` with `onChange` for controlled usage, or `defaultValue` for uncontrolled usage. The two handles of a range slider cannot cross each other.
+
+- **[Value Constraints](https://react.syncfusion.com/react-ui/slider/):** Set `min`, `max`, and `step` to define the allowed values. A value snaps to the nearest step and stays within `min` and `max`.
+
+- **[Keyboard Support](https://react.syncfusion.com/react-ui/slider/):** Arrow keys move the handle by one `step`. Page Up and Page Down move it by ten steps, and Home and End move it to `min` and `max`.
+
+- **[Tooltip](https://react.syncfusion.com/react-ui/slider/):** `SliderTooltip` shows the current value beside the active handle. Use `opensOn` (`Auto`, `Focus`, `Hover`, or `Always`) to set when it opens, and `placement` (`Before` or `After`) to set its side. Customize the text with `format`, using `{value}` for a single handle or `{0}` and `{1}` for a range.
+
+- **[Ticks](https://react.syncfusion.com/react-ui/slider/):** `SliderTicks` draws major ticks at `largeStep` and, with `smallTicks`, minor ticks at `smallStep`. Use `placement` (`Before`, `After`, or `Both`) to position the ticks and `format` to customize their labels. Ticks are visual only, so they do not change how the handle moves.
+
+- **[Vertical Orientation](https://react.syncfusion.com/react-ui/slider/):** Set `orientation={Orientation.Vertical}` to lay out the slider from `min` at the bottom to `max` at the top. Arrow Up and Arrow Down change the value.
+
+- **[Increment and Decrement Buttons](https://react.syncfusion.com/react-ui/slider/):** `SliderIncrementButton` and `SliderDecrementButton` move the value by one `step`. A button is disabled when pressing it would not change the value.
+
+- **[Limits](https://react.syncfusion.com/react-ui/slider/):** `SliderLimits` with `SliderStartHandleLimit` and `SliderEndHandleLimit` restrict how far each handle can move, using `start` and `end` values. The permitted window is highlighted on the track.
+
+- **[Accessibility](https://react.syncfusion.com/react-ui/slider/):** Handles use the `slider` role with `aria-valuemin`, `aria-valuemax`, `aria-valuenow`, `aria-valuetext`, and `aria-orientation`.
+
+**Usage**
+
+```tsx
+import { Slider } from "@syncfusion/react-inputs";
+
+export default function App() {
+  return (
+    <Slider defaultValue={[20, 80]} min={0} max={100} step={5} />
+  );
+}
+```
+
+**Resources**
+
+- [Slider Demo/Docs](https://react.syncfusion.com/react-ui/slider/)
+- [Slider API](https://react.syncfusion.com/api/slider/overview/)
 
 <p align="center">
 Trusted by the world's leading companies

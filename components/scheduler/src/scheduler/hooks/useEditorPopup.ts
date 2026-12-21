@@ -16,6 +16,19 @@ import { getRecurrenceSummary } from '../../recurrence-editor/date-generator';
 import { makeExternalRecord } from '../utils/record-mapper';
 import { getFollowingParent, getMergedRecurrenceRule } from '../utils/recurrence-util';
 
+/**
+ * Resolves the end day of an all-day range opened in the Editor, keeping a multi-day range and never ending before the start.
+ *
+ * @param {Date} start - Normalized start day of the range.
+ * @param {Date | undefined} end - End of the range as supplied by the cell or drag-to-create payload.
+ * @returns {Date} The normalized end day.
+ * @private
+ */
+const getAllDayEnd: (start: Date, end?: Date) => Date = (start: Date, end?: Date): Date => {
+    const endDay: Date | undefined = end ? DateService.normalizeDate(end) : undefined;
+    return endDay && endDay.getTime() > start.getTime() ? endDay : start;
+};
+
 /** @private */
 export interface UseEditorPopupResult {
     data?: EventModel
@@ -250,7 +263,8 @@ export const useEditorPopup: (
             setCurrentCellGroupIndex(undefined);
         }
         const start: Date = args.isAllDay ? DateService.normalizeDate(args.startTime) : args.startTime;
-        const duration: {startTime: Date, endTime: Date} = { startTime: start, endTime: args.isAllDay ? start : args.endTime } as const;
+        const duration: {startTime: Date, endTime: Date} = {
+            startTime: start, endTime: args.isAllDay ? getAllDayEnd(start, args.endTime) : args.endTime } as const;
         setRepeatDropData(start);
         setOriginalData(undefined);
         dispatch({
@@ -656,9 +670,9 @@ export const useEditorPopup: (
             setOriginalData(undefined);
             setRepeatDropData(cellInfo.startTime, cellInfo.recurrenceRule);
             if (cellInfo.isAllDay) {
-                const cellStartEnd: Date = DateService.normalizeDate(cellInfo.startTime);
-                setStartTime(cellStartEnd);
-                setEndTime(cellStartEnd);
+                const cellStart: Date = DateService.normalizeDate(cellInfo.startTime);
+                setStartTime(cellStart);
+                setEndTime(getAllDayEnd(cellStart, cellInfo.endTime));
             } else {
                 setStartTime(cellInfo.startTime);
                 setEndTime(cellInfo.endTime);

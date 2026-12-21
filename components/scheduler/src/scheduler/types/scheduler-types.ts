@@ -41,10 +41,63 @@ export interface VerticalViewProps {
 }
 
 /** @private */
+export interface VirtualizationViewProps {
+
+    /**
+     * Enables virtualization of resource rows in grouped timeline views and of resource columns in grouped Day, Week, WorkWeek and Month views.
+     * The flag is ignored for ungrouped views, compact group view and the Agenda view.
+     *
+     * @default false
+     */
+    allowVirtualScrolling?: boolean;
+
+    /**
+     * Number of resource rows (timeline views) or resource columns (Day, Week, WorkWeek and Month views) retained on each side of the viewport.
+     * Values below three are normalized to three.
+     * It also contributes to the page size of `onVirtualScrollStart` and `onVirtualScrollStop` (viewport resources plus overscan).
+     *
+     * @default 3
+     */
+    overscanCount?: number;
+
+    /**
+     * Enables virtualization together with lazy data loading.
+     * In grouped timeline views, requests use stable inclusive windows over flattened resource rows,
+     * including parent rows; the window size uses `lazyLoadingPageSize` when set, otherwise it is derived from the rendered viewport plus overscan.
+     * Scrolling within a requested window does not issue another request; the next window is requested only after crossing its boundary.
+     * Custom `onDataRequest` handlers receive window bounds and resource IDs.
+     * DataManager requests also send the `ResourceId` query parameter (a comma-separated ID list) and an OData `in` filter; that filter requires OData 4.01 and large ID lists may exceed URL limits.
+     *
+     * Timeline views require grouping and either a `DataManager` dataSource or an `onDataRequest` handler for window-based fetching.
+     * In grouped Day, Week, WorkWeek and Month views (not the compact view) events are requested per block of resource columns after scrolling stops,
+     * with the same `lazyLoadingPageSize` and `onDataRequest` / `DataManager` behavior; one request covers the whole rendered date range.
+     *
+     * @default false
+     */
+    enableLazyLoading?: boolean;
+
+    /**
+     * Sets the number of flattened resource rows (timeline views) or leaf resources (Day, Week, WorkWeek and Month views) included in each lazy-loading request bucket.
+     * When omitted, the request size is based on the resource rows rendered in the viewport plus overscan.
+     * Requests use stable adjacent windows: scrolling within a requested window does not issue another request,
+     * and the next window is requested only after the viewport crosses the current window boundary.
+     * Values below 10 and non-finite values (NaN, Infinity) are normalized to 10.
+     *
+     * This value only sizes lazy-loading data requests. It is not used by `onVirtualScrollStart` and `onVirtualScrollStop`,
+     * whose ranges always come from the rendered viewport plus overscan.
+     *
+     * @default Rendered viewport rows plus overscan
+     */
+    lazyLoadingPageSize?: number;
+}
+
+/** @private */
 export interface TimelineViewProps
     extends SchedulerCommonProps,
     VerticalViewProps,
-    CommonViewProps {
+    VirtualizationViewProps,
+    CommonViewProps,
+    DragCreateViewProps {
 
     /**
      * Limits the number of events displayed per row in timeline views.
@@ -145,7 +198,7 @@ export interface SchedulerCommonProps {
 
     /**
      * When set to `false`, it hides the weekend days of a week from the Scheduler. The days which are not defined in the working days
-     * collection are usually treated as weekend days.
+     * collection are usually treated as weekend days. The Year view honours it too: the hidden weekdays are not drawn.
      *
      * @default true
      */
@@ -169,7 +222,8 @@ export interface SchedulerCommonProps {
 
     /**
      * Specifies which days of the week are considered working days.
-     * Only these days appear in the work week view; other views highlight them with a distinct style.
+     * Only these days appear in the work week view; other views highlight them with a distinct style. When `showWeekend` is `false`,
+     * the Year view draws only these weekdays.
      *
      * @default [1, 2, 3, 4, 5]
      */
@@ -286,8 +340,53 @@ export interface SchedulerEditorSubmitEvent {
     originalData?: EventModel;
 }
 
+/**
+ * Represents the resource page reported by timeline virtualization events.
+ * `startIndex` and `endIndex` are inclusive page bounds (not the rendered
+ * window bounds), where a page is a fixed-size bucket of resource rows.
+ */
+export interface SchedulerVirtualScrollEvent {
+    /** Index of the first resource row in the current page. */
+    startIndex: number;
+
+    /** Index of the last resource row in the current page. */
+    endIndex: number;
+
+    /** Start date of the active timeline range. */
+    startDate: Date;
+
+    /** End date of the active timeline range. */
+    endDate: Date;
+
+    /** Resource records represented by the rendered rows. */
+    resourceData: Record<string, any>[];
+
+    /** Optional event records supplied by a lazy-loading stop handler. */
+    eventData?: Record<string, any>[];
+}
+
 /** @private */
 export interface SchedulerProps extends SchedulerCommonProps, VerticalViewProps, SchedulerHTMLAttributes {
+
+    /**
+     * Fired when scrolling crosses into a new resource page. Multiple pages
+     * crossed within a single scroll gesture each fire this event once, while
+     * the matching `onVirtualScrollStop` fires only once, for the last page
+     * entered. The payload reports inclusive page bounds, not the rendered
+     * window bounds.
+     *
+     * @event onVirtualScrollStart
+     */
+    onVirtualScrollStart?: (event: SchedulerVirtualScrollEvent) => void;
+
+    /**
+     * Fired 250 milliseconds after scrolling stops, reporting the last page
+     * entered during the scroll gesture. Pages crossed earlier in the same
+     * gesture do not get their own stop event.
+     *
+     * @event onVirtualScrollStop
+     */
+    onVirtualScrollStop?: (event: SchedulerVirtualScrollEvent) => void;
 
     /**
      * Sets the initial view type when the scheduler operates in uncontrolled mode.
@@ -330,12 +429,53 @@ export interface SchedulerProps extends SchedulerCommonProps, VerticalViewProps,
     keyboardNavigation?: boolean;
 
     /**
+     * Configures the clipboard feature (`Ctrl/Cmd+C` copy, `Ctrl/Cmd+X` cut, `Ctrl/Cmd+V` paste, `Escape` clear cut styling) on selected events.
+     * When `enable` is false, all clipboard keys fall through to browser defaults.
+     *
+     * @default { enable: false, preserveDuration: true, detachRecurrenceOnPaste: true, allowExternalData: true, cutStyleMode: 'dimmed' }
+     */
+    clipboard?: ClipboardProps;
+
+    /**
+     * Fired when the user presses Ctrl/Cmd+C on selected events.
+     * Set args.cancel = true to abort the copy.
+     *
+     * @event onClipboardCopy
+     */
+    onClipboardCopy?: (args: SchedulerClipboardCopyEvent) => void;
+
+    /**
+     * Fired when the user presses Ctrl/Cmd+X on selected events.
+     * Set args.cancel = true to abort the cut.
+     *
+     * @event onClipboardCut
+     */
+    onClipboardCut?: (args: SchedulerClipboardCutEvent) => void;
+
+    /**
+     * Fired before a paste inserts events, after clipboard transforms are applied.
+     * Set args.cancel = true to abort. In-place mutations to args.events are honored.
+     *
+     * @event onClipboardPaste
+     */
+    onClipboardPaste?: (args: SchedulerClipboardPasteEvent) => void;
+
+    /**
      * Configures event resizing with optional detailed behavior settings for snapping and constraints.
      * Set to `true` for default resize behavior, `false` to disable, or provide an object for advanced resize options.
      *
      * @default true
      */
     eventResize?: boolean | EventResizeProps;
+
+    /**
+     * Enables creating an appointment by pressing on a cell, dragging across a range of cells and releasing.
+     * On release the Quick Popup or the Editor opens for the dragged range.
+     * Accepts a boolean or a `DragCreateProps` object. May also be set on a view, where it overrides the root value.
+     *
+     * @default true
+     */
+    dragToCreate?: boolean | DragCreateProps;
 
     /**
      * Sets the vertical dimension of the scheduler container.
@@ -360,6 +500,23 @@ export interface SchedulerProps extends SchedulerCommonProps, VerticalViewProps,
      * @default -
      */
     selectedDate?: Date;
+
+    /**
+     * Specifies the earliest date the scheduler allows. Dates before it are rendered disabled, appointments outside the range
+     * are not rendered, and navigation, event creation, editing, dragging and resizing to earlier dates are prevented.
+     *
+     * @default new Date(1900, 0, 1)
+     */
+    minDate?: Date;
+
+    /**
+     * Specifies the latest date the scheduler allows (inclusive of the whole day). Dates after it are rendered disabled,
+     * appointments outside the range are not rendered, and navigation, event creation, editing, dragging and resizing
+     * to later dates are prevented.
+     *
+     * @default new Date(2099, 11, 31)
+     */
+    maxDate?: Date;
 
     /**
      * Sets the initial active date when the scheduler operates in uncontrolled mode.
@@ -403,6 +560,7 @@ export interface SchedulerProps extends SchedulerCommonProps, VerticalViewProps,
     /**
      * Specifies the available options for determining how the first week of the year is calculated.
      * Supported week rule components: FirstDay,FirstFourDayWeek,FirstFullWeek.
+     *
      * @default WeekRule.FirstDay
      */
     weekRule?: WeekRule;
@@ -439,6 +597,14 @@ export interface SchedulerProps extends SchedulerCommonProps, VerticalViewProps,
      * @default true
      */
     showQuickInfoPopup?: boolean;
+
+    /**
+     * Enables inline editing of an appointment's subject and inline creation of new appointments from a cell click.
+     * Replaces the Quick Info popup with an inline subject input; forces `showQuickInfoPopup` to behave as `false`.
+     *
+     * @default false
+     */
+    inlineEditing?: boolean;
 
     /** Enables appointment tooltip. Set to true for default tooltip, false to disable, or provide props to customize
      *
@@ -557,7 +723,7 @@ export interface SchedulerProps extends SchedulerCommonProps, VerticalViewProps,
     onDragStop?: (event: SchedulerDragEvent) => void;
 
     /**
-     * Fired when the user clicks the "+n more events" indicator in Month view.
+     * Fired when the user clicks the "+n more events" indicator in Month view, or a date cell in Year view.
      * Useful for opening the agenda view to show all events for a specific date.
      *
      * @event onMoreEventsClick
@@ -587,6 +753,30 @@ export interface SchedulerProps extends SchedulerCommonProps, VerticalViewProps,
      * @event onResizeStop
      */
     onResizeStop?: (event: SchedulerResizeEvent) => void;
+
+    /**
+     * Fired once, when a drag-to-create gesture becomes active.
+     * Set `args.cancel = true` to abort the gesture.
+     *
+     * @event onDragCreateStart
+     */
+    onDragCreateStart?: (args: SchedulerDragCreateEvent) => void;
+
+    /**
+     * Fired when the resolved drag-to-create range changes.
+     * `args.startTime` and `args.endTime` may be changed; the change becomes the active range used for the preview and for completion.
+     *
+     * @event onDragCreating
+     */
+    onDragCreating?: (args: SchedulerDragCreateEvent) => void;
+
+    /**
+     * Fired once on release of an active drag-to-create gesture, with the final range.
+     * Set `args.cancel = true` to open neither the Quick Popup nor the Editor.
+     *
+     * @event onDragCreateStop
+     */
+    onDragCreateStop?: (args: SchedulerDragCreateEvent) => void;
 
     /**
      * Fired when an error occurs during a scheduler operation (e.g., data loading, event validation).
@@ -716,7 +906,7 @@ export interface SchedulerDragEvent {
 }
 
 /** @private */
-export interface ViewSpecificProps extends VerticalViewProps, MonthViewProps, AgendaViewProps {}
+export interface ViewSpecificProps extends VerticalViewProps, MonthViewProps, AgendaViewProps, TimelineViewProps, YearViewProps {}
 
 /** @private */
 export interface CommonViewProps {
@@ -761,33 +951,47 @@ export interface CommonViewProps {
     eventTemplate?: (props: EventModel) => ReactNode;
 }
 
+/** @private */
+export interface DragCreateViewProps {
+    /**
+     * Enables creating an appointment by pressing on a cell, dragging across a range of cells and releasing.
+     * A value set on a view overrides the value set on the Scheduler.
+     *
+     * @default true
+     */
+    dragToCreate?: boolean | DragCreateProps;
+}
+
 /**
  * Configures the day view display in the React Scheduler component.
  * Provides properties for customizing time slot layout, overlap behavior, and event rendering for single-day views.
  * Inherits all scheduler common properties while supporting view-specific customizations.
  */
-export interface DayViewProps extends SchedulerCommonProps, VerticalViewProps, CommonViewProps {}
+export interface DayViewProps
+    extends SchedulerCommonProps, VerticalViewProps, VirtualizationViewProps, CommonViewProps, DragCreateViewProps {}
 
 /**
  * Configures the week view display in the React Scheduler component.
  * Provides properties for customizing time slot layout, overlap behavior, and event rendering for seven-day week views.
  * Inherits all scheduler common properties while supporting view-specific customizations.
  */
-export interface WeekViewProps extends SchedulerCommonProps, VerticalViewProps, CommonViewProps {}
+export interface WeekViewProps
+    extends SchedulerCommonProps, VerticalViewProps, VirtualizationViewProps, CommonViewProps, DragCreateViewProps {}
 
 /**
  * Configures the work week view display in the React Scheduler component.
  * Provides properties for customizing time slot layout, overlap behavior, and event rendering for working days only.
  * Inherits all scheduler common properties while supporting view-specific customizations.
  */
-export interface WorkWeekViewProps extends SchedulerCommonProps, VerticalViewProps, CommonViewProps {}
+export interface WorkWeekViewProps
+    extends SchedulerCommonProps, VerticalViewProps, VirtualizationViewProps, CommonViewProps, DragCreateViewProps {}
 
 /**
  * Configures the month view display in the React Scheduler component.
  * Provides properties for customizing week display, event rendering per cell, and month-specific layout options.
  * Inherits all scheduler common properties while supporting specialized month view customizations.
  */
-export interface MonthViewProps extends SchedulerCommonProps, CommonViewProps {
+export interface MonthViewProps extends SchedulerCommonProps, VirtualizationViewProps, CommonViewProps, DragCreateViewProps {
 
     /**
      * Sets the starting week for month view rendering. If not specified, the view begins with the first week of the month.
@@ -860,12 +1064,75 @@ export interface AgendaViewProps extends SchedulerCommonProps, CommonViewProps {
     hideEmptyAgendaDays?: boolean;
 
     /**
+     * When set to `true`, the Agenda view shows only a small set of days
+     * in the viewport. It adds or removes days as the user scrolls.
+     *
+     * Works with all resource grouping modes (byDate and non-byDate),
+     * on desktop and mobile.
+     *
+     * @default false
+     */
+    allowVirtualScrolling?: boolean;
+
+    /**
+     * Enables virtualization together with lazy data loading in the Agenda view.
+     * Scrolling near the top or bottom requests the adjacent date page through `onDataRequest` or the `DataManager`,
+     * using the first and last dates of that page as `startDate` and `endDate`.
+     * Pages that were already loaded are reused without another request. While a page loads, a loading overlay blocks the view.
+     * Without this flag, `allowVirtualScrolling` virtualizes the dates of locally available events only.
+     *
+     * @default false
+     */
+    enableLazyLoading?: boolean;
+
+    /**
      * Custom template to display when no events are scheduled in the Agenda View.
      * Allows users to provide a function that returns a React node for customization of the empty state.
      *
      * @default null
      */
     noEventsTemplate?: () => React.ReactNode;
+}
+
+/**
+ * Props for YearView component.
+ * Shows one month grid per month of the range, `monthsCount × interval` months long (12 by default), and marks every
+ * date that has events. Clicking a date opens the More Events popup for that date.
+ *
+ * ```tsx
+ * <Scheduler defaultView="Year">
+ *   <MonthView />
+ *   <YearView />
+ *   <YearView name="Fiscal year" displayName="Fiscal year" firstMonthOfYear={3} />
+ * </Scheduler>
+ * ```
+ */
+export interface YearViewProps extends SchedulerCommonProps, CommonViewProps {
+    /**
+     * Month in which a year-based range starts, from 0 (January) to 11 (December).
+     * Used only when `monthsCount` is 12. A fractional, non-numeric or out-of-range value falls back to 0.
+     *
+     * @default 0
+     */
+    firstMonthOfYear?: number;
+
+    /**
+     * Number of months in one block. A value other than 12 switches the view to a month-span range that starts at the
+     * month of the selected date. The range is `monthsCount × interval` months long; the previous and next buttons move
+     * by that many months. The value is floored; a non-numeric value, or a result below 1, falls back to 12. There is no upper limit.
+     *
+     * @default 12
+     */
+    monthsCount?: number;
+
+    /**
+     * Renders the title of each month. Receives the first day of the month and the first day of the next month
+     * (`endDate` is exclusive, as in TimelineYearView). When not set, the standard title, such as "January 2026", is shown.
+     * The accessible name of the month grid stays the standard title.
+     *
+     * @default null
+     */
+    monthHeader?: (props: SchedulerMonthHeaderProps) => ReactNode;
 }
 
 /**
@@ -886,7 +1153,7 @@ export interface TimelineWorkWeekViewProps extends VerticalViewProps, SchedulerC
 /**
  * Props for TimelineMonthView component
  */
-export interface TimelineMonthViewProps extends SchedulerCommonProps, CommonViewProps {
+export interface TimelineMonthViewProps extends SchedulerCommonProps, CommonViewProps, TimelineViewProps {
     /**
      * Limits the number of events displayed per row in month view cells.
      * Excess events are collapsed into a "+n more" indicator to conserve space.
@@ -894,6 +1161,62 @@ export interface TimelineMonthViewProps extends SchedulerCommonProps, CommonView
      * @default null
      */
     maxEventsStack?: number;
+}
+
+/**
+ * Props for TimelineYearView component.
+ * Shows `monthsCount × interval` months. Without resource grouping each month is a row of day cells aligned by weekday;
+ * with resource grouping each resource is a row with one cell per month.
+ *
+ * ```tsx
+ * <Scheduler defaultView="Fiscal year">
+ *   <TimelineYearView name="Fiscal year" displayName="Fiscal year" firstMonthOfYear={3} />
+ *   <TimelineYearView name="Quarter" displayName="Quarter" monthsCount={3} />
+ * </Scheduler>
+ * ```
+ */
+export interface TimelineYearViewProps extends SchedulerCommonProps, CommonViewProps, DragCreateViewProps,
+    Pick<TimelineViewProps, 'maxEventsStack' | 'allowVirtualScrolling' | 'overscanCount' | 'enableLazyLoading' | 'lazyLoadingPageSize'> {
+
+    /**
+     * Number of months shown. With 12, the window starts at `firstMonthOfYear` and contains the selected
+     * date; with any other count it starts at the month of the selected date. The window is
+     * `monthsCount × interval` months long; the previous and next buttons move by that many months.
+     * The value is floored; a non-numeric value, or a result below 1, falls back to 12.
+     *
+     * @default 12
+     */
+    monthsCount?: number;
+
+    /**
+     * First month of a year-based window, 0 (January) to 11 (December). Used only when `monthsCount` is 12:
+     * with 3, a selected date in February 2027 shows April 2026 to March 2027.
+     * A fractional, non-numeric or out-of-range value falls back to 0.
+     *
+     * @default 0
+     */
+    firstMonthOfYear?: number;
+
+    /**
+     * Renders month header cells (row headers when months are rows, column headers when months are columns).
+     *
+     * @default null
+     */
+    monthHeader?: (props: SchedulerMonthHeaderProps) => ReactNode;
+
+    /**
+     * Renders weekday header cells of the layout without resource grouping. Same template as MonthView.
+     *
+     * @default null
+     */
+    weekDay?: (props: SchedulerWeekDayProps) => ReactNode;
+
+    /**
+     * Renders the date label inside each day cell. Same template as MonthView.
+     *
+     * @default null
+     */
+    cellHeader?: (props: SchedulerCellHeaderProps) => ReactNode;
 }
 
 /**
@@ -966,6 +1289,22 @@ export interface SchedulerResource {
      * @default undefined
      */
     expandedField?: string;
+
+    /**
+     * Maps the field name in the resource data source that sets the start time of the business hours range
+     * for each resource (e.g., '09:00' for 9 AM).
+     *
+     * @default 'StartHour'
+     */
+    startHourField?: string;
+
+    /**
+     * Maps the field name in the resource data source that sets the end time of the business hours range
+     * for each resource (e.g., '18:00' for 6 PM).
+     *
+     * @default 'EndHour'
+     */
+    endHourField?: string;
 }
 
 /** Configures grouping settings for multiple resources. */
@@ -1017,12 +1356,24 @@ export interface SchedulerGroup {
      * @default undefined
      */
     selectedResource?: string | number;
+
+    /**
+     * Template option to customize the tooltip displayed over the resource header.
+     * By default, no tooltip is shown for resource headers.
+     *
+     * - **Function**: `(props: SchedulerResourceHeaderProps) => ReactNode`. It receives the hovered
+     *   resource's `resourceData` (all fields mapped from the resource `dataSource`) and its `resource`
+     *   configuration, so it can render data-driven content.
+     * - **ReactNode** (string, number or JSX): rendered as static content. A string is rendered as plain
+     *   text and is not parsed as HTML. It has no data binding, so use the function form for dynamic content.
+     *
+     * @default undefined
+     */
+    headerTooltipTemplate?: HeaderTooltipTemplate;
 }
 
 /**
  * Event payload fired when the active resource changes in compact view mode.
- *
- * @event onResourceChange
  */
 export interface ResourceChangeEvent {
     /**
@@ -1108,14 +1459,6 @@ export interface EventSettings {
      * @default 'AllDayRow'
      */
     spannedEventPlacement?: SpannedEventPlacement;
-
-    /**
-     * When enabled, events automatically expand to fill available cell space with excess events managed by a "+n more" indicator.
-     * Improves readability for cells containing many events without compromising layout stability.
-     *
-     * @default false
-     */
-    enableIndicator?: boolean;
 
     /**
      * When enabled, removes vertical gaps between events in cells, allowing tighter, more compact event packing.
@@ -1624,9 +1967,16 @@ export interface SchedulerCellProps {
 
     /**
      * Identifies the cell type for conditional rendering and styling logic.
-     * Values: 'monthCell' for month view or 'workCell' for time-slot cells in day/week views.
+     * Values: 'monthCell' for month view, 'yearCell' for year view or 'workCell' for time-slot cells in day/week views.
+     * In Timeline year view: 'timelineYearDayCell' for a day cell, or 'workCell' for a month cell of the grouped layout.
      */
     type: string;
+
+    /**
+     * Index of the resource group the cell belongs to when resource grouping is enabled.
+     * Provided by Timeline year view only.
+     */
+    groupIndex?: number;
 }
 
 /**
@@ -1658,6 +2008,23 @@ export interface SchedulerCellHeaderProps {
 }
 
 /**
+ * Represents a month header in Year and Timeline year views.
+ * Used in the `monthHeader` template of YearView and TimelineYearView.
+ */
+export interface SchedulerMonthHeaderProps {
+
+    /**
+     * The first day of the month, at local midnight in the Scheduler's display time zone.
+     */
+    date: Date;
+
+    /**
+     * The exclusive end of the month: the first day of the next month.
+     */
+    endDate: Date;
+}
+
+/**
  * Represents a weekday label (e.g., "Monday", "Tuesday") in the scheduler's header row across all views.
  * Used in custom weekday templates for rendering or localizing day names with full formatting control.
  * Enables developers to implement custom day labels or alternative localization approaches.
@@ -1669,6 +2036,12 @@ export interface SchedulerWeekDayProps {
      * Used for custom formatting, localization, or alternative day label representations.
      */
     day: string;
+
+    /**
+     * The weekday number of the header cell, from 0 (Sunday) to 6 (Saturday).
+     * Provided by Timeline year view only.
+     */
+    dayIndex?: number;
 }
 
 /**
@@ -1688,6 +2061,12 @@ export interface SchedulerResourceHeaderProps {
      */
     resource: SchedulerResource;
 }
+
+/**
+ * Template accepted by `SchedulerGroup.headerTooltipTemplate`.
+ * A function receives the hovered resource header data; any other value is rendered as static React content.
+ */
+export type HeaderTooltipTemplate = ReactNode | ((props: SchedulerResourceHeaderProps) => ReactNode);
 
 /**
  * Provides granular configuration for the Scheduler event resize behavior.
@@ -1752,10 +2131,30 @@ export interface EventDragProps {
     /**
      * Enables or disables the ability to drag events throughout the scheduler.
      * When disabled, events remain stationary but remain interactive for other operations.
+     * When omitted from an `eventDrag` object, dragging is enabled.
      *
      * @default true
      */
-    enable: boolean;
+    enable?: boolean;
+
+    /**
+     * Allows a user move to change an event's start and end time, including moving it between
+     * the all-day row and time slots. When `false`, a move keeps the event's time and may only
+     * change its resource. When both `timeMovable` and `resourceMovable` are `false`, events cannot
+     * be moved (resizing is not affected).
+     *
+     * @default true
+     */
+    timeMovable?: boolean;
+
+    /**
+     * Allows a user move to change an event's resource assignment (timeline resource rows and
+     * grouped resource columns). When `false`, a move keeps the event's resources and may only
+     * change its time.
+     *
+     * @default true
+     */
+    resourceMovable?: boolean;
 
     /**
      * Specifies the snapping interval in minutes for drag operations (e.g., 15 for 15-minute increments).
@@ -1831,6 +2230,73 @@ export interface SchedulerNavigateProps {
 }
 
 /**
+ * Provides granular configuration for the Scheduler drag-to-create behavior.
+ */
+export interface DragCreateProps {
+    /**
+     * Enables or disables drag-to-create. When omitted from a `dragToCreate` object, drag-to-create is enabled.
+     *
+     * @default true
+     */
+    enable?: boolean;
+
+    /**
+     * Specifies the snapping granularity in minutes once the gesture is active (for example 15), as `eventDrag.interval` and
+     * `eventResize.interval` do. Applies to time-scale-based views only; other views snap by date or month.
+     * When not specified, the `timeScale` interval divided by `slotCount` is used, so a single cell yields what a click yields.
+     *
+     * @default Derived from timeScale configuration
+     */
+    interval?: number;
+
+    /**
+     * Configures auto-scroll when the pointer is held near the viewport edges during the gesture.
+     * Same shape and defaults as `eventResize.scroll`.
+     */
+    scroll?: SchedulerDragScrollProps;
+}
+
+/**
+ * Event arguments passed to drag-to-create lifecycle callbacks (onDragCreateStart, onDragCreating, onDragCreateStop).
+ */
+export interface SchedulerDragCreateEvent {
+    /**
+     * Set to true to cancel the gesture (in onDragCreateStart and onDragCreateStop).
+     */
+    cancel?: boolean;
+
+    /**
+     * The native mouse or touch event triggering the current gesture tick.
+     */
+    event?: MouseEvent | TouchEvent;
+
+    /**
+     * Start of the dragged range. Can be changed in onDragCreating and onDragCreateStop.
+     */
+    startTime: Date;
+
+    /**
+     * End of the dragged range. Can be changed in onDragCreating and onDragCreateStop.
+     */
+    endTime: Date;
+
+    /**
+     * Indicates whether the range uses all-day semantics.
+     */
+    isAllDay: boolean;
+
+    /**
+     * Resource group index the gesture is frozen to.
+     */
+    groupIndex?: number;
+
+    /**
+     * The cell element under the pointer.
+     */
+    element?: HTMLElement;
+}
+
+/**
  * Configures automatic scrolling behavior when dragging or resizing events near viewport edges.
  * Provides smooth scrolling as users move events or resize handles toward the scheduler boundaries,
  * enabling seamless operations across larger time ranges or date spans.
@@ -1901,6 +2367,100 @@ export interface SchedulerDataChangeEvent {
 }
 
 /**
+ * Configuration object for the clipboard feature, set via the `clipboard` prop.
+ * Controls enablement, paste transforms, external data acceptance, cut styling, and duplicate-id resolution.
+ */
+export interface ClipboardProps {
+    /**
+     * Enables the clipboard keyboard shortcuts.
+     *
+     * @default false
+     */
+    enable?: boolean;
+
+    /**
+     * When true, pasting recomputes `endTime = newStartTime + (source.endTime - source.startTime)` so each event keeps its original duration.
+     * When false, `endTime` is set to the target cell's end time.
+     * It applies to timed target cells only. An all-day target cell (all-day row, Month day cell) always keeps the source's calendar days.
+     *
+     * @default true
+     */
+    preserveDuration?: boolean;
+
+    /**
+     * When true, strips `recurrenceRule`, `recurrenceID`, and `recurrenceException` from pasted events so each is a stand-alone clone.
+     * When false, pasted events retain the series definition and expand as a new series.
+     *
+     * @default true
+     */
+    detachRecurrenceOnPaste?: boolean;
+
+    /**
+     * When true, permits pasting JSON that was not produced by this scheduler (a top-level JSON array rather than a `{ events }` object).
+     * The payload is best-effort mapped to the event model.
+     *
+     * @default true
+     */
+    allowExternalData?: boolean;
+
+    /**
+     * Visual treatment of events that have been cut.
+     * 'dimmed' applies reduced opacity; 'dashed' applies a dashed outline; 'none' applies no styling.
+     *
+     * @default 'dimmed'
+     */
+    cutStyleMode?: 'dimmed' | 'dashed' | 'none';
+
+    /**
+     * Custom primary-key generator invoked when an incoming event id collides with one in the target scheduler.
+     * Receives the existing ids; must return a unique id.
+     */
+    generateId?: (existingIds: Array<string | number>) => string | number;
+}
+
+/**
+ * Event arguments fired when the user presses Ctrl/Cmd+C on selected events.
+ * Set `cancel` to true to abort the copy operation.
+ */
+export interface SchedulerClipboardCopyEvent {
+    /** Set to true to cancel the copy. */
+    cancel?: boolean;
+
+    /** The selected events being copied. */
+    events: EventModel[];
+}
+
+/**
+ * Event arguments fired when the user presses Ctrl/Cmd+X on selected events.
+ * Set `cancel` to true to abort the cut operation.
+ */
+export interface SchedulerClipboardCutEvent {
+    /** Set to true to cancel the cut. */
+    cancel?: boolean;
+
+    /** The selected events being cut. */
+    events: EventModel[];
+}
+
+/**
+ * Event arguments fired before a paste inserts events, after clipboard transforms are applied.
+ * Mutations to `events` are honored; set `cancel` to true to abort before any insertion.
+ */
+export interface SchedulerClipboardPasteEvent {
+    /** Set to true to abort the paste before any insertion. */
+    cancel?: boolean;
+
+    /** The transformed events ready for insertion. */
+    events: EventModel[];
+
+    /** The resolved target cell for the paste, or null when synthesized from the selected date. */
+    targetCell: SchedulerCellDetails | null;
+
+    /** True when the pasted payload was not produced by a scheduler (a top-level JSON array). */
+    isExternalData: boolean;
+}
+
+/**
  * Event arguments provided when event data is requested from the data source.
  * Contains raw event records and metadata before field mapping to the scheduler event model.
  * Enables developers to implement custom data processing or pagination logic.
@@ -1935,6 +2495,20 @@ export interface SchedulerDataRequestEvent {
      * Useful for server-side filtering or async data fetching.
      */
     endDate?: Date;
+
+    /**
+     * Inclusive start index of the requested 50-row bucket in the flattened timeline resource rows, including parent rows.
+     *
+     * @default undefined
+     */
+    resourceStartIndex?: number;
+
+    /**
+     * Inclusive end index of the requested bucket. A next bucket may be prefetched near the current window boundary.
+     *
+     * @default undefined
+     */
+    resourceEndIndex?: number;
 
     /**
      * Set to true to cancel the data request operation.
@@ -2066,30 +2640,6 @@ export interface SchedulerTooltipProps {
      * @default false
      */
     arrow?: boolean;
-
-    /**
-     * Triggers before the Tooltip is displayed over the target element.
-     *
-     * @event onOpen
-     */
-    onOpen?: (event: Event) => void;
-
-    /**
-     * Triggers before the Tooltip hides from the screen.
-     *
-     * @event onClose
-     */
-    onClose?: (event: Event) => void;
-
-    /**
-     * Specifies a callback function that determines the target elements on which the Tooltip should be displayed.
-     * This can be used for showing Tooltip with multiple targets.
-     *
-     * @param {HTMLElement} args - The target element for which the Tooltip is being evaluated.
-     * @returns {HTMLElement} True to display the Tooltip, false to prevent it from showing.
-     * @event onFilterTarget
-     */
-    onFilterTarget?: (event: HTMLElement) => HTMLElement;
 }
 
 /**
@@ -2513,7 +3063,7 @@ export interface SchedulerEditorField {
 
     /**
      * Validation rules for the field enforcing required values, patterns, or constraints.
-     * Applied before saving event data to ensure data integrity (e.g., { required: [true, 'Field is required'] }).
+     * Applied before saving event data to ensure data integrity (e.g., `{ required: [true, 'Field is required'] }`).
      */
     validationRule?: ValidationRules[string];
 }

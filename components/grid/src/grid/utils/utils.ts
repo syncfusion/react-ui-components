@@ -4,6 +4,7 @@ import { isNullOrUndefined, isUndefined, extend as baseExtend, extend } from '@s
 import { getDatePattern } from '@syncfusion/react-base/src/internationalization';
 import { removeClass, addClass } from '@syncfusion/react-base/src/dom';
 import { initializeTelemetryFeature } from '@syncfusion/react-base/src/telemetry';
+import type { IL10n } from '@syncfusion/react-base/src/l10n';
 import { EditSettings } from '../types/edit.interfaces';
 import { ChildInfoResult, GroupSummary } from '../types/grouping.interfaces';
 import { IValueFormatter, ValueType } from '../types/interfaces';
@@ -13,7 +14,8 @@ import { IRow } from '../types/interfaces';
 import { GridProps } from '../types/grid.interfaces';
 import { GroupedData, GroupSettings } from '../types/grouping.interfaces';
 import { GridTelemetryFeatures, ScrollMode } from '../types/enum';
-import { AggregateData, AggregateRowProps } from '../types/aggregate.interfaces';
+import { AggregateRowProps } from '../types/aggregate.interfaces';
+import type { AggregateData } from '../types/aggregate.interfaces';
 import { FilterPredicates } from '../types/filter.interfaces';
 import { ServiceLocator } from '../types/interfaces';
 import { payload } from '../types/edit.interfaces';
@@ -21,9 +23,12 @@ import { GridRef, GridModules, IGridBase } from '../types/grid.interfaces';
 import { SideBarToolPanel } from '../types/sidebar.interfaces';
 import { ColumnProps, HeaderValueAccessorProps, ValueAccessorProps, IColumnBase, PinDirectionInput } from '../types/column.interfaces';
 import { PinningSettings } from '../types/pinning.interfaces';
+import { ColumnChooserTreeNode } from '../types/column-chooser.interface';
 import { ReactElement, RefObject, Children, ReactNode, isValidElement, JSX, cloneElement } from 'react';
 import { Columns, RenderBase } from '../views/Render';
 import { DataManager, DataUtil, Predicate, Query } from '@syncfusion/react-data';
+import { DateRangePickerProps, DateRangePreset } from '@syncfusion/react-calendars/src/daterangepicker/types';
+import { DatePickerProps } from '@syncfusion/react-calendars/src/datepicker/types';
 import {
     MODULE_INJECTION_REMINDER_HEADER,
     buildModuleInjectionReminderBody,
@@ -51,6 +56,28 @@ import { Aggregates } from '../views/Aggregate';
 import { FormulaModuleResult, FormulaValue } from '../types';
 
 const CHILD_GRID_STORAGE_REGEX: RegExp = /^detail-grid::/i;
+
+/**
+ * Get the built-in string filter operators with localized labels.
+ *
+ * @param {IL10n} [localization] - The Grid localization service.
+ * @returns {Array<{ value: string, text: string }>} The built-in string operators.
+ * @private
+ */
+export const getBuiltInStringOperators: (localization?: IL10n) => Array<{ value: string; text: string }> =
+    (localization?: IL10n): Array<{ value: string; text: string }> => [
+        { value: 'startsWith', text: localization?.getConstant('startsWith') },
+        { value: 'endsWith', text: localization?.getConstant('endsWith') },
+        { value: 'contains', text: localization?.getConstant('contains') },
+        { value: 'equal', text: localization?.getConstant('equal') },
+        { value: 'isEmpty', text: localization?.getConstant('isEmpty') },
+        { value: 'doesNotStartWith', text: localization?.getConstant('doesNotStartWith') },
+        { value: 'doesNotEndWith', text: localization?.getConstant('doesNotEndWith') },
+        { value: 'doesNotContain', text: localization?.getConstant('doesNotContain') },
+        { value: 'notEqual', text: localization?.getConstant('notEqual') },
+        { value: 'isNotEmpty', text: localization?.getConstant('isNotEmpty') },
+        { value: 'like', text: localization?.getConstant('like') }
+    ];
 
 /**
  * Removes child-grid local storage entries created by master-detail grids.
@@ -262,7 +289,11 @@ export function getDatePredicate(filterObject: FilterPredicates, type?: string, 
         datePredicate = new Predicate(prevObj.field, prevObj.operator, prevObj.value, false);
         return datePredicate;
     }
-    const value: Date = new Date(filterObject.value as string);
+    const rawValue: string = filterObject.value as string;
+    const isDateValue: boolean = (type === 'date' || type === 'dateonly') && /^\d{4}-\d{2}-\d{2}$/.test(rawValue);
+    const isEpochValue: boolean = type === 'datetime' && /^-?\d+$/.test(rawValue);
+    const value: Date = isEpochValue ? new Date(Number(rawValue)) :
+        isDateValue ? new Date(`${rawValue}T00:00:00`) : new Date(rawValue);
     if (type === 'dateonly' && !isExecuteLocal) {
         if (typeof (prevObj.value) === 'string') {
             prevObj.value = new Date(prevObj.value);
@@ -275,14 +306,14 @@ export function getDatePredicate(filterObject: FilterPredicates, type?: string, 
         datePredicate = predicates;
     } else {
         const operator: string = filterObject.operator.toLowerCase();
-        if (operator === 'equal' || operator === 'notEqual') {
+        if (operator === 'equal' || operator === 'notequal') {
             if (type === 'datetime') {
                 prevDate = new Date(value.setSeconds(value.getSeconds() - 1));
                 nextDate = new Date(value.setSeconds(value.getSeconds() + 2));
                 filterObject.value = new Date(value.setSeconds(nextDate.getSeconds() - 1));
             } else {
-                prevDate = new Date(value.setHours(0) - 1);
-                nextDate = new Date(value.setHours(24));
+                prevDate = new Date(value.setHours(0, 0, 0, 0) - 1);
+                nextDate = new Date(value.setHours(24, 0, 0, 0));
             }
             prevObj.value = prevDate;
             nextObj.value = nextDate;
@@ -297,8 +328,8 @@ export function getDatePredicate(filterObject: FilterPredicates, type?: string, 
             const predicateEnd: Predicate = new Predicate(nextObj.field, nextObj.operator, nextObj.value, false);
             datePredicate = operator === 'equal' ? predicateSt.and(predicateEnd) : predicateSt.or(predicateEnd);
         } else {
-            if (type === 'date' && (operator === 'lessThanOrEqual' || operator === 'greaterThan')) {
-                prevObj.value = new Date(value.setHours(24) - 1);
+            if (type === 'date' && (operator === 'lessthanorequal' || operator === 'greaterthan')) {
+                prevObj.value = new Date(value.setHours(24, 0, 0, 0) - 1);
             }
             if (typeof (prevObj.value) === 'string') {
                 prevObj.value = new Date(prevObj.value);
@@ -309,6 +340,93 @@ export function getDatePredicate(filterObject: FilterPredicates, type?: string, 
     }
     filterObject.ejpredicate = datePredicate;
     return datePredicate;
+}
+
+/**
+ * Creates a predicate for a date range filter. Open-ended ranges are supported.
+ *
+ * @param {string} field - Defines the field name
+ * @param {Date | null} startDate - Defines the inclusive start date
+ * @param {Date | null} endDate - Defines the inclusive end date
+ * @param {string} columnType - Defines the column type; `dateonly` uses whole-day boundaries
+ * @returns {Predicate | null} Returns the predicate, or null when no boundary is given or the range is invalid
+ * @private
+ */
+export function getDateRangePredicate(field: string, startDate?: Date | null, endDate?: Date | null,
+                                      columnType: 'date' | 'dateonly' = 'date'): Predicate | null {
+    let start: Date = isNullOrUndefined(startDate) ? null : new Date(startDate);
+    let end: Date = isNullOrUndefined(endDate) ? null : new Date(endDate);
+    if (!start && !end) {
+        return null;
+    }
+    if (start && end && end.getTime() < start.getTime()) {
+        return null;
+    }
+    if (columnType === 'dateonly') {
+        if (start) {
+            start = new Date(start.getFullYear(), start.getMonth(), start.getDate(), 0, 0, 0, 0);
+        }
+        if (end) {
+            end = new Date(end.getFullYear(), end.getMonth(), end.getDate(), 23, 59, 59, 999);
+        }
+    }
+    const startPredicate: Predicate = start ? new Predicate(field, 'greaterThanOrEqual', start, false) : null;
+    const endPredicate: Predicate = end ? new Predicate(field, 'lessThanOrEqual', end, false) : null;
+    return startPredicate && endPredicate ? startPredicate.and(endPredicate) : (startPredicate || endPredicate);
+}
+
+/**
+ * Resolves Grid preset configuration into DateRangePicker-compatible parameters.
+ *
+ * @param {object} params - Grid calendar parameters, including optional preset mode.
+ * @returns {Partial<DateRangePickerProps>} Supported calendar parameters with resolved presets.
+ * @private
+ */
+export function getDateRangePickerParams(
+    params?: Partial<DateRangePickerProps> & { presetMode?: 'Default' | 'Custom' | 'Both' }
+): Partial<DateRangePickerProps> {
+    const { presetMode = 'Default', presets: customPresets = [], ...calendarParams } = params ?? {};
+    const today: Date = new Date();
+    const dayStart: (date: Date) => Date = (date: Date): Date =>
+        new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    const dayEnd: (date: Date) => Date = (date: Date): Date =>
+        new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999);
+    const weekStartDay: number = ((params?.firstDayOfWeek ?? 0) % 7 + 7) % 7;
+    const thisWeekStart: Date = dayStart(today);
+    thisWeekStart.setDate(thisWeekStart.getDate() - ((thisWeekStart.getDay() - weekStartDay + 7) % 7));
+    const lastWeekStart: Date = new Date(thisWeekStart);
+    lastWeekStart.setDate(lastWeekStart.getDate() - 7);
+    const thisMonthStart: Date = new Date(today.getFullYear(), today.getMonth(), 1);
+    const lastMonthStart: Date = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+    const thisYearStart: Date = new Date(today.getFullYear(), 0, 1);
+    const lastYearStart: Date = new Date(today.getFullYear() - 1, 0, 1);
+    const builtInPresets: DateRangePreset[] = [
+        { label: 'This Week', start: thisWeekStart, end: dayEnd(new Date(thisWeekStart.getFullYear(), thisWeekStart.getMonth(), thisWeekStart.getDate() + 6)) },
+        { label: 'This Month', start: thisMonthStart, end: dayEnd(new Date(today.getFullYear(), today.getMonth() + 1, 0)) },
+        { label: 'This Year', start: thisYearStart, end: dayEnd(new Date(today.getFullYear(), 11, 31)) },
+        { label: 'Last Week', start: lastWeekStart, end: dayEnd(new Date(thisWeekStart.getFullYear(), thisWeekStart.getMonth(), thisWeekStart.getDate() - 1)) },
+        { label: 'Last Month', start: lastMonthStart, end: dayEnd(new Date(today.getFullYear(), today.getMonth(), 0)) },
+        { label: 'Last 3 Months', start: new Date(today.getFullYear(), today.getMonth() - 3, 1), end: dayEnd(new Date(today.getFullYear(), today.getMonth(), 0)) },
+        { label: 'Last 6 Months', start: new Date(today.getFullYear(), today.getMonth() - 6, 1), end: dayEnd(new Date(today.getFullYear(), today.getMonth(), 0)) },
+        { label: 'Last Year', start: lastYearStart, end: dayEnd(new Date(today.getFullYear() - 1, 11, 31)) }
+    ];
+    const resolvedPresets: DateRangePreset[] = presetMode === 'Custom' ? customPresets :
+        presetMode === 'Both' ? builtInPresets.concat(customPresets) : builtInPresets;
+    return { ...calendarParams, presets: resolvedPresets };
+}
+
+/**
+ * Removes Grid-only preset configuration from single-date picker parameters.
+ *
+ * @param {Record<string, unknown>} params - Grid filter component parameters.
+ * @returns {Partial<DatePickerProps>} Supported DatePicker parameters.
+ * @private
+ */
+export function getDatePickerParams(params?: Record<string, unknown>): Partial<DatePickerProps> {
+    const pickerParams: Record<string, unknown> = { ...params };
+    delete pickerParams.presetMode;
+    delete pickerParams.presets;
+    return pickerParams as Partial<DatePickerProps>;
 }
 
 /**
@@ -370,7 +488,7 @@ export function iterateArrayOrObject<T, U>(collection: U[], predicate: (item: Ob
     for (let i: number = 0, len: number = collection.length; i < len; i++) {
         const pred: T = predicate(collection[parseInt(i.toString(), 10)], i);
         if (!isNullOrUndefined(pred)) {
-            result.push(<T>pred);
+            result.push(pred as T);
         }
     }
     return result;
@@ -383,7 +501,7 @@ export function iterateArrayOrObject<T, U>(collection: U[], predicate: (item: Ob
  */
 export function getCaseValue(filter: FilterPredicates): boolean  {
     if (isNullOrUndefined(filter.caseSensitive)) {
-        if (filter.type === 'string' || isNullOrUndefined(filter.type) && typeof (filter.value) === 'string') {
+        if (filter.type === 'string' || (isNullOrUndefined(filter.type) && typeof (filter.value) === 'string')) {
             return false;
         } else {
             return true;
@@ -691,14 +809,19 @@ export function resolvePinDirection<T>(
  * @template T - Row data type carried by the columns.
  * @param {RefObject<ColumnProps<T>[]>} uiColumns - Ref to the current grid columns, if available.
  * @param {ColumnProps<T>[]} columns - Prepared grid columns.
+ * @param {boolean} isRtl - Whether the grid uses right-to-left layout.
  * @returns {Map<string, number>} Left offsets keyed by field or header text.
  * @private
  */
-export function getLeftPinnedOffsets<T>(uiColumns: RefObject<ColumnProps<T>[]>, columns: ColumnProps<T>[]): Map<string, number> {
+export function getLeftPinnedOffsets<T>(uiColumns: RefObject<ColumnProps<T>[]>, columns: ColumnProps<T>[], isRtl:
+boolean = false): Map<string, number> {
     const result: Map<string, number> = new Map<string, number>();
     const cols: ColumnProps<T>[] =
         [...((uiColumns.current ?? columns) as ColumnProps<T>[])]
             .sort((a: ColumnProps<T>, b: ColumnProps<T>) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+    if (isRtl) {
+        cols.reverse();
+    }
     let acc: number = 0;
     for (const col of cols) {
         if (col.visible !== false && col.pinDirection === ColumnPinDirection.Left) {
@@ -715,17 +838,21 @@ export function getLeftPinnedOffsets<T>(uiColumns: RefObject<ColumnProps<T>[]>, 
  * @template T - Row data type carried by the columns.
  * @param {RefObject<ColumnProps<T>[]>} uiColumns - Ref to the current grid columns, if available.
  * @param {ColumnProps<T>[]} columns - Prepared grid columns.
+ * @param {boolean} isRtl - Whether the grid uses right-to-left layout.
  * @returns {Map<string, number>} Right offsets keyed by field or header text.
  * @private
  */
-export function getRightPinnedOffsets<T>(uiColumns: RefObject<ColumnProps<T>[]>, columns: ColumnProps<T>[]): Map<string, number> {
+export function getRightPinnedOffsets<T>(uiColumns: RefObject<ColumnProps<T>[]>, columns: ColumnProps<T>[], isRtl:
+boolean = false): Map<string, number> {
     const result: Map<string, number> = new Map<string, number>();
     const cols: ColumnProps<T>[] =
         [...((uiColumns.current ?? columns) as ColumnProps<T>[])]
             .sort((a: ColumnProps<T>, b: ColumnProps<T>) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+    if (!isRtl) {
+        cols.reverse();
+    }
     let acc: number = 0;
-    for (let i: number = cols.length - 1; i >= 0; i--) {
-        const col: ColumnProps<T> = cols[i as number];
+    for (const col of cols) {
         if (col.visible !== false && col.pinDirection === ColumnPinDirection.Right) {
             result.set(col.field ?? col.headerText, acc);
             acc += parseUnit(col.width);
@@ -984,7 +1111,12 @@ export function addLastRowBorder(contentTableRef?: HTMLTableElement, editSetting
             addClass(table.querySelector('tr:nth-last-child(2)').querySelectorAll('td'), 'sf-last-cell');
         }
     }
-    addClass(table?.querySelectorAll?.('tr:last-child td'), 'sf-last-cell');
+    let cells: HTMLTableCellElement[] = Array.from(table?.querySelectorAll?.('tr:last-child td') ?? []) as HTMLTableCellElement[];
+    if (table?.querySelector?.('.sf-grid-add-row') && (isNullOrUndefined(editSettings?.newRowPosition)
+        || editSettings?.newRowPosition === 'Top') && table?.querySelectorAll?.('.sf-grid-content-row').length > 1) {
+        cells = cells.filter((cell: HTMLTableCellElement) => !cell.classList.contains('sf-grid-edit-cell'));
+    }
+    addClass(cells, 'sf-last-cell');
 }
 
 /**
@@ -1234,6 +1366,37 @@ export function generatePredicate(cols: FilterPredicates[], isExecuteLocal?: boo
     let predicate: Predicate;
     const first: FilterPredicates = cols[0];
     first.ignoreAccent = !isNullOrUndefined(first.ignoreAccent) ? first.ignoreAccent : false;
+    const rangeCols: FilterPredicates[] = cols.filter((c: FilterPredicates) => c.isRangeFilter);
+    if (rangeCols.length) {
+        const rangePredicates: Predicate[] = [];
+        const rangePredicateColumns: FilterPredicates[] = [];
+        rangeCols.forEach((column: FilterPredicates) => {
+            const rangePredicate: Predicate = getDateRangePredicate(
+                column.field, column.rangeValue?.start, column.rangeValue?.end,
+                column.columnType || (column.type === 'dateonly' ? 'dateonly' : 'date'));
+            if (!isNullOrUndefined(rangePredicate)) {
+                rangePredicates.push(rangePredicate);
+                rangePredicateColumns.push(column);
+            }
+        });
+        const others: FilterPredicates[] = cols.filter((c: FilterPredicates) => !c.isRangeFilter);
+        let combinedRangePredicate: Predicate = rangePredicates[0];
+        for (let index: number = 1; index < rangePredicates.length; index++) {
+            // eslint-disable-next-line security/detect-object-injection
+            combinedRangePredicate = rangePredicateColumns[index].predicate === 'or' ?
+                // eslint-disable-next-line security/detect-object-injection
+                combinedRangePredicate.or(rangePredicates[index]) : combinedRangePredicate.and(rangePredicates[index]);
+        }
+        if (others.length) {
+            const otherPredicate: Predicate = generatePredicate(others, isExecuteLocal, moduleName);
+            if (otherPredicate) {
+                const useOr: boolean = others[0].predicate === 'or';
+                combinedRangePredicate = combinedRangePredicate ?
+                    (useOr ? combinedRangePredicate.or(otherPredicate) : combinedRangePredicate.and(otherPredicate)) : otherPredicate;
+            }
+        }
+        return combinedRangePredicate;
+    }
     if (first.type === 'date' || first.type === 'datetime' || first.type === 'dateonly') {
         predicate = getDatePredicate(first, first.type, isExecuteLocal);
     } else {
@@ -1581,6 +1744,9 @@ export const setGridTelemetryFeatureList: <T>(props: Partial<IGridBase<T>>, reac
         if (gridModules?.SearchModule && props.searchSettings?.enabled) {
             initializeTelemetryFeature(GridTelemetryFeatures.Search, 'DataGrid');
         }
+        if (gridModules?.FindModule) {
+            initializeTelemetryFeature(GridTelemetryFeatures.Find, 'DataGrid');
+        }
         if (gridModules?.FilterModule && props.filterSettings?.enabled) {
             initializeTelemetryFeature(GridTelemetryFeatures.Filter, 'DataGrid');
         }
@@ -1767,7 +1933,8 @@ export const setGridModuleInjectionWarning: <T>(props: Partial<IGridBase<T>>, re
         if (props.searchSettings?.enabled && !modules?.SearchModule && !modules?.GridAllModules) {
             reminders.push(SEARCH_MODULE_REQUIRED_REMINDER);
         }
-        if (props.filterSettings?.enabled && !modules?.FilterModule && !modules?.GridAllModules) {
+        if ((props.filterSettings?.enabled || props.inlineFilterSettings?.enabled) &&
+            !modules?.FilterModule && !modules?.GridAllModules) {
             reminders.push(FILTER_MODULE_REQUIRED_REMINDER);
         }
         const sidebarPanels: Array<string | SideBarToolPanel<T>> = getSideBarPanelIds<T>(props.sideBar);
@@ -1899,12 +2066,10 @@ function createBranch(
     // Leaf column keeps original uid
     let current: ColumnProps = { ...node };
     // Build ancestor chain from leaf upward
-    // Ancestors created during reorder should have undefined uid
+    // Ancestor uids are preserved so downstream consumers that resolve
+    // columns by uid (e.g. the column chooser tree) keep working after a reorder.
     for (let i: number = ancestors.length - 1; i >= 0; i--) {
         const ancestorClone: ColumnProps = cloneWithoutChildren(ancestors[i as number]);
-        // Clear uid for newly created ancestor columns
-        // This prevents uid reuse and ensures new parent columns don't have identifiers
-        ancestorClone.uid = undefined;
         current = {
             ...ancestorClone,
             columns: [current]
@@ -2116,6 +2281,182 @@ export function executeGridAsyncAction(
 export function dispatchGridCancelBegin(gridRef: RefObject<GridRef>, requestType: string): void {
     const element: HTMLElement | null | undefined = gridRef?.current?.element;
     element?.dispatchEvent(new CustomEvent('cancelBegin', { detail: { requestType } }));
+}
+
+/**
+ * Converts a flat or stacked column hierarchy into a TreeView data source.
+ * Builds parent/child relationships from the `columns` property and computes
+ * checkbox state (checked/indeterminate) based on visibility.
+ *
+ * @template T - Column data type.
+ * @param {Partial<ColumnProps<T>>[]} columns - Columns to convert.
+ * @param {Map<string, boolean>} visibilityMap - Visibility keyed by `field || uid`.
+ * @returns {ColumnChooserTreeNode[]} TreeView data source.
+ * @private
+ */
+export function convertColumnsToTreeViewDataSource<T>(
+    columns: Partial<ColumnProps<T>>[],
+    visibilityMap: Map<string, boolean>
+): ColumnChooserTreeNode[] {
+    // Reorders can duplicate ancestor group nodes (e.g. the leaf-splicing reorder
+    // splits one group into two instances with the same uid). TreeView identifies
+    // nodes by id, so duplicate uids would collide in its internal node map. Track
+    // uid occurrences and suffix repeats with an instance index to keep ids unique.
+    const uidCounts: Map<string, number> = new Map<string, number>();
+    const buildNode: (column: Partial<ColumnProps<T>>) => ColumnChooserTreeNode | null =
+        (column: Partial<ColumnProps<T>>): ColumnChooserTreeNode | null => {
+            if (column.showInColumnChooser === false) {
+                return null;
+            }
+            const uid: string | undefined = column.uid;
+            if (!uid) {
+                return null;
+            }
+            const childNodes: ColumnChooserTreeNode[] = (column.columns || [])
+                .map(buildNode)
+                .filter((node: ColumnChooserTreeNode | null): node is ColumnChooserTreeNode => node !== null);
+            const hasChildren: boolean = childNodes.length > 0;
+            const isParent: boolean = hasChildren || !column.field;
+            let isChecked: boolean;
+            let isIndeterminate: boolean = false;
+            if (hasChildren) {
+                const checkedCount: number = childNodes.filter((child: ColumnChooserTreeNode) => child.isChecked).length;
+                if (checkedCount === childNodes.length) {
+                    isChecked = true;
+                } else if (checkedCount === 0) {
+                    isChecked = false;
+                } else {
+                    isChecked = true;
+                    isIndeterminate = true;
+                }
+            } else {
+                const key: string = column.field || column.uid;
+                isChecked = visibilityMap.has(key) ? !!visibilityMap.get(key) : true;
+            }
+            const count: number = uidCounts.get(uid) ?? 0;
+            uidCounts.set(uid, count + 1);
+            const node: ColumnChooserTreeNode = {
+                id: count === 0 ? uid : `${uid}__${count}`,
+                text: column.headerText || (column.field || '') || '',
+                field: column.field,
+                isParent,
+                isChecked,
+                isIndeterminate
+            };
+            if (hasChildren) {
+                node.children = childNodes;
+            }
+            return node;
+        };
+    return columns
+        .map(buildNode)
+        .filter((node: ColumnChooserTreeNode | null): node is ColumnChooserTreeNode => node !== null);
+}
+
+/**
+ * Builds the list of selected IDs for the TreeView based on the visibility map.
+ *
+ * @param {ColumnChooserTreeNode[]} nodes - TreeView data source.
+ * @param {Map<string, boolean>} visibilityMap - Current visibility keyed by `field || uid`.
+ * @returns {string[]} Selection IDs for TreeView `selectedIds` prop.
+ * @private
+ */
+export function buildTreeViewSelectedIds(
+    nodes: ColumnChooserTreeNode[],
+    visibilityMap: Map<string, boolean>
+): string[] {
+    const selected: Set<string> = new Set();
+    const isVisible: (node: ColumnChooserTreeNode) => boolean =
+        (node: ColumnChooserTreeNode): boolean => {
+            if (node.children?.length) {
+                return node.children.every(isVisible);
+            }
+            const key: string = node.field || node.id;
+            return visibilityMap.has(key) ? !!visibilityMap.get(key) : true;
+        };
+    // A parent is selected only when every descendant is visible. Selecting a partially
+    // visible parent would make the TreeView's autoCheck re-check its hidden children.
+    const traverse: (list: ColumnChooserTreeNode[]) => void =
+        (list: ColumnChooserTreeNode[]): void => {
+            for (const node of list) {
+                if (node.children?.length) {
+                    traverse(node.children);
+                }
+                if (isVisible(node)) {
+                    selected.add(node.id);
+                }
+            }
+        };
+    traverse(nodes);
+    return Array.from(selected);
+}
+
+/**
+ * Extracts a visibility map from TreeView `selectedIds`.
+ *
+ * @param {ColumnChooserTreeNode[]} nodes - TreeView data source.
+ * @param {(string | number)[]} selectedIds - IDs from `onSelectedChange.selectedIds`.
+ * @returns {Map<string, boolean>} Visibility map keyed by `field || uid`.
+ * @private
+ */
+export function extractVisibilityFromSelectedIds(
+    nodes: ColumnChooserTreeNode[],
+    selectedIds: (string | number)[]
+): Map<string, boolean> {
+    const selected: Set<string> = new Set(selectedIds.map((id: string | number) => String(id)));
+    const visibility: Map<string, boolean> = new Map<string, boolean>();
+    const traverse: (list: ColumnChooserTreeNode[]) => void = (list: ColumnChooserTreeNode[]): void => {
+        for (const node of list) {
+            if (node.children?.length) {
+                traverse(node.children);
+            } else {
+                const key: string = node.field || node.id;
+                visibility.set(key, selected.has(node.id));
+            }
+        }
+    };
+    traverse(nodes);
+    return visibility;
+}
+
+/**
+ * Determines whether the supplied column list contains at least one
+ * stacked (parent) column, i.e. a column with non-empty `columns`.
+ *
+ * @template T - Column data type.
+ * @param {Partial<ColumnProps<T>>[]} columns - Columns to inspect.
+ * @returns {boolean} `true` when any column has child columns.
+ * @private
+ */
+export function hasStackedColumns<T>(columns: Partial<ColumnProps<T>>[]): boolean {
+    for (const column of columns) {
+        if (column.columns?.length) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Flattens a TreeView data source to a list of leaf node identifiers (column fields).
+ *
+ * @param {ColumnChooserTreeNode[]} nodes - TreeView data source to flatten.
+ * @returns {string[]} Leaf field names preserving source order.
+ * @private
+ */
+export function collectLeafFieldsFromTreeNodes(nodes: ColumnChooserTreeNode[]): string[] {
+    const fields: string[] = [];
+    const traverse: (list: ColumnChooserTreeNode[]) => void = (list: ColumnChooserTreeNode[]): void => {
+        for (const node of list) {
+            if (node.children?.length) {
+                traverse(node.children);
+            } else if (node.field) {
+                fields.push(node.field);
+            }
+        }
+    };
+    traverse(nodes);
+    return fields;
 }
 
 /**

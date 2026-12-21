@@ -25,6 +25,18 @@ export const ChartRenderer: React.FC<PieChartComponentProps> = (props: PieChartC
     const { parentElement, chartSeries, chartTooltip, chartTitle } = useContext(ChartContext);
     const exportSourceRef: React.MutableRefObject<ExportSource | undefined> = useContext(ExportSourceContext)!;
     const { locale, dir } = useProviderContext();
+    const seriesCollectionSignature: string = JSON.stringify(chartSeries.map((
+        series: PieChartSeriesProps, index: number
+    ) => ({
+        index,
+        xField: series.xField,
+        yField: series.yField,
+        colorField: series.colorField,
+        radius: series.radius,
+        innerRadius: series.innerRadius,
+        startAngle: series.startAngle,
+        endAngle: series.endAngle
+    })));
     useLayoutEffect(() => {
         if (phase === 'measuring') {
             const border: PieChartBorderProps = { ...defaultChartConfigs.chart.border, ...props.border };
@@ -34,7 +46,7 @@ export const ChartRenderer: React.FC<PieChartComponentProps> = (props: PieChartC
 
             const borderWidth: number = border.width as number;
             const chartConfiguration: Partial<Chart> = createChartLayoutConfig(
-                props, availableSize, borderWidth, margin, parentElement.element, chartTooltip, dir, disableAnimation as boolean);
+                props, availableSize, borderWidth, margin, parentElement.element, chartTooltip, locale, dir, disableAnimation as boolean);
             layoutRef.current = chartConfiguration as Chart;
             calculateVisibleSeries(layoutRef.current, chartSeries);
             processChartSeries(layoutRef.current);
@@ -80,7 +92,8 @@ export const ChartRenderer: React.FC<PieChartComponentProps> = (props: PieChartC
         }
     }, [
         props.border?.width, props?.theme, props.margin?.left, props.margin?.right,
-        props.margin?.top, props.margin?.bottom, locale, dir, props.center, chartSeries[0].xField
+        props.margin?.top, props.margin?.bottom, locale, dir, props.center, props.pointRender, seriesCollectionSignature,
+        props.useGroupingSeparator
     ]);
 
     return phase === 'rendering' && (
@@ -149,13 +162,15 @@ function renderBackground(chart: Chart, chartProps: PieChartComponentProps): JSX
  * @param {Required<PieChartMarginProps>} margin - The required margin values (top, right, bottom, left) around the chart content.
  * @param {HTMLElement} element - The HTML element that hosts the chart.
  * @param {PieChartTooltipProps} chartTooltip - The state of tooltip while rendering.
+ * @param {string} locale - The locale provided by the React Base Provider.
  * @param {string} dir - Text direction (e.g., 'ltr' or 'rtl').
  * @param {boolean} disableAnimation -  Flag for animation.
  * @returns {Partial<Chart>} A partial chart configuration object containing layout, theme, and clipping information.
  */
 function createChartLayoutConfig(
     props: (PieChartComponentProps | Chart), availableSize: PieChartSizeProps,
-    borderWidth: number, margin: Required<PieChartMarginProps>, element: HTMLElement, chartTooltip: PieChartTooltipProps, dir: string,
+    borderWidth: number, margin: Required<PieChartMarginProps>, element: HTMLElement, chartTooltip: PieChartTooltipProps,
+    locale: string, dir: string,
     disableAnimation: boolean
 ): Partial<Chart> {
     const chartConfig: Partial<Chart> = {
@@ -173,7 +188,9 @@ function createChartLayoutConfig(
         theme: props.theme || 'Material',
         themeStyle: getThemeColor(props.theme || 'Material'),
         enableRtl: dir === 'rtl' ? true : false,
+        locale: locale,
         background: props.background,
+        useGroupingSeparator: props.useGroupingSeparator || false,
         clipRect: {
             x: margin.left + borderWidth,
             y: margin.top + borderWidth,
@@ -232,12 +249,9 @@ function cloneSeriesProps(series: SeriesProperties): SeriesProperties {
 export function calculateVisibleSeries(chart: Chart, chartSeries: PieChartSeriesProps[]): void {
     chart.visibleSeries = [];
     for (let i: number = 0, length: number = chartSeries.length; i < length; i++) {
-        if (chart.visibleSeries.length === 0) {
-            const cloned: SeriesProperties = cloneSeriesProps(chartSeries[i as number] as SeriesProperties);
-            chart.visibleSeries.push(cloned);
-            chart.visibleSeries[i as number].index = i;
-            chart.visibleSeries[i as number].chart = chart;
-            break;
-        }
+        const cloned: SeriesProperties = cloneSeriesProps(chartSeries[i as number] as SeriesProperties);
+        cloned.index = i;
+        cloned.chart = chart;
+        chart.visibleSeries.push(cloned);
     }
 }

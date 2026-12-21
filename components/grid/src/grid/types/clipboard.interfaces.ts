@@ -22,14 +22,57 @@ export interface Clipboard {
 
     /**
      * Pastes clipboard data into the grid starting from the active cell.
+     *
+     * @param {string} clipboardText - Clipboard content to paste
+     * @param {number} [anchorRowIndex] - Optional tree anchor for the TreeGrid
+     * context menu's Paste: the right-clicked row's index. When supplied it
+     * takes precedence over the keyboard-focused cell. The flat-grid and
+     * keyboard paste paths never pass it.
      */
-    pasteFromClipboard: (clipboardText: string) => void;
+    pasteFromClipboard: (clipboardText: string, anchorRowIndex?: number) => void;
 
     /**
      * Cuts the currently selected cells or rows: copies to clipboard and clears the selected editable cells.
      * Primary key columns are preserved during cut operations.
      */
     cutToClipboard: () => Promise<void>;
+
+    /**
+     * Copies an entire TreeGrid row to the clipboard as a single TSV row and
+     * records the copied text for a subsequent tree-row paste.
+     *
+     * This is the row-level counterpart of `copyToClipboard`
+     * and is used by the TreeGrid context menu. It does not affect the
+     * flat-grid or keyboard clipboard paths.
+     *
+     * @param {number} rowIndex - Index of the tree row to copy
+     * @returns {Promise<boolean>} True when the row was copied successfully
+     */
+    copyTreeRowToClipboard?: (rowIndex: number) => Promise<boolean>;
+
+    /**
+     * Cuts an entire TreeGrid row: copies the row to the clipboard first and
+     * removes the record from the hierarchical source only after the copy
+     * succeeded. A failed or cancelled copy leaves the source untouched.
+     *
+     * This is the row-level counterpart of `cutToClipboard`
+     * and is used by the TreeGrid context menu. It does not affect the
+     * flat-grid or keyboard clipboard paths.
+     *
+     * @param {number} rowIndex - Index of the tree row to cut
+     * @returns {Promise<boolean>} True when the row was copied and removed
+     */
+    cutTreeRowToClipboard?: (rowIndex: number) => Promise<boolean>;
+
+    /**
+     * Returns the text produced by the most recent tree-row copy or cut.
+     *
+     * The TreeGrid context menu uses it as the paste source, so a copy that
+     * the grid itself performed is not lost to a failed OS clipboard read.
+     *
+     * @returns {string} The last copied text, or an empty string
+     */
+    getLastCopyText?: () => string;
 
     /**
      * Validates a pasted value against the target column type.
@@ -441,6 +484,13 @@ export interface ClipboardModuleOptions<T = unknown> {
 
     /** Map of field names to their corresponding column properties */
     columnMap?: Map<string, ColumnProps<T>>;
+
+    /**
+     * Forward ref to the tree data module. Populated only in tree mode;
+     * enables the tree-aware paste pipeline that inserts pasted records
+     * into the hierarchical source.
+     */
+    treeModuleRef?: RefObject<import('./treeData.interfaces').ITreeDataResult | undefined>;
 }
 
 /**

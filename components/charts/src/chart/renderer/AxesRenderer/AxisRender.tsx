@@ -1,13 +1,14 @@
 import * as React from 'react';
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
-import { useLayout } from '../../layout/LayoutContext';
+import { useLayout, useChartIdGetter } from '../../layout/LayoutContext';
 import { ChartMultiLevelLabelCategoryProps, ChartSeriesProps, Column, Row } from '../../base/interfaces';
 import { drawXAxisLabels, drawYAxisLabels, drawAxisTitle, drawBottomLines, drawMajorGridLines, drawXAxisMinorGridLines, drawXAxisMinorTicks, drawXAxisTickLines, drawYAxisMinorGridLines, drawYAxisMinorTicks, drawYAxisTickLines, measureAxis, renderAxis, drawAxisLine } from './CartesianLayoutRender';
 import { measurePolarRadarAxis, renderPolarVerticalAxisGroup, renderPolarHorizontalAxisGroup } from './PolarRadarLayoutRender';
-import { extend } from '@syncfusion/react-base';
+import { DateFormatOptions, extend, getDateFormat, getDateParser } from '@syncfusion/react-base';
 import { calculateStackValues, pushCategoryData } from '../SeriesRenderer/ProcessData';
 import { useAxisRenderVersion, useClipRectSetter, useRegisterAxesRender, useRegisterAxieOutsideRender } from '../../hooks/useClipRect';
-import { AxisModel, Chart, ChartMultiLevelLabelsProps, ColumnProps, Rect, RowProps, SeriesProperties, VisibleRangeProps } from '../../chart-area/chart-interfaces';
+import { AxisModel, Chart, ChartMultiLevelLabelsProps, ColumnProps, LazyLoadRange, LazyLoadScrollbarState, Rect,
+    RowProps, SeriesProperties, VisibleRangeProps } from '../../chart-area/chart-interfaces';
 import { isSecondaryAxis } from '../LegendRenderer/CommonLegend';
 import { defaultChartConfigs } from '../../base/default-properties';
 import { normalizeScrollbarPosition } from '../Zooming/scrollbarUtils';
@@ -27,6 +28,165 @@ export type ChartAxesProps = {
 
 // cubic easing function for smooth animation
 const ease: (t: number) => number = (t: number) => 1 - Math.pow(1 - t, 3);
+/**
+ * Converts a configured DateTime scrollbar value to a timestamp.
+ *
+ * @param {Date | string | number | null | undefined} value - Configured range value.
+ * @returns {number | null} The timestamp, or null when the value is invalid.
+ * @private
+ */
+function getLazyLoadDateValue(value: Date | string | number | null | undefined): number | null {
+    if (value === null || value === undefined) { return null; }
+    const timestamp: number = value instanceof Date ? value.getTime() : new Date(value).getTime();
+    return Number.isFinite(timestamp) ? timestamp : null;
+}
+/**
+ * Creates an internal lazy-loading range.
+ *
+ * @param {number} minimum - Minimum range value.
+ * @param {number} maximum - Maximum range value.
+ * @returns {LazyLoadRange} The normalized range.
+ * @private
+ */
+function createLazyLoadRange(minimum: number, maximum: number): LazyLoadRange {
+    return { minimum, maximum, delta: maximum - minimum };
+}
+/**
+ * Detects lazy-loading configuration before axis measurement.
+ *
+ * @param {AxisModel} axis - Axis to evaluate.
+ * @returns {void}
+ * @private
+ */
+function prepareLazyLoadAxis(axis: AxisModel): void {
+    const pointsLength: number | null | undefined = axis.scrollbarSettings?.pointsLength;
+    const dateMinimum: number | null = getLazyLoadDateValue(axis.scrollbarSettings?.range?.minimum);
+    const dateMaximum: number | null = getLazyLoadDateValue(axis.scrollbarSettings?.range?.maximum);
+    const hasDateTimeRange: boolean = axis.valueType === 'DateTime' && dateMinimum !== null &&
+        dateMaximum !== null && dateMaximum > dateMinimum;
+    const hasPointsLength: boolean = (axis.valueType === 'Double' || axis.valueType === 'Logarithmic') &&
+        typeof pointsLength === 'number' && Number.isFinite(pointsLength) && pointsLength > 0;
+    axis.isLazyLoad = axis.scrollbarSettings?.enable === true && (hasDateTimeRange || hasPointsLength);
+    if (!axis.isLazyLoad) {
+        axis.lazyLoadScrollbarState = undefined;
+    }
+}
+/**
+ * Creates a stable identity for an axis lazy-loading configuration.
+ *
+ * @param {AxisModel} axis - Axis with lazy-loading settings.
+ * @returns {string | null} The configuration identity, or null when invalid.
+ * @private
+ */
+function getLazyLoadConfigurationKey(axis: AxisModel): string | null {
+    const axisName: string = axis.name as string;
+    const pointsLength: number | null | undefined = axis.scrollbarSettings?.pointsLength;
+    if ((axis.valueType === 'Double' || axis.valueType === 'Logarithmic') &&
+        typeof pointsLength === 'number' && Number.isFinite(pointsLength) && pointsLength > 0) {
+        return `${axisName}|${axis.valueType}|points|${pointsLength}`;
+    }
+    const minimum: number | null = getLazyLoadDateValue(axis.scrollbarSettings?.range?.minimum);
+    const maximum: number | null = getLazyLoadDateValue(axis.scrollbarSettings?.range?.maximum);
+    if (axis.valueType === 'DateTime' && minimum !== null && maximum !== null && maximum > minimum) {
+        return `${axisName}|DateTime|range|${minimum}|${maximum}`;
+    }
+    return null;
+}
+
+/**
+ * Restores cached lazy-loading state before axis measurement.
+ *
+ * @param {AxisModel} axis - Axis whose cached state should be restored.
+ * @param {Map<string, LazyLoadScrollbarState>} stateCache - Cache for lazy-loading scrollbar states.
+ * @returns {void}
+ * @private
+ */
+function restoreCachedLazyLoadState(
+    axis: AxisModel,
+    stateCache: Map<string, LazyLoadScrollbarState>
+): void {
+    if (!axis.isLazyLoad) { return; }
+    const configurationKey: string | null = getLazyLoadConfigurationKey(axis);
+    if (!configurationKey) { return; }
+    const cachedState: LazyLoadScrollbarState | undefined = stateCache.get(configurationKey);
+    if (cachedState) {
+        axis.lazyLoadScrollbarState = cachedState;
+    }
+}
+
+/**
+ * Initializes lazy-loading metadata from the measured loaded-data range.
+ *
+ * @param {AxisModel} axis - Measured lazy-loading axis.
+ * @param {Map<string, LazyLoadScrollbarState>} stateCache - Cache for lazy-loading scrollbar states.
+ * @returns {void}
+ * @private
+ */
+function initializeLazyLoadState(
+    axis: AxisModel,
+    stateCache: Map<string, LazyLoadScrollbarState>
+): void {
+    if (!axis.isLazyLoad) { return; }
+    const configurationKey: string | null = getLazyLoadConfigurationKey(axis);
+    if (!configurationKey) { return; }
+    const axisName: string = axis.name as string;
+    const pointsLength: number | null | undefined = axis.scrollbarSettings?.pointsLength as number;
+    const dateMinimum: number | null = getLazyLoadDateValue(axis.scrollbarSettings?.range?.minimum);
+    const dateMaximum: number | null = getLazyLoadDateValue(axis.scrollbarSettings?.range?.maximum);
+    // Drop any cached state for this axis that no longer matches the current
+    // configuration (e.g. pointsLength changed from 1000 to 500). Without this,
+    // the orphaned entry would stay in the cache forever and could be revived if
+    // the user toggles back to the previous config.
+    const prefix: string = `${axisName}|`;
+    for (const cachedKey of Array.from(stateCache.keys())) {
+        if (cachedKey.startsWith(prefix) && cachedKey !== configurationKey) {
+            stateCache.delete(cachedKey);
+        }
+    }
+    const cachedState: LazyLoadScrollbarState | undefined = stateCache.get(configurationKey);
+    const existingState: LazyLoadScrollbarState | undefined = cachedState ?? axis.lazyLoadScrollbarState;
+    if (cachedState) {
+        axis.lazyLoadScrollbarState = cachedState;
+        return;
+    }
+
+    const isPointsLengthMode: boolean = typeof pointsLength === 'number';
+    let totalRange: LazyLoadRange;
+    if (axis.valueType === 'DateTime' && dateMinimum !== null && dateMaximum !== null) {
+        totalRange = createLazyLoadRange(dateMinimum, dateMaximum);
+    } else if (isPointsLengthMode) {
+        totalRange = createLazyLoadRange(0, pointsLength - 1);
+    } else {
+        return;
+    }
+    const sameTotalRange: boolean = existingState?.totalRange.minimum === totalRange.minimum &&
+        existingState.totalRange.maximum === totalRange.maximum;
+    if (sameTotalRange && existingState) { return; }
+    const loadedRange: LazyLoadRange = createLazyLoadRange(axis.visibleRange.minimum, axis.visibleRange.maximum);
+    const currentMinimum: number = Math.max(totalRange.minimum, loadedRange.minimum);
+    const currentMaximum: number = Math.min(totalRange.maximum, loadedRange.maximum);
+    const currentRange: LazyLoadRange = createLazyLoadRange(
+        currentMinimum,
+        Math.max(currentMinimum, currentMaximum)
+    );
+    const loadedPointCount: number = Math.max(0, axis.maxPointLength ?? 0);
+    const zoomFactor: number = isPointsLengthMode
+        ? Math.min(1, loadedPointCount / pointsLength)
+        : totalRange.delta > 0 ? Math.min(1, currentRange.delta / totalRange.delta) : 1;
+    const zoomPosition: number = isPointsLengthMode ? 0 : totalRange.delta > 0 ? Math.min(
+        1 - zoomFactor,
+        Math.max(0, (currentRange.minimum - totalRange.minimum) / totalRange.delta)
+    ) : 0;
+    const lazyState: LazyLoadScrollbarState = {
+        totalRange,
+        previousRange: { ...currentRange },
+        currentRange,
+        zoomFactor,
+        zoomPosition
+    };
+    axis.lazyLoadScrollbarState = lazyState;
+    stateCache.set(configurationKey, lazyState);
+}
 
 /**
  * A React functional component responsible for rendering chart axes.
@@ -37,7 +197,8 @@ const ease: (t: number) => number = (t: number) => 1 - Math.pow(1 - t, 3);
 export const AxisRenderer: React.FC<ChartAxesProps> = ({ axes }: { axes: AxisModel[] }) => {
     const { layoutRef, phase, setLayoutValue, reportMeasured } = useLayout();
     const chart: Chart = layoutRef.current.chart as Chart;
-    const setClipRect: ((clipRect: Rect) => void) | null = useClipRectSetter();
+    const getChartId: () => string | undefined = useChartIdGetter();
+    const setClipRect: ((clipRect: Rect) => void) | null = useClipRectSetter(getChartId());
     const [axisVisibleRanges, setAxisVisibleRanges] = useState(() => {
         const initial: { [key: string]: VisibleRangeProps } = {};
         chart?.axisCollection?.forEach((axis: AxisModel) => {
@@ -46,8 +207,17 @@ export const AxisRenderer: React.FC<ChartAxesProps> = ({ axes }: { axes: AxisMod
         return initial;
     });
     const axisAnimationRunIdRef: React.RefObject<number> = React.useRef(0);
+    // Stops a running axis range animation when the chart is removed: each animation step updates the state of
+    // this component, and a state update for an unmounted component stays queued in React.
+    useLayoutEffect(() => {
+        return () => {
+            axisAnimationRunIdRef.current++;
+        };
+    }, []);
+    const lazyLoadStateRef: React.RefObject<Map<string, LazyLoadScrollbarState>> = React.useRef<Map<string
+    , LazyLoadScrollbarState>>(new Map());
 
-    const axisInfo: { version: number; id: string } = useAxisRenderVersion();
+    const axisInfo: { version: number; id: string } = useAxisRenderVersion(getChartId);
     // Animate from old axis range to new axis range;
     const animateYAxis: (axes: AxisModel[]) => void = useCallback((axes: AxisModel[]) => {
         const currentRunId: number = ++axisAnimationRunIdRef.current;
@@ -113,6 +283,10 @@ export const AxisRenderer: React.FC<ChartAxesProps> = ({ axes }: { axes: AxisMod
     useLayoutEffect(() => {
         if (phase === 'measuring') {
             const chart: Chart = layoutRef.current.chart as Chart;
+            chart.axisCollection.forEach(prepareLazyLoadAxis);
+            chart.axisCollection.forEach((axis: AxisModel) =>
+                restoreCachedLazyLoadState(axis, lazyLoadStateRef.current)
+            );
             measure(chart, chart.axisCollection);
             calculateStackValues(chart);
             if (chart.chartAreaType === 'PolarRadar') {
@@ -121,6 +295,9 @@ export const AxisRenderer: React.FC<ChartAxesProps> = ({ axes }: { axes: AxisMod
                 measureAxis(chart.clipRect, chart);
             }
             chart.clipRect = chart.chartAxislayout.seriesClipRect;
+            chart.axisCollection.forEach((axis: AxisModel) =>
+                initializeLazyLoadState(axis, lazyLoadStateRef.current)
+            );
             renderAxis(chart);
             setLayoutValue('ChartAxis', {});
             reportMeasured('ChartAxis');
@@ -146,7 +323,6 @@ export const AxisRenderer: React.FC<ChartAxesProps> = ({ axes }: { axes: AxisMod
         if (!chart) {
             return;
         }
-        // Recompute axis collection
         chart.axisCollection = !chart.delayRedraw || isLegendClicked ? chart.axisCollection : calculateVisibleAxis(
             chart.requireInvertedAxis,
             axes,
@@ -166,9 +342,12 @@ export const AxisRenderer: React.FC<ChartAxesProps> = ({ axes }: { axes: AxisMod
                 ...(runtimeAxis.scrollbarSettings ?? {}),
                 ...(propAxis.scrollbarSettings ?? {})
             };
-            const scrollbarEnabled: boolean = chart.zoomSettings?.enableScrollbar === true &&
-                runtimeAxis.scrollbarSettings?.enable !== false &&
+            prepareLazyLoadAxis(runtimeAxis);
+            restoreCachedLazyLoadState(runtimeAxis, lazyLoadStateRef.current);
+            const isZoomScrollbar: boolean = chart.zoomSettings?.enableScrollbar === true &&
                 ((runtimeAxis.zoomFactor as number) < 1 || (runtimeAxis.zoomPosition as number) > 0);
+            const scrollbarEnabled: boolean = runtimeAxis.scrollbarSettings?.enable !== false &&
+                (runtimeAxis.isLazyLoad === true || isZoomScrollbar);
             runtimeAxis.scrollbarThickness = scrollbarEnabled ? (runtimeAxis.scrollbarSettings?.thickness ??
                 runtimeAxis.scrollbarThickness) : 0;
         }
@@ -195,6 +374,9 @@ export const AxisRenderer: React.FC<ChartAxesProps> = ({ axes }: { axes: AxisMod
             measureAxis(chart.chartAreaRect, chart);
         }
         chart.clipRect = chart.chartAxislayout.seriesClipRect;
+        chart.axisCollection.forEach((axis: AxisModel) =>
+            initializeLazyLoadState(axis, lazyLoadStateRef.current)
+        );
         renderAxis(chart);
         animateYAxis(chart.axisCollection);
         if (setClipRect) {
@@ -256,6 +438,9 @@ export const AxisRenderer: React.FC<ChartAxesProps> = ({ axes }: { axes: AxisMod
             axis.startAngle,
             axis.crosshairTooltip,
             axis.scrollbarSettings?.enable,
+            axis.scrollbarSettings?.pointsLength,
+            axis.scrollbarSettings?.range?.minimum,
+            axis.scrollbarSettings?.range?.maximum,
             axis.scrollbarSettings?.thickness,
             axis.scrollbarSettings?.thumbColor,
             axis.scrollbarSettings?.thumbRadius,
@@ -366,8 +551,8 @@ export const AxisRenderer: React.FC<ChartAxesProps> = ({ axes }: { axes: AxisMod
                     }
                 }
                 if (axis.labelStyle.position === 'Inside' || axis.tickPosition === 'Inside') {
-                    const triggerSeriesRender: () => void = useRegisterAxieOutsideRender();
-                    triggerSeriesRender();
+                    const triggerSeriesRender: (chartId?: string) => void = useRegisterAxieOutsideRender();
+                    triggerSeriesRender(chart.element.id);
                 }
                 return (
                     <g
@@ -578,9 +763,12 @@ export function measure(chart: Chart, axes: AxisModel[]): void {
             chart.columns[actualIndex as number] = column;
         }
         axis.isRTLEnabled = chart.enableRtl || false;
-        const scrollbarEnabled: boolean = chart.zoomSettings.enableScrollbar === true && axis.scrollbarSettings?.enable !== false &&
+        const isZoomScrollbar: boolean = chart.zoomSettings.enableScrollbar === true &&
             ((axis.zoomFactor as number) < 1 || (axis.zoomPosition as number) > 0);
-        axis.scrollbarThickness = scrollbarEnabled ? axis.scrollbarSettings?.thickness ?? defaultChartConfigs.ChartScrollBar.thickness : 0;
+        const scrollbarEnabled: boolean = axis.scrollbarSettings?.enable !== false &&
+            (axis.isLazyLoad === true || isZoomScrollbar);
+        axis.scrollbarThickness = scrollbarEnabled ?
+            axis.scrollbarSettings?.thickness ?? defaultChartConfigs.ChartScrollBar.thickness : 0;
         setIsInversedAndOpposedPosition(axis);
     }
 }
@@ -665,22 +853,56 @@ function pushAxis(definition: RowProps | ColumnProps, axis: AxisModel): void {
  * @private
  */
 export function refreshAxisLabel(series: SeriesProperties): void {
-    if (!series.xAxis || (series.xAxis.valueType !== 'Category')) {
+    if (!series.xAxis || (series.xAxis.valueType !== 'Category' &&
+        series.xAxis.valueType !== 'DateTimeCategory')) {
         return;
     }
+    const isDateTimeCategory: boolean = series.xAxis.valueType === 'DateTimeCategory';
+    const dateFormatOptions: DateFormatOptions = { skeleton: 'full', type: 'dateTime' };
+    const dateParser: Function = getDateParser(dateFormatOptions);
+    const dateFormatter: Function = getDateFormat(dateFormatOptions);
     series.xAxis.labels = [];
     series.xAxis.indexLabels = {};
 
-    for (const item of series.xAxis.series) {
+    const axis: AxisModel = series.xAxis;
+    for (const item of axis.series) {
         if (item.visible && item.category !== 'TrendLine' && item.category !== 'Indicator') {
             item.xMin = Infinity;
             item.xMax = -Infinity;
 
             if (item.points) {
                 for (const point of item.points) {
-                    pushCategoryData(point, point.x as string, item, point.index);
+                    const pointX: string = isDateTimeCategory ?
+                        Date.parse(dateParser(dateFormatter(point.x))).toString() : point.x as string;
+                    pushCategoryData(point, pointX, item, point.index);
                     item.xMin = Math.min(item.xMin, point.xValue as number);
                     item.xMax = Math.max(item.xMax, point.xValue as number);
+                }
+            }
+        }
+    }
+    if (isDateTimeCategory && !axis.indexed) {
+        const categoryLabels: string[] = [...axis.labels];
+        axis.labels.sort((first: string, second: string) => Number(first) - Number(second));
+        axis.indexLabels = {};
+        const categoryIndexes: Map<string, number> = new Map<string, number>();
+        axis.labels.forEach((label: string, index: number) => {
+            categoryIndexes.set(label, index);
+            Object.defineProperty(axis.indexLabels, label, {
+                configurable: true,
+                enumerable: true,
+                value: index,
+                writable: true
+            });
+        });
+        for (const item of axis.series) {
+            if (item.visible && item.category !== 'TrendLine' && item.category !== 'Indicator') {
+                for (const point of item.points ?? []) {
+                    const categoryLabel: string = categoryLabels[point.xValue as number];
+                    const categoryIndex: number | undefined = categoryIndexes.get(categoryLabel);
+                    if (categoryIndex !== undefined) {
+                        point.xValue = categoryIndex;
+                    }
                 }
             }
         }

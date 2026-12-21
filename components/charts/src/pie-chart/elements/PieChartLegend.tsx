@@ -22,7 +22,10 @@ export const PieChartLegend: React.FC<PieChartLegendProps> = (props: PieChartLeg
         props.margin, props.containerPadding, props.shapePadding, props.background, props.opacity,
         props.toggleVisibility, props.title, props.titleStyle,
         props.maxTitleWidth, props.maxLabelWidth, props.enablePages,
-        props.inversed, props.reverse, props.fixedWidth, props.accessibility, props.titleAlign, props.shape, props.imageUrl
+        props.inversed, props.reverse, props.fixedWidth, props.accessibility, props.titleAlign
+        , props.shape, props.imageUrl, props.keyField,
+        props.inversed, props.reverse, props.fixedWidth, props.layout, props.maximumColumns,
+        props.accessibility, props.titleAlign, props.shape, props.imageUrl
     ]);
 
     // Only update context when legendConfig changes

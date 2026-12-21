@@ -3,7 +3,7 @@ import { TooltipRefHandle } from '@syncfusion/react-svg-tooltip';
 import { useData } from '../renderer/series-renderer/ProcessData';
 import { ThemeStyle } from '../utils/theme';
 import { PieLabelPosition, PieLegendShape, PieSelectionPattern } from './enum';
-import { PieChartFontProps, PieChartLocationProps, PieChartSizeProps, PieChartComponentProps, PieChartSeriesProps, PieChartLegendProps, PieChartBorderProps, PieChartTooltipFormatterProps, PieChartDataIndexProps, PieChartSelectionProps, PieChartHighlightProps } from './interfaces';
+import { PieChartFontProps, PieChartLocationProps, PieChartSizeProps, PieChartComponentProps, PieChartSeriesProps, PieChartLegendProps, PieChartBorderProps, PieChartTooltipFormatterProps, PieChartDataIndexProps, PieChartSelectionProps, PieChartHighlightProps, PieChartLinearGradientProps, PieChartRadialGradientProps, PieChartGradientColorStopProps } from './interfaces';
 import { PieChartTooltipProps } from './interfaces';
 
 /**
@@ -13,6 +13,8 @@ import { PieChartTooltipProps } from './interfaces';
  */
 export interface Chart extends PieChartComponentProps {
 
+    /** Locale inherited from the React Base Provider. */
+    locale?: string;
 
     /** Indicates whether the chart has been updated; can be a boolean or an array of strings. */
     updated: boolean | string[];
@@ -222,6 +224,22 @@ export interface CenterLabelOptionsProps {
 }
 
 /**
+ * Stores the resolved geometry for an individual Pie series.
+ *
+ * @private
+ */
+export interface ResolvedPieSeriesGeometry {
+    center: PieChartLocationProps;
+    outerRadius: number;
+    innerRadius: number;
+    labelRadius: number;
+    startAngle: number;
+    totalAngle: number;
+    explodeDistance: number;
+    ringIndex: number;
+}
+
+/**
  * Represents the properties for a circular chart series, extending the base series configuration.
  *
  * @private
@@ -234,6 +252,9 @@ export interface SeriesProperties extends PieChartSeriesProps {
      * @private
      */
     index: number;
+
+    /** Resolved center and radius values for this series. */
+    resolvedGeometry?: ResolvedPieSeriesGeometry;
 
     /**
      * Contains the data processing logic and state for this series.
@@ -292,6 +313,32 @@ export interface SeriesProperties extends PieChartSeriesProps {
      */
     elementOptions: PathElementOption[];
 
+    /**
+     * Normalized linear or radial gradient properties authored through
+     * `PieChartLinearGradient` / `PieChartRadialGradient`. `undefined` when
+     * the series does not carry a gradient.
+     */
+    gradientProps?: PieChartLinearGradientProps | PieChartRadialGradientProps;
+
+    /**
+     * Normalized gradient color stops, sorted by ascending offset with
+     * duplicate offsets resolved using last-in-wins semantics.
+     */
+    gradientStops?: PieChartGradientColorStopProps[];
+
+    /**
+     * `'linear'` for a `PieChartLinearGradient` host, `'radial'` for a
+     * `PieChartRadialGradient` host. Determined from component identity.
+     */
+    gradientKind?: 'linear' | 'radial';
+
+    /**
+     * Cached `url(#…)` paint reference derived from `gradientKind` and the
+     * chart-scoped gradient ID. Undefined when the series has no valid
+     * gradient.
+     */
+    gradientFill?: string;
+
     /** Collection of points positioned on the right side of the chart. */
     rightSidePoints: Points[];
 
@@ -311,6 +358,11 @@ export interface SeriesProperties extends PieChartSeriesProps {
  * @private
  */
 export interface Points {
+
+    /**
+     * The original data item used to create the point.
+     */
+    data?: Object;
 
     /**
      * The x-value of the pie point.
@@ -492,6 +544,36 @@ export interface Points {
      *
      */
     pattern?: PieSelectionPattern;
+
+    /**
+     * Normalized linear or radial gradient properties resolved from the
+     * `pointRender` callback's `linearGradient` / `radialGradient` output.
+     * `undefined` when the point does not carry a valid gradient of its
+     * own, in which case rendering falls back to the series gradient (if
+     * any) or the point's resolved solid color.
+     */
+    gradientProps?: PieChartLinearGradientProps | PieChartRadialGradientProps;
+
+    /**
+     * Normalized point-level gradient color stops, sorted by ascending
+     * offset with duplicate offsets resolved using last-in-wins semantics.
+     * Populated only alongside a valid `gradientProps` / `gradientKind`.
+     */
+    gradientStops?: PieChartGradientColorStopProps[];
+
+    /**
+     * `'linear'` when a valid `linearGradient` was resolved for this point,
+     * `'radial'` when a valid `radialGradient` was resolved instead.
+     * `undefined` when the point has no valid gradient of its own.
+     */
+    gradientKind?: 'linear' | 'radial';
+
+    /**
+     * Cached `url(#…)` paint reference derived from `gradientKind` and a
+     * chart-and-series-scoped gradient ID unique to this point. Undefined
+     * when the point has no valid gradient of its own.
+     */
+    gradientFill?: string;
 }
 
 /**
@@ -1012,6 +1094,16 @@ export interface PathOptions {
 }
 
 /**
+ * Identifies a point represented by a Pie legend item.
+ *
+ * @private
+ */
+export interface PieLegendPointTarget {
+    seriesIndex: number;
+    pointIndex: number;
+}
+
+/**
  * Interface for legend options that define the appearance and behavior of individual legend items.
  *
  * @interface LegendOptions
@@ -1042,6 +1134,10 @@ export interface LegendOptions {
     pointIndex?: number;
     /** Zero-based index of the series this legend item represents in the chart. */
     seriesIndex?: number;
+    /** Points represented by a grouped legend item. */
+    targets?: PieLegendPointTarget[];
+    /** Value used to group equivalent legend items across Pie series. */
+    mappingKeyValue?: Object;
     /** Array of text segments for handling multi-line or wrapped legend labels. */
     textCollection?: string[];
     /** SVG dash pattern definition for line series representations (e.g., "5,2"). */
@@ -1052,6 +1148,14 @@ export interface LegendOptions {
     markerOption?: PathOptions;
     /** Detailed rendering options for the legend text. */
     textOption?: TextOption;
+    /** Indicates whether the SVG text label should be visible for this legend item. */
+    showText?: boolean;
+    /** Sanitized HTML content generated from a legend label template or formatter. */
+    templateHtml?: string;
+    /** Measured dimensions for the HTML-based legend label template. */
+    templateSize?: PieChartSizeProps;
+    /** Indicates whether the legend label is rendered using HTML template content. */
+    isLegendLabelTemplate?: boolean;
 }
 
 /**
@@ -1175,4 +1279,30 @@ export interface PieBaseSelection extends PieChartSelectionProps {
 
     /** True if legend toggling is enabled for selection. */
     isLegendToggle?: boolean;
+}
+
+/**
+ * Defines the angular range for an arc segment, typically used in pie or radial charts.
+ *
+ * @private
+ */
+export interface ArcAngle {
+    start: number;
+    end: number;
+}
+
+
+
+/**
+ * Per-series render collection used by the unified renderer to drive a single
+ * JSX loop over every visible Pie/Donut series.
+ *
+ * @private
+ */
+export interface PieSeriesRenderData {
+    series: SeriesProperties;
+    geometry: ResolvedPieSeriesGeometry;
+    options: PathElementOption[];
+    connectorPaths: string[];
+    progress?: number;
 }

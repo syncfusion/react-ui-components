@@ -1,4 +1,4 @@
-import { useRef, useEffect, useState, forwardRef, useImperativeHandle, useCallback, useMemo, RefObject, ForwardRefExoticComponent, RefAttributes, Ref, CSSProperties, memo, InputHTMLAttributes } from 'react';
+import { useRef, useEffect, useLayoutEffect, useState, forwardRef, useImperativeHandle, useCallback, useMemo, RefObject, ForwardRefExoticComponent, RefAttributes, Ref, CSSProperties, memo, InputHTMLAttributes } from 'react';
 import { calculatePosition, applyPosition } from '../common/popup-positioning';
 import { AnimationOptions, IAnimation, preRender, useProviderContext } from '@syncfusion/react-base';
 import { Animation } from '@syncfusion/react-base';
@@ -268,6 +268,11 @@ export const Popup: ForwardRefExoticComponent<IPopupProps & RefAttributes<IPopup
         const resizeObserverRef: RefObject<ResizeObserver | null> = useRef<ResizeObserver | null>(null);
         const fixedParent: RefObject<boolean> = useRef<boolean>(false);
         const targetInvisibleRef: RefObject<boolean> = useRef<boolean>(false);
+        const styleRef: RefObject<typeof style> = useRef(style);
+
+        useLayoutEffect(() => {
+            styleRef.current = style;
+        });
 
         useImperativeHandle(
             ref,
@@ -387,8 +392,10 @@ export const Popup: ForwardRefExoticComponent<IPopupProps & RefAttributes<IPopup
 
             let pos: EleOffsetPosition = EMPTY_POSITION;
 
-            if (style?.top !== undefined && style?.top !== null && style?.left !== null && style?.left !== undefined) {
-                pos = { left: style.left, top: style.top };
+            const latestStyle: typeof style = styleRef.current;
+            if (latestStyle?.top !== undefined && latestStyle?.top !== null
+                && latestStyle?.left !== null && latestStyle?.left !== undefined) {
+                pos = { left: latestStyle.left, top: latestStyle.top };
             } else if (relateToElement) {
                 const display: string = element.style.display;
                 element.style.display = '';
@@ -613,5 +620,3 @@ export const Popup: ForwardRefExoticComponent<IPopupProps & RefAttributes<IPopup
     });
 
 export default memo(Popup);
-
-

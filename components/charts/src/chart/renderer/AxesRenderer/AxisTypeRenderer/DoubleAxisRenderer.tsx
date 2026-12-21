@@ -3,7 +3,7 @@ import { ChartRangePadding } from '../../../base/enum';
 import { getActualDesiredIntervalsCount, getMinPointsDelta, lineBreakLabelTrim, logBase, setRange, useTextTrim, withIn } from '../../../utils/helper';
 import { calculateVisibleRangeOnZooming, getMaxLabelWidth } from './AxisUtils';
 import { AxisLabelContentFunction, AxisTextStyle } from '../../../chart-axis/base';
-import { AxisModel, Chart, DoubleRangeType, SeriesProperties, ChartSizeProps, TextStyleModel } from '../../../chart-area/chart-interfaces';
+import { AxisModel, Chart, DoubleRangeType, LazyLoadRange, SeriesProperties, ChartSizeProps, TextStyleModel } from '../../../chart-area/chart-interfaces';
 import { createAxisLabelTemplateElement, isHtmlElement, resolveAxisLabelTemplate } from './AxisLabelTemplateHelper';
 
 let isColumn: number = 0;
@@ -445,21 +445,29 @@ function findNormal(axis: AxisModel, start: number, end: number, interval: numbe
  * @private
  */
 export function calculateVisibleRange(axis: AxisModel, size: ChartSizeProps): void {
+    const lazyRange: LazyLoadRange | undefined = axis.isLazyLoad
+        ? axis.lazyLoadScrollbarState?.currentRange : undefined;
+    const minimum: number = lazyRange?.minimum ?? axis.actualRange.minimum;
+    const maximum: number = lazyRange?.maximum ?? axis.actualRange.maximum;
+    const delta: number = maximum - minimum;
     axis.visibleRange = {
-        maximum: axis.actualRange.maximum, minimum: axis.actualRange.minimum,
-        delta: axis.actualRange.delta, interval: axis.actualRange.interval
+        maximum,
+        minimum,
+        delta,
+        interval: lazyRange && delta > 0
+            ? calculateNumericNiceInterval(axis, delta, size)
+            : axis.actualRange.interval
     };
 
     // if (chart.chartAreaType === 'Cartesian') {
     //const isLazyLoad = isNullOrUndefined(axis.zoomingScrollBar) ? false : axis.zoomingScrollBar.isLazyLoad;
-    if ((axis.zoomFactor as number) < 1 || (axis.zoomPosition as number) > 0) {
+    if (!axis.isLazyLoad && ((axis.zoomFactor as number) < 1 || (axis.zoomPosition as number) > 0)) {
         calculateVisibleRangeOnZooming(axis);
         axis.visibleRange.interval = calculateNumericNiceInterval(axis, axis.doubleRange.delta, size);
     }
     //}
-
     const rangeDifference: number = (axis.visibleRange.maximum - axis.visibleRange.minimum) % axis.visibleRange.interval;
-    if (rangeDifference !== 0 && !isNaN(rangeDifference) && axis.valueType === 'Double' &&
+    if (!axis.isLazyLoad && rangeDifference !== 0 && !isNaN(rangeDifference) && axis.valueType === 'Double' &&
         axis.orientation === 'Vertical' && axis.rangePadding === 'Auto') {
         let duplicateTempInterval: number = Infinity;
         let tempInterval: number = axis.visibleRange.minimum;
@@ -516,7 +524,7 @@ function calculateVisibleLabels(axis: AxisModel, chart: Chart): void {
     }
     const option: NumberFormatOptions = {
         locale: axis.chart.locale,
-        useGrouping: false,
+        useGrouping: axis.chart.useGroupingSeparator || false,
         format: isCustom ? '' : format
     };
     axis.format = getNumberFormat(option);

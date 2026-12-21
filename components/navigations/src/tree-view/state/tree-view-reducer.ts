@@ -125,6 +125,35 @@ export const syncAncestors: (startId: TreeNodeId, nodeMap: TreeNodeMap,
         return next;
     };
 
+export const isAncestorOf: (candidateId: TreeNodeId, descendantId: TreeNodeId, nodeMap: TreeNodeMap) => boolean =
+    (candidateId: TreeNodeId, descendantId: TreeNodeId, nodeMap: TreeNodeMap): boolean => {
+        if (candidateId === descendantId) { return true; }
+        let cursor: TreeNodeId | null = nodeMap.get(descendantId)?.parentId ?? null;
+        while (cursor !== null) {
+            if (cursor === candidateId) { return true; }
+            if (cursor === descendantId) { return false; } // defensive cycle guard
+            cursor = nodeMap.get(cursor)?.parentId ?? null;
+        }
+        return false;
+    };
+
+export const collectDescendantsSet: (id: TreeNodeId, childIndex: ChildIndexMap) => Set<TreeNodeId> =
+    (id: TreeNodeId, childIndex: ChildIndexMap): Set<TreeNodeId> => {
+        const out: Set<TreeNodeId> = new Set<TreeNodeId>([id]);
+        const walk: (cursor: TreeNodeId) => void = (cursor: TreeNodeId): void => {
+            const kids: ReadonlyArray<TreeNodeId> | undefined = childIndex.get(cursor);
+            if (!kids) { return; }
+            for (let i: number = 0; i < kids.length; i++) {
+                const k: TreeNodeId | undefined = kids[i as number];
+                if (k === undefined || out.has(k)) { continue; }
+                out.add(k);
+                walk(k);
+            }
+        };
+        walk(id);
+        return out;
+    };
+
 export const treeViewReducer: (state: TreeViewState, action: TreeViewAction, nodeMap: TreeNodeMap,
     childIndex: ChildIndexMap, autoCheck?: boolean, checkDisabledChildren?: boolean) => TreeViewState =
     (state: TreeViewState, action: TreeViewAction, nodeMap: TreeNodeMap, childIndex: ChildIndexMap,
@@ -283,6 +312,42 @@ export const treeViewReducer: (state: TreeViewState, action: TreeViewAction, nod
             const next: Set<TreeNodeId> = new Set(state.loadingChildIds);
             next.delete(action.id);
             return { ...state, loadingChildIds: next };
+        }
+        case 'BEGIN_DRAG': {
+            if (action.ids.length === 0) {
+                return { ...state, draggingIds: new Set(), dropTarget: null };
+            }
+            return { ...state, draggingIds: new Set(action.ids), dropTarget: null };
+        }
+        case 'UPDATE_DROP_TARGET': {
+            return { ...state, dropTarget: action.target };
+        }
+        case 'END_DRAG': {
+            if (state.draggingIds.size === 0 && state.dropTarget === null) { return state; }
+            return { ...state, draggingIds: new Set(), dropTarget: null };
+        }
+        case 'MOVE_NODES': {
+            if (action.ids.length === 0) { return state; }
+            const targetNode: NormalizedTreeNode | undefined = nodeMap.get(action.targetId);
+            if (!targetNode) { return state; }
+            if (action.position !== 'before' && action.position !== 'after' && action.position !== 'child') {
+                return state;
+            }
+            for (let i: number = 0; i < action.ids.length; i++) {
+                const id: TreeNodeId | undefined = action.ids[i as number];
+                if (id === undefined) { continue; }
+                if (isAncestorOf(id, action.targetId, nodeMap)) { return state; }
+            }
+            const nextExpanded: Set<TreeNodeId> = new Set(state.expandedIds);
+            if (action.position === 'child') {
+                nextExpanded.add(action.targetId);
+            }
+            return {
+                ...state,
+                draggingIds: new Set(),
+                dropTarget: null,
+                expandedIds: nextExpanded
+            };
         }
         default: {
             return state;

@@ -61,6 +61,10 @@ export const SchedulerTooltip: React.FC<SchedulerTooltipProps> = ({
         }
 
         const guid: string = appointmentEl?.getAttribute('data-guid');
+        // The Year view marker is an .sf-appointment without an event behind it.
+        if (!guid) {
+            return null;
+        }
         const record: EventModel = EventService.getEventByGuid(eventsDataRef.current, guid);
 
         // Allow host to cancel tooltip open
@@ -115,13 +119,13 @@ export const SchedulerTooltip: React.FC<SchedulerTooltipProps> = ({
         <Tooltip
             className={CSS_CLASSES.SCHEDULER_TOOLTIP}
             open={isTooltipOpen}
-            onOpen={() => setIsTooltipOpen(true)}
-            onClose={() => setIsTooltipOpen(false)}
-            onFilterTarget={onFilterTarget}
             arrow={arrow ?? false}
             content={<>{content}</>}
             container={containerRef}
             {...props}
+            onOpen={() => setIsTooltipOpen(true)}
+            onClose={() => setIsTooltipOpen(false)}
+            onFilterTarget={onFilterTarget}
             closeDelay={100}>
             {children}
         </Tooltip>

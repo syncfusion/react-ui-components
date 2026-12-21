@@ -1,6 +1,6 @@
 {
   "name": "@syncfusion/react-inputs",
-  "version": "34.1.29",
+  "version": "36.1.28",
   "description": "Syncfusion React Input package is a feature-rich collection of UI components, including Textbox, Textarea, Numeric-textbox and Form, designed to capture user input in React applications.",
   "author": "Syncfusion Inc.",
   "license": "SEE LICENSE IN license",
@@ -41,11 +41,11 @@
   "module": "./index.js",
   "readme": "README.md",
   "dependencies": {
-    "@syncfusion/react-base": "~34.1.29",
-    "@syncfusion/react-buttons": "~34.1.29",
-    "@syncfusion/react-icons": "~34.1.29",
-    "@syncfusion/react-popups": "~34.1.29",
-    "@syncfusion/react-splitbuttons": "~34.1.29"
+    "@syncfusion/react-base": "~36.1.28",
+    "@syncfusion/react-buttons": "~36.1.28",
+    "@syncfusion/react-icons": "~36.1.28",
+    "@syncfusion/react-popups": "~36.1.28",
+    "@syncfusion/react-splitbuttons": "~36.1.28"
   },
   "devDependencies": {
     "gulp": "4.0.2",

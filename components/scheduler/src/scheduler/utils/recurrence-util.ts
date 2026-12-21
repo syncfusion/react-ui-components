@@ -2,7 +2,7 @@ import { getRecurrenceDates, getRecurrenceStringFromDate } from '../../../recurr
 import { extend } from '@syncfusion/react-base';
 import { EventModel } from '../types/scheduler-types';
 import { CrudAction } from '../types/enums';
-import { getRecurrenceMaxId } from './event-base';
+import { EventService } from '../services/EventService';
 import { DateService } from '../services/DateService';
 
 /**
@@ -110,14 +110,12 @@ export function getMergedRecurrenceRule(
  *
  * @param {EventModel} originalEvent - The occurrence being edited
  * @param {EventModel} parentEvent - New event data (startTime, endTime, subject, etc.)
- * @param {EventModel[]} eventsData - Original events datasource for ID generation
  * @returns {Object} - { updatedParent, newFollowingParent, changedOccurrence }
  * @private
  */
 export function editFollowingEvents(
     originalEvent: EventModel,
-    parentEvent: EventModel,
-    eventsData: EventModel[]
+    parentEvent: EventModel
 ): { updatedParent: EventModel; originalEvent: EventModel; changedOccurrence: EventModel | undefined; } {
     if (!parentEvent || !parentEvent.recurrenceRule) {
         return { updatedParent: {} as EventModel, originalEvent: originalEvent, changedOccurrence: undefined };
@@ -158,7 +156,7 @@ export function editFollowingEvents(
             recurrenceException: parentEvent.recurrenceException
         };
     }
-    originalEvent.id = getRecurrenceMaxId(eventsData) + 1;
+    originalEvent.id = EventService.generateEventGuid();
     if (isValidFollowingTime(originalEvent.startTime, parentEvent.startTime)) {
         originalEvent.followingId = parentEvent.id;
     } else if (parentEvent.followingId) {

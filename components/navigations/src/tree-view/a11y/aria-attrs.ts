@@ -48,5 +48,11 @@ export const buildAriaAttributes: (node: NormalizedTreeNode, state: TreeViewStat
     }
     attrs.tabIndex = context.isFocusable ? 0 : -1;
 
+    if (state.dropTarget) {
+        attrs['aria-dropeffect'] = state.dropTarget.id === node.id && state.dropTarget.position === 'invalid' ? 'none' : 'move';
+    } else if (state.draggingIds && state.draggingIds.size > 0) {
+        attrs['aria-dropeffect'] = 'none';
+    }
+
     return attrs;
 };

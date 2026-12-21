@@ -5,6 +5,38 @@ import { useTabsContext } from '../tabs-context';
 /**
  * Specifies the props for the optional `<TabIndicator>` sub-component.
  *
+ * ```tsx
+ * import { Tabs, TabList, Tab, TabIndicator, TabPanels, TabPanel } from '@syncfusion/react-navigations';
+ *
+ * const indicatorItems = [
+ *   { value: 'profile', title: 'Profile', content: 'Profile content' },
+ *   { value: 'settings', title: 'Settings', content: 'Settings content' },
+ *   { value: 'notifications', title: 'Notifications', content: 'Notifications content' }
+ * ];
+ *
+ * export default function App() {
+ *   return (
+ *     <Tabs defaultValue="profile">
+ *       <TabList>
+ *         {indicatorItems.map((item) => (
+ *           <Tab key={item.value} value={item.value}>
+ *             {item.title}
+ *           </Tab>
+ *         ))}
+ *         <TabIndicator />
+ *       </TabList>
+ *       <TabPanels>
+ *         {indicatorItems.map((item) => (
+ *           <TabPanel key={item.value} value={item.value}>
+ *             <p>{item.content}</p>
+ *           </TabPanel>
+ *         ))}
+ *       </TabPanels>
+ *     </Tabs>
+ *   );
+ * }
+ * ```
+ *
  * @public
  */
 export interface TabIndicatorProps {

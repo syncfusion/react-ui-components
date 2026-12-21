@@ -214,7 +214,7 @@ export interface ContextMenuOpenEvent<T = unknown> {
  * @type {string}
  * @default -
  */
-export type ContextMenuParentItem = 'Select' | 'PinRow' | 'PinColumn' | 'Chart' | 'BarChart' | 'ColumnChart' | 'LineChart' | 'AreaChart';
+export type ContextMenuParentItem = 'Select' | 'PinRow' | 'PinColumn' | 'Chart' | 'BarChart' | 'ColumnChart' | 'LineChart' | 'AreaChart' | 'Export';
 
 /**
  * @private

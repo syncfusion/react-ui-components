@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useRef, RefObject, useCallback, JSX, isValidElement, memo, createElement, useMemo, RefAttributes, ForwardRefExoticComponent } from 'react';
+import { forwardRef, useImperativeHandle, useRef, RefObject, useCallback, JSX, isValidElement, memo, createElement, useMemo, useState, useEffect, RefAttributes, ForwardRefExoticComponent } from 'react';
 import { ActionType, EditType } from '../../types/enum';
 import { ValueType } from '../../types/interfaces';
 import { FocusedCellInfo, IFocusMatrix } from '../../types/focus.interfaces';
@@ -13,7 +13,7 @@ import { DropDownList, IDropDownList, DropDownListProps, ChangeEvent as DDLChang
 import { useGridComputedProvider, useGridMutableProvider } from '../../contexts/GridProviders';
 import { getCustomDateFormat } from '../../utils/utils';
 import { getNumberPattern } from '@syncfusion/react-base/src/internationalization';
-import { Position } from '@syncfusion/react-base/src/enums';
+import { Position, Variant } from '@syncfusion/react-base/src/enums';
 import { DataManager, DataResult, DataUtil, Predicate, Query } from '@syncfusion/react-data';
 
 // CSS class constants
@@ -23,6 +23,7 @@ const CSS_FOCUS_CLASS: string = 'sf-focus';
 const CSS_CHECKBOX_WRAPPER: string = 'sf-checkbox-wrapper';
 const GRID_EDIT_PREFIX: string = 'grid-edit-';
 const ADAPTOR_URL: string = 'UrlAdaptor';
+const EDITOR_POPUP_OPEN_EVENT: string = 'sf-grid-editor-popup-open';
 
 /**
  * EditCell component for rendering different types of edit inputs
@@ -54,6 +55,25 @@ export const EditCell: ForwardRefExoticComponent<EditCellProps<unknown> & RefAtt
         const { cssClass, commandColumnModule, editModule, focusModule } = useGridMutableProvider();
 
         const dataSource: T[] | DataManager | DataResult = gridContext.dataSource;
+
+        // Only one editor popup (DatePicker calendar / DropDownList list) may be open per grid at a time.
+        const [popupOpen, setPopupOpen] = useState<boolean>(false);
+        const getGridRoot: () => Element | Document = (): Element | Document =>
+            ((inputRef.current as { element?: HTMLElement } | null)?.element)?.closest?.('.sf-grid') ?? document;
+        const handlePopupOpen: () => void = (): void => {
+            setPopupOpen(true);
+            getGridRoot().dispatchEvent(new CustomEvent(EDITOR_POPUP_OPEN_EVENT, { detail: inputRef.current }));
+        };
+        useEffect(() => {
+            const root: Element | Document = getGridRoot();
+            const onOtherOpen: (e: Event) => void = (e: Event): void => {
+                if ((e as CustomEvent).detail !== inputRef.current) {
+                    setPopupOpen(false);
+                }
+            };
+            root.addEventListener(EDITOR_POPUP_OPEN_EVENT, onOtherOpen);
+            return () => root.removeEventListener(EDITOR_POPUP_OPEN_EVENT, onOtherOpen);
+        }, []);
 
         /**
          * Focuses the input element (works with both native inputs and Syncfusion components)
@@ -100,12 +120,33 @@ export const EditCell: ForwardRefExoticComponent<EditCellProps<unknown> & RefAtt
         }, [column.allowEdit, column.isPrimaryKey, isAdd, disabled, gridContext, focusModule]);
 
         /**
-         * Gets the current value
+         * Gets the current value from the active editor component if available,
+         * falling back to the initial prop value. Formats the value according
+         * to the column type to preserve correct types (e.g. number, boolean, date).
          *
          * @returns {ValueType | Object | null} The current value of the edit cell
          */
         const getValue: () => ValueType | Object | null = (): ValueType | Object | null => {
-            return value;
+            const currentInput: EditCellInputRef | null = inputRef.current;
+            let rawValue: unknown = value;
+            if (currentInput) {
+                if ('checked' in currentInput && typeof currentInput.checked === 'boolean') {
+                    rawValue = currentInput.checked;
+                } else if ('value' in currentInput && currentInput.value !== undefined) {
+                    rawValue = currentInput.value;
+                } else if ('element' in currentInput && currentInput.element) {
+                    const nativeInput: HTMLInputElement | HTMLSelectElement | null =
+                        (currentInput.element as HTMLElement).querySelector('input, select, textarea');
+                    if (nativeInput && 'value' in nativeInput) {
+                        rawValue = nativeInput.value;
+                    }
+                }
+            }
+            if (column?.type === 'number' && typeof rawValue === 'string' && rawValue !== '') {
+                const parsed: number = Number(rawValue);
+                return isNaN(parsed) ? rawValue : parsed;
+            }
+            return rawValue as ValueType | Object | null;
         };
 
         /**
@@ -173,14 +214,18 @@ export const EditCell: ForwardRefExoticComponent<EditCellProps<unknown> & RefAtt
                 }), [column.uid, column.field, commandColumnModule?.commandEdit, rowObject?.uid]);
                 const popupMode: boolean = editModule?.editSettings.mode === 'Popup' && popupRef ? true : false;
                 const placeHolder: string = column.headerText ? column.headerText : column.field;
+                // Popup (incl. adaptive mobile) editors use the outlined input style.
+                const popupVariantProps: { [key: string]: unknown } = popupMode ? { variant: Variant.Outlined } : {};
+                // Show error styling only after the user interacted with the field or attempted a save.
+                const showError: boolean = popupMode ? false :
+                    !!formState?.errors?.[column.field] && (!!formState?.touched?.[column.field] || !!formState?.submitted);
 
                 switch (editorType) {
                 case 'textbox':
                     return (
                         <TextBox
                             ref={inputRef as React.Ref<ITextBox>}
-                            className={`${CSS_FIELD_CLASS}${formState?.errors?.[column.field] ?
-                                ' ' + CSS_ERROR_CLASS : ''}` + (cssClass !== '' ? (' ' + cssClass) : '')}
+                            className={`${CSS_FIELD_CLASS}${showError ? ' ' + CSS_ERROR_CLASS : ''}` + (cssClass !== '' ? (' ' + cssClass) : '')}
                             value={value?.toString() || ''}
                             onChange={isDisabled ? undefined : (event: TextBoxChangeEvent) =>
                                 handleSyncfusionChange(event.value)}
@@ -190,6 +235,7 @@ export const EditCell: ForwardRefExoticComponent<EditCellProps<unknown> & RefAtt
                             disabled={isDisabled}
                             readOnly={isDisabled}
                             {...(popupMode ? { placeholder: placeHolder, labelMode: 'Always' } : {})}
+                            {...popupVariantProps}
                             {...baseProps}
                             {...editorProps as TextBoxProps}
                         />
@@ -199,8 +245,7 @@ export const EditCell: ForwardRefExoticComponent<EditCellProps<unknown> & RefAtt
                     return (
                         <NumericTextBox
                             ref={inputRef as React.Ref<INumericTextBox>}
-                            className={`${CSS_FIELD_CLASS}${formState?.errors?.[column.field] ?
-                                ' ' + CSS_ERROR_CLASS : ''}` + (cssClass !== '' ? (' ' + cssClass) : '')}
+                            className={`${CSS_FIELD_CLASS}${showError ? ' ' + CSS_ERROR_CLASS : ''}` + (cssClass !== '' ? (' ' + cssClass) : '')}
                             format={(typeof (column.format) === 'object' ? getNumberPattern(column.format, false)?.toLowerCase() :
                                 (column.format as string)?.toLowerCase()) ?? 'n2'} // only provided string format support.
                             value={value as number || null}
@@ -214,6 +259,7 @@ export const EditCell: ForwardRefExoticComponent<EditCellProps<unknown> & RefAtt
                             role="spinbutton"
                             autoComplete="off"
                             {...(popupMode ? { placeholder: placeHolder, labelMode: 'Always' } : {})}
+                            {...popupVariantProps}
                             {...baseProps}
                             {...editorProps as NumericTextBoxProps}
                         />
@@ -223,8 +269,7 @@ export const EditCell: ForwardRefExoticComponent<EditCellProps<unknown> & RefAtt
                     return (
                         <Checkbox
                             ref={inputRef as React.Ref<ICheckbox>}
-                            className={`${CSS_FIELD_CLASS}${formState?.errors?.[column.field] ?
-                                ' ' + CSS_ERROR_CLASS : ''}` + (cssClass !== '' ? (' ' + cssClass) : '')}
+                            className={`${CSS_FIELD_CLASS}${showError ? ' ' + CSS_ERROR_CLASS : ''}` + (cssClass !== '' ? (' ' + cssClass) : '')}
                             checked={Boolean(value)}
                             onChange={isDisabled ? undefined : (event: CheckboxChangeEvent) =>
                                 handleSyncfusionChange(event.value)}
@@ -250,8 +295,7 @@ export const EditCell: ForwardRefExoticComponent<EditCellProps<unknown> & RefAtt
                     return (
                         <DatePicker
                             ref={inputRef as React.Ref<IDatePicker>}
-                            className={`${CSS_FIELD_CLASS}${formState?.errors?.[column.field] ?
-                                ' ' + CSS_ERROR_CLASS : ''}` + (cssClass !== '' ? (' ' + cssClass) : '')}
+                            className={`${CSS_FIELD_CLASS}${showError ? ' ' + CSS_ERROR_CLASS : ''}` + (cssClass !== '' ? (' ' + cssClass) : '')}
                             value={value ? new Date(value as Date) : null}
                             onChange={isDisabled ? undefined : ((args: DatePickerChangeEvent) => {
                                 const currentDate: Date | null = value ? new Date(value as Date) : null;
@@ -266,13 +310,15 @@ export const EditCell: ForwardRefExoticComponent<EditCellProps<unknown> & RefAtt
                                 }
                             }) as (event: DatePickerChangeEvent) => void}
                             format={column.format ? getCustomDateFormat(column.format, column.type) : 'M/d/yyyy'} // only provided string format support
-                            onClose={isDisabled ? undefined : handleSyncfusionBlur}
-                            onOpen={isDisabled ? undefined : handleSyncfusionFocus}
+                            open={popupOpen}
+                            onClose={isDisabled ? undefined : () => { setPopupOpen(false); handleSyncfusionBlur(); }}
+                            onOpen={isDisabled ? undefined : () => { handlePopupOpen(); handleSyncfusionFocus(); }}
                             labelMode={'Never'}
                             disabled={isDisabled}
                             onBlur={isDisabled ? undefined : handleSyncfusionBlur}
                             readOnly={isDisabled}
                             {...(popupMode ? { placeholder: placeHolder, labelMode: 'Always' } : {})}
+                            {...popupVariantProps}
                             {...baseProps}
                             {...editorProps as DatePickerProps}
                         />
@@ -303,8 +349,7 @@ export const EditCell: ForwardRefExoticComponent<EditCellProps<unknown> & RefAtt
                     return (
                         <DropDownList
                             ref={inputRef as React.Ref<IDropDownList>}
-                            className={`${CSS_FIELD_CLASS}${formState?.errors?.[column.field] ?
-                                ' ' + CSS_ERROR_CLASS : ''}` + (cssClass !== '' ? (' ' + cssClass) : '')}
+                            className={`${CSS_FIELD_CLASS}${showError ? ' ' + CSS_ERROR_CLASS : ''}` + (cssClass !== '' ? (' ' + cssClass) : '')}
                             value={value}
                             dataSource={data}
                             fields={{ value: column.field }}
@@ -313,8 +358,9 @@ export const EditCell: ForwardRefExoticComponent<EditCellProps<unknown> & RefAtt
                             onChange={isDisabled ? undefined : (args: DDLChangeEvent) => {
                                 handleSyncfusionChange(args.value);
                             }}
-                            onClose={isDisabled ? undefined : handleSyncfusionBlur}
-                            onOpen={isDisabled ? undefined : handleSyncfusionFocus}
+                            open={popupOpen}
+                            onClose={isDisabled ? undefined : () => { setPopupOpen(false); handleSyncfusionBlur(); }}
+                            onOpen={isDisabled ? undefined : () => { handlePopupOpen(); handleSyncfusionFocus(); }}
                             disabled={isDisabled}
                             onBlur={isDisabled ? undefined : handleSyncfusionBlur}
                             popupSettings={{height: '200px', width: editorProps?.popupSettings?.width || '100%'}}
@@ -327,7 +373,9 @@ export const EditCell: ForwardRefExoticComponent<EditCellProps<unknown> & RefAtt
                             ignoreAccent={editorProps.ignoreAccent || false}
                             ignoreCase={true}
                             {...(popupMode ? {
-                                zindex: parseInt(window.getComputedStyle(popupRef.current.element).zIndex, 10),
+                                zindex: popupRef.current?.element instanceof Element
+                                    ? parseInt(window.getComputedStyle(popupRef.current.element).zIndex || '1000', 10)
+                                    : undefined,
                                 placeholder: placeHolder,
                                 labelMode: 'Always'
                             } : {})}
@@ -341,8 +389,7 @@ export const EditCell: ForwardRefExoticComponent<EditCellProps<unknown> & RefAtt
                     return (
                         <TextBox
                             ref={inputRef as React.Ref<ITextBox>}
-                            className={`${CSS_FIELD_CLASS}${formState?.errors?.[column.field] ?
-                                ' ' + CSS_ERROR_CLASS : ''}` + (cssClass !== '' ? (' ' + cssClass) : '')}
+                            className={`${CSS_FIELD_CLASS}${showError ? ' ' + CSS_ERROR_CLASS : ''}` + (cssClass !== '' ? (' ' + cssClass) : '')}
                             value={value?.toString() || ''}
                             onChange={isDisabled ? undefined : (event: TextBoxChangeEvent) =>
                                 handleSyncfusionChange(event.value)}
@@ -352,6 +399,7 @@ export const EditCell: ForwardRefExoticComponent<EditCellProps<unknown> & RefAtt
                             disabled={isDisabled}
                             readOnly={isDisabled}
                             {...(popupMode ? { placeholder: placeHolder, labelMode: 'Always' } : {})}
+                            {...popupVariantProps}
                             {...baseProps}
                             {...editorProps as TextBoxProps}
                         />

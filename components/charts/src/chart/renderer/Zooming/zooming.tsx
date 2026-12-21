@@ -707,8 +707,8 @@ export function performZoomRedraw(
             triggerSeriesRender(chartId);
             triggerScrollbarRender(chartId);
 
-            const setToolkitVisible: () => void = useRegisterZoomToolkitVisibility();
-            setToolkitVisible();
+            const setToolkitVisible: (chartId?: string) => void = useRegisterZoomToolkitVisibility();
+            setToolkitVisible(chart.element.id);
 
             chart.startPanning = false;
             chart.redraw = false;
@@ -1071,8 +1071,8 @@ export function performPinchZooming(chart: Chart): boolean {
         const triggerSeriesRender: (chartId?: string) => void = useRegisterSeriesRender();
         triggerSeriesRender(chartId);
 
-        const setToolkitVisible: () => void = useRegisterZoomToolkitVisibility();
-        setToolkitVisible();
+        const setToolkitVisible: (chartId?: string) => void = useRegisterZoomToolkitVisibility();
+        setToolkitVisible(chart.element.id);
     }
 
     return true;
@@ -1352,8 +1352,8 @@ export function togglePan(chart: Chart, zoom: BaseZoom): void {
     }
     zoom.isPanning = true;
     chart.isZoomed = true;
-    const setToolkitVisible: () => void = useRegisterZoomToolkitVisibility();
-    setToolkitVisible();
+    const setToolkitVisible: (chartId?: string) => void = useRegisterZoomToolkitVisibility();
+    setToolkitVisible(chart.element.id);
 }
 
 /**
@@ -1500,8 +1500,8 @@ export function zoomInOutCalculation(scale: number, chart: Chart, axes: AxisMode
         const triggerSeriesRender: (chartId?: string) => void = useRegisterSeriesRender();
         triggerSeriesRender(chartId);
 
-        const setToolkitVisible: () => void = useRegisterZoomToolkitVisibility();
-        setToolkitVisible();
+        const setToolkitVisible: (chartId?: string) => void = useRegisterZoomToolkitVisibility();
+        setToolkitVisible(chart.element.id);
     }
 }
 
@@ -1574,8 +1574,8 @@ export function reset(chart: Chart, zoom: BaseZoom): boolean {
     const triggerSeriesRender: (chartId?: string) => void = useRegisterSeriesRender();
     triggerSeriesRender(chartId);
 
-    const setToolkitVisible: () => void = useRegisterZoomToolkitVisibility();
-    setToolkitVisible();
+    const setToolkitVisible: (chartId?: string) => void = useRegisterZoomToolkitVisibility();
+    setToolkitVisible(chart.element.id);
     return true;
 }
 

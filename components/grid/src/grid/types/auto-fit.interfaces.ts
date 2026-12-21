@@ -74,6 +74,12 @@ export interface ColumnAutoFitModule<T = unknown> {
 
 /**
  * Defines the column auto-fit feature module.
+ *
+ * `uiColumns` is accepted as a `RefObject` rather than a snapshot array so the
+ * module always reads the live internal column list. Passing a snapshot of the
+ * first render (when the array is still empty) made `autoFitColumns` throw a
+ * TypeError on the first invocation; passing the ref eliminates that race.
+ *
  * @private
  */
 export type AutoFitModuleType<T = unknown> = (
@@ -82,7 +88,7 @@ export type AutoFitModuleType<T = unknown> = (
     columns: ColumnProps<T>[],
     onColumnResizeStart: (event: ColumnResizeStartEvent) => void,
     onColumnResizeEnd: (event: ColumnResizeEndEvent) => void,
-    uiColumns: ColumnProps<T>[],
+    uiColumns: RefObject<ColumnProps<T>[]>,
     columnWidthInfo: RefObject<ColumnWidthInfo>,
     setColumnWidthState: Dispatch<SetStateAction<Object>>
 ) => ColumnAutoFitModule;

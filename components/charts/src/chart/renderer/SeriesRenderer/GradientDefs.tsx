@@ -2,10 +2,10 @@ import * as React from 'react';
 import { JSX } from 'react';
 import {
     ChartGradientColorStopProps,
-    GradientRenderInfo,
     ChartLinearGradientProps,
     ChartRadialGradientProps
 } from '../../../chart/base/interfaces';
+import { GradientRenderInfo } from '../../../common';
 import {
     ResolvedStrokeEndpoints
 } from '../../../chart/utils/gradient/gradientParsing';

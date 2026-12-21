@@ -26,6 +26,30 @@ export const calculatePathLength: (d?: string | undefined) => number = (d?: stri
     return d ? getPathLength(d) : 0;
 };
 
+/**
+ * Path lengths by path render options. The render options of a series are reused across the frames of an animation,
+ * so the length of a path is computed once instead of parsing the whole path data on every frame.
+ */
+const pathLengthCache: WeakMap<RenderOptions, { d: string | undefined; length: number }> =
+    new WeakMap<RenderOptions, { d: string | undefined; length: number }>();
+
+/**
+ * Returns the length of the path of the given render options, computed once per path data.
+ *
+ * @param {RenderOptions} pathOptions - The path render options.
+ * @returns {number} The length of the path.
+ * @private
+ */
+export function getCachedPathLength(pathOptions: RenderOptions): number {
+    const cached: { d: string | undefined; length: number } | undefined = pathLengthCache.get(pathOptions);
+    if (cached && cached.d === pathOptions.d) {
+        return cached.length;
+    }
+    const length: number = calculatePathLength(pathOptions.d);
+    pathLengthCache.set(pathOptions, { d: pathOptions.d, length });
+    return length;
+}
+
 
 /**
  * Applies an easing function to the progress for smoother animations.
@@ -771,14 +795,10 @@ export const calculatePathAnimation: (pathOptions: RenderOptions, index: number,
     const currentSeries: SeriesProperties | undefined = visibleSeries?.[seriesIndex as number];
 
     // Calculate current and previous path lengths
-    const pathLength: number = calculatePathLength(pathOptions.d);
+    const pathLength: number = getCachedPathLength(pathOptions);
     const prevLength: number = previousPathLengthRef.current[index as number];
     const isInitial: boolean = isInitialRenderRef.current[index as number];
     const renderedD: string | undefined = renderedPathDRef.current[seriesIndex as number];
-
-    // Extract path commands for analysis
-    const startPathCommands: RegExpMatchArray = renderedD?.match(/[MLHVCSQTAZ][^MLHVCSQTAZ]*/g) as RegExpMatchArray;
-    const endPathCommands: RegExpMatchArray = pathOptions.d.match(/[MLHVCSQTAZ][^MLHVCSQTAZ]*/g) as RegExpMatchArray;
 
     // Default animation values
     let result: { strokeDasharray: string | number; strokeDashoffset: number; interpolatedD?: string } = {
@@ -804,33 +824,13 @@ export const calculatePathAnimation: (pathOptions: RenderOptions, index: number,
         ) {
             result = handlePathInterpolation(renderedD, pathOptions, animationProgress);
         }
-        // Path has fewer commands in the end (points removed)
-        else if (startPathCommands?.length > endPathCommands?.length) {
-            result = handlePathCommandReduction(
-                renderedD as string,
-                pathOptions,
-                startPathCommands,
-                endPathCommands,
-                currentSeries,
-                animationProgress
-            );
-        }
-        // Path has more commands in the end (points added)
-        else if (startPathCommands?.length < endPathCommands?.length) {
-            result = handlePathCommandAddition(
-                startPathCommands,
-                endPathCommands,
-                currentSeries,
-                pathOptions,
-                pathLength,
-                prevLength,
-                animationProgress
-            );
-
-            // Apply dash array during point addition animation if path is interpolated
-            if (result.interpolatedD) {
-                result.strokeDasharray = pathOptions.dashArray || 'none';
-            }
+        else {
+            // Extract path commands for analysis. Only needed when points were added or removed, so they are not
+            // parsed on every frame of the initial animation.
+            const startPathCommands: RegExpMatchArray = renderedD?.match(/[MLHVCSQTAZ][^MLHVCSQTAZ]*/g) as RegExpMatchArray;
+            const endPathCommands: RegExpMatchArray = pathOptions.d.match(/[MLHVCSQTAZ][^MLHVCSQTAZ]*/g) as RegExpMatchArray;
+            result = handlePathCommandChange(renderedD, pathOptions, startPathCommands, endPathCommands, currentSeries,
+                                             pathLength, prevLength, animationProgress, result);
         }
     }
 
@@ -843,6 +843,72 @@ export const calculatePathAnimation: (pathOptions: RenderOptions, index: number,
 
     return result;
 };
+
+/**
+ * Animation properties of a series path.
+ *
+ * @private
+ */
+type PathAnimationResult = { strokeDasharray: string | number; strokeDashoffset: number; interpolatedD?: string };
+
+/**
+ * Handles the animation of a path whose number of commands changed (points added or removed).
+ *
+ * @param {string | undefined} renderedD - The previously rendered path.
+ * @param {RenderOptions} pathOptions - The path rendering options.
+ * @param {RegExpMatchArray} startPathCommands - The commands of the previously rendered path.
+ * @param {RegExpMatchArray} endPathCommands - The commands of the new path.
+ * @param {SeriesProperties | undefined} currentSeries - The series being animated.
+ * @param {number} pathLength - The length of the new path.
+ * @param {number} prevLength - The length of the previous path.
+ * @param {number} animationProgress - The animation progress.
+ * @param {PathAnimationResult} result - The default animation values, returned when the number of commands did not change.
+ * @returns {PathAnimationResult} The animation properties.
+ * @private
+ */
+function handlePathCommandChange(
+    renderedD: string | undefined,
+    pathOptions: RenderOptions,
+    startPathCommands: RegExpMatchArray,
+    endPathCommands: RegExpMatchArray,
+    currentSeries: SeriesProperties | undefined,
+    pathLength: number,
+    prevLength: number,
+    animationProgress: number,
+    result: PathAnimationResult
+): PathAnimationResult {
+    // Path has fewer commands in the end (points removed)
+    if (startPathCommands?.length > endPathCommands?.length) {
+        return handlePathCommandReduction(
+            renderedD as string,
+            pathOptions,
+            startPathCommands,
+            endPathCommands,
+            currentSeries,
+            animationProgress
+        );
+    }
+    // Path has more commands in the end (points added)
+    if (startPathCommands?.length < endPathCommands?.length) {
+        const additionResult: PathAnimationResult =
+            handlePathCommandAddition(
+                startPathCommands,
+                endPathCommands,
+                currentSeries,
+                pathOptions,
+                pathLength,
+                prevLength,
+                animationProgress
+            );
+
+        // Apply dash array during point addition animation if path is interpolated
+        if (additionResult.interpolatedD) {
+            additionResult.strokeDasharray = pathOptions.dashArray || 'none';
+        }
+        return additionResult;
+    }
+    return result;
+}
 
 /**
  * Handles animation for rectangle-based series elements (columns/bars)
@@ -955,10 +1021,13 @@ export const animateRect: (series: SeriesProperties, point: Points, progress?: n
             centerX = (isPlot !== series.yAxis.isAxisInverse) ? x + elementWidth : x;
         }
     }
-    const value: number = (progress) * (series.chart.requireInvertedAxis ? elementWidth : elementHeight);
+    const value: number = progress * (series.chart.requireInvertedAxis ? elementWidth : elementHeight);
     if (!series.chart.requireInvertedAxis) {
-        return `translate(${centerX} ${centerY}) scale(1,${value / elementHeight}) translate(${-centerX} ${-centerY})`;
+        // Prevent division by zero when a point has a zero-height region.
+        const safeElementHeight: number = elementHeight || 1;
+        return `translate(${centerX} ${centerY}) scale(1,${value / safeElementHeight}) translate(${-centerX} ${-centerY})`;
     } else {
+        // Prevent division by zero when a point has a zero-width region.
         elementWidth = elementWidth || 1;
         return `translate(${centerX} ${centerY}) scale(${value / elementWidth}, 1) translate(${-centerX} ${-centerY})`;
     }

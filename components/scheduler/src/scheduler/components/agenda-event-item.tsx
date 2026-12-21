@@ -2,12 +2,17 @@ import { FC, useCallback, ReactNode, MouseEvent, KeyboardEvent, useMemo, CSSProp
 import { CSS_CLASSES } from '../common/constants';
 import { ProcessedEventsData } from '../types/internal-interface';
 import { useSchedulerPropsContext } from '../context/scheduler-context';
+import { useSchedulerInlineEditSelector } from '../context/scheduler-inline-edit-context';
+import type { InlineEditTarget } from '../context/scheduler-inline-edit-context';
+import { isInlineEditActive } from '../utils/inline-edit-utils';
 import { useProviderContext } from '@syncfusion/react-base';
 import { useSchedulerLocalization } from '../common/locale';
 import { EventService } from '../services/EventService';
 import { DateService, MS_PER_DAY } from '../services/DateService';
 import { RecurrenceIcon } from './recurrence-icon';
 import { useEventRendering } from '../hooks/useEventRendering';
+import { useEventAriaLabel } from '../hooks/useEventAriaLabel';
+import { InlineSubjectInput } from './inline-subject-input';
 
 /**
  * Props for AgendaEventItem component
@@ -66,16 +71,23 @@ interface AgendaEventItemProps {
  * @returns {ReactNode} The rendered event item component
  */
 export const AgendaEventItem: FC<AgendaEventItemProps> = ({ eventData, groupIndex, groupOrder }: AgendaEventItemProps): ReactNode => {
-    const { eventTemplate, timeFormat, readOnly, resources, eventSettings } = useSchedulerPropsContext();
+    const { eventTemplate, timeFormat, readOnly, resources, eventSettings, inlineEditing } = useSchedulerPropsContext();
     const { event, startDate, endDate, segmentIndex = 0, totalSegments = 1 } = eventData;
     const { subject, location } = event;
     const { locale } = useProviderContext();
     const { getString } = useSchedulerLocalization(locale || 'en-US');
     const { handleClick: onHandleClick, handleDoubleClick: onHandleDoubleClick } = useEventRendering();
+    const segmentKey: string = eventData.eventKey ?? String(segmentIndex);
+    const isInlineEditing: boolean = useSchedulerInlineEditSelector(
+        (active: InlineEditTarget): boolean => isInlineEditActive(active, event.guid, { groupIndex, eventKey: segmentKey }),
+        inlineEditing
+    );
+    const appointmentClassName: string =
+        [CSS_CLASSES.APPOINTMENT, isInlineEditing ? CSS_CLASSES.INLINE_EDIT : null].filter(Boolean).join(' ');
     const allDayLabel: string = getString('allDay');
     const dayLabel: string = getString('day');
     const addTitleLabel: string = getString('addTitle');
-    const ariaLabel: string = EventService.getAriaLabel(event);
+    const ariaLabel: string = useEventAriaLabel(event);
 
     const resourceColor: string = useMemo<string>((): string => {
         return EventService.getResourceColor(event, resources, eventSettings?.resourceColorField, groupOrder);
@@ -105,9 +117,9 @@ export const AgendaEventItem: FC<AgendaEventItemProps> = ({ eventData, groupInde
 
     const handleClick: (e: MouseEvent<HTMLLIElement>) => void = useCallback(
         (e: MouseEvent<HTMLLIElement>): void => {
-            onHandleClick(e as unknown as MouseEvent<HTMLDivElement>, event, !!event.isBlock);
+            onHandleClick(e as unknown as MouseEvent<HTMLDivElement>, event, !!event.isBlock, groupIndex, segmentKey);
         },
-        [event, onHandleClick]
+        [event, onHandleClick, groupIndex, segmentKey]
     );
 
     const handleDoubleClick: (e: MouseEvent<HTMLLIElement>) => void = useCallback(
@@ -130,12 +142,25 @@ export const AgendaEventItem: FC<AgendaEventItemProps> = ({ eventData, groupInde
         [handleClick]
     );
 
+    const renderInlineSubjectInput: () => ReactNode = (): ReactNode => (
+        <InlineSubjectInput
+            initialValue={subject ?? ''}
+            ariaLabel={subject || getString('addTitle')}
+        />
+    );
+
     const renderContent: () => ReactNode = (): ReactNode => {
         if (eventTemplate) {
             return (
                 <div className={CSS_CLASSES.APPOINTMENT_DETAILS}>
-                    {eventTemplate(event)}
-                    <RecurrenceIcon event={event} />
+                    {isInlineEditing ? (
+                        renderInlineSubjectInput()
+                    ) : (
+                        <>
+                            {eventTemplate(event)}
+                            <RecurrenceIcon event={event} />
+                        </>
+                    )}
                 </div>
             );
         }
@@ -143,9 +168,13 @@ export const AgendaEventItem: FC<AgendaEventItemProps> = ({ eventData, groupInde
         return (
             <div className={CSS_CLASSES.APPOINTMENT_DETAILS} style={{ '--sf-event-color': resourceColor } as CSSProperties}>
                 <div className={CSS_CLASSES.AGENDA_EVENT_SUBJECT_WRAP}>
-                    <div className={CSS_CLASSES.SUBJECT}>
-                        {subject || addTitleLabel}{location ? ', ' : ''}
-                    </div>
+                    {isInlineEditing ? (
+                        renderInlineSubjectInput()
+                    ) : (
+                        <div className={CSS_CLASSES.SUBJECT}>
+                            {subject || addTitleLabel}{location ? ', ' : ''}
+                        </div>
+                    )}
                     {location && (
                         <div className={CSS_CLASSES.LOCATION}>{location}</div>
                     )}
@@ -160,7 +189,7 @@ export const AgendaEventItem: FC<AgendaEventItemProps> = ({ eventData, groupInde
 
     return (
         <li
-            className={CSS_CLASSES.APPOINTMENT}
+            className={appointmentClassName}
             onClick={handleClick}
             onDoubleClick={handleDoubleClick}
             onKeyDown={handleKeyDown}

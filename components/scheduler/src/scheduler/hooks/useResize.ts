@@ -10,13 +10,18 @@ import { DateService, MINUTES_PER_HOUR } from '../services/DateService';
 import { Point, ProcessedEventsData } from '../types/internal-interface';
 import { CloneBase } from '../utils/clone-manager';
 import { useSchedulerRenderDatesContext } from '../context/scheduler-render-dates-context';
-import { useCloneEventContext, CloneEventContextValue } from '../context/clone-event-context';
+import { useCloneEventActions, CloneEventActions } from '../context/clone-event-context';
 import { EventService } from '../services/EventService';
 import { useSchedulerLocalization } from '../common/locale';
 import { getRecurrenceStringFromDate } from '../../recurrence-editor/util';
 import { updateDatasource } from '../utils/event-base';
 import { useResourceGroupingContext } from '../context/resource-grouping-context';
+import { useVerticalViewVirtualEnabled } from '../context/vertical-virtual-context';
 import { applyClassToElements, getGroupIndexFromElement, removeClassFromElements, getCloneTop } from '../utils/actions';
+import { buildTimelineYearCloneSegments, resolveTimelineYearCell } from '../utils/timeline-year-drag';
+import { TimelineYearService } from '../services/TimelineYearService';
+import { isMoveUnchanged } from '../utils/movement-lock';
+import { makeExternalRecord } from '../utils/record-mapper';
 
 type UseResizeResult = {
     resizeStart: (direction: Position, e: React.MouseEvent | React.TouchEvent) => void;
@@ -38,13 +43,16 @@ type WiredHandlers = {
 export function useResize(data: EventModel):
 UseResizeResult {
     const { onResizeStart, onResizing, onResizeStop, timeScale, startHour, endHour, schedulerRef, showWeekend, workDays,
-        eventOverlap, confirmationDialog, eventResize, eventSettings, timezone, resources,
-        isTimelineView, isMonthView } = useSchedulerPropsContext();
+        eventOverlap, confirmationDialog, eventResize, eventSettings, timezone, resources, groupedResourceFields,
+        isTimelineView, isMonthView, isTimelineYearView, dateRange } = useSchedulerPropsContext();
     const { eventsData } = useSchedulerEventsContext();
     const { renderDates: scheduleRenderDates } = useSchedulerRenderDatesContext();
-    const cloneEventState: CloneEventContextValue = useCloneEventContext();
+    const cloneEventState: CloneEventActions = useCloneEventActions();
     const { dir } = useProviderContext();
     const { metadata, isGroupingEnabled } = useResourceGroupingContext();
+    const isColumnVirtualized: boolean = useVerticalViewVirtualEnabled();
+    const isColumnVirtualizedRef: React.RefObject<boolean> = useRef<boolean>(isColumnVirtualized);
+    isColumnVirtualizedRef.current = isColumnVirtualized;
     const elementRef: React.RefObject<HTMLElement> = useRef<HTMLElement | null>(null);
     const resizeInfo: React.RefObject<CloneBase> = useRef<CloneBase | null>(null);
     const minMoveDistance: number = 10;
@@ -73,6 +81,23 @@ UseResizeResult {
     useEffect(() => {
         initializeTelemetryFeature('Resize', 'Scheduler');
         return () => {
+            // A resize keeps running when the window unmounts its source column; its document listeners finish it on release.
+            if (isColumnVirtualizedRef.current && resizeInfo.current?.isActionPerformed) {
+                // No source element is left to finish this resize if the whole Scheduler goes away mid-gesture.
+                cloneEventState.registerDisposer?.(() => {
+                    if (!resizeInfo.current?.isActionPerformed) { return; }
+                    if (resizeInfo.current.scrollInterval) { cancelAnimationFrame(resizeInfo.current.scrollInterval); }
+                    resizeInfo.current.removeDocListenersRef?.();
+                    CloneBase.currentActionName = '';
+                    resizeInfo.current.isActionPerformed = false;
+                    resizeInfo.current.cloneRef = null;
+                    clearProperties();
+                    setDefaultCursorIcon();
+                    resizeInfo.current = null;
+                    elementRef.current = null;
+                });
+                return;
+            }
             clearProperties();
             resizeInfo.current = null;
             elementRef.current = null;
@@ -220,14 +245,15 @@ UseResizeResult {
         wireEvents();
     }, [onResizeStart, scheduleRenderDates, data]);
 
-    const getResizeInfoArgs: (evt: MouseEvent | TouchEvent) => SchedulerResizeEvent =
-    (evt: MouseEvent | TouchEvent): SchedulerResizeEvent => {
+    const getResizeInfoArgs: (evt: MouseEvent | TouchEvent, useLatest?: boolean) => SchedulerResizeEvent =
+    (evt: MouseEvent | TouchEvent, useLatest?: boolean): SchedulerResizeEvent => {
+        const latest: EventModel | undefined = useLatest && elementRef.current ? getResizedEvent(evt) : undefined;
         return {
             event: evt,
             cancel: false,
-            startTime: currentStartTimeRef.current,
-            endTime: currentEndTimeRef.current,
-            data: elementRef.current ? data : undefined
+            startTime: latest ? latest.startTime : currentStartTimeRef.current,
+            endTime: latest ? latest.endTime : currentEndTimeRef.current,
+            data: elementRef.current ? makeExternalRecord(latest ?? data, eventSettings?.fields) : undefined
         };
     };
 
@@ -281,6 +307,47 @@ UseResizeResult {
         return resizeInfo.current.currentCell;
     };
 
+    // Timeline year (T-032, spec 9.9): the dragged edge follows the cell under the pointer, in whole days (day cells) or whole months
+    // (grouped month cells). The result is kept in the current start/end refs, exactly where the other views keep theirs.
+    const resizeTimelineYear: (evt: MouseEvent | TouchEvent) => void = (evt: MouseEvent | TouchEvent): void => {
+        const direct: HTMLElement | null = resizeInfo.current.getCellUnderPointer(evt);
+        const { clientX, clientY } = resizeInfo.current.getPointerCoordinates(evt);
+        const elements: Element[] = clientX == null || clientY == null ? [] : (document?.elementsFromPoint(clientX, clientY) || []);
+        const cell: HTMLElement | null = direct?.hasAttribute('data-date') ? direct :
+            resolveTimelineYearCell(elements.filter(Boolean), (evt.target as HTMLElement | null) || null);
+        if (!cell) { return; }
+        const cellDate: Date = new Date(Number(cell.getAttribute('data-date')));
+        const origin: { startTime: Date; endTime: Date } = eventData.current;
+        const edge: 'start' | 'end' = directionRef.current === Position.Left ? 'start' : 'end';
+        const resized: { start: Date; end: Date } = isTimelineView
+            ? TimelineYearService.resizeEdgeByMonths(origin.startTime, origin.endTime, edge, cellDate)
+            : TimelineYearService.resizeEdgeByDays(origin.startTime, origin.endTime, edge, cellDate);
+        currentStartTimeRef.current = resized.start;
+        currentEndTimeRef.current = resized.end;
+        const source: EventModel = EventService.getEventByGuid(eventsData, data.guid);
+        const preview: EventModel = { ...source, startTime: resized.start, endTime: resized.end };
+        if (isTimelineView) {
+            const cloneTop: number = getCloneTop(schedulerRef.current?.element, targetGroupIndex.current, resizeInfo.current, true);
+            cloneEventState?.show({ guid: data.guid, draggedEvent: preview, sourceTopPx: cloneTop, isDayEvent: false });
+        } else {
+            const segments: ProcessedEventsData[] = buildTimelineYearCloneSegments(
+                schedulerRef.current?.element, preview, dir === 'rtl', resources, eventSettings?.resourceColorField);
+            cloneEventState?.show({ guid: data.guid, segments, isDayEvent: true });
+        }
+    };
+
+    const notifyResizing: (evt: MouseEvent | TouchEvent) => void = (evt: MouseEvent | TouchEvent): void => {
+        const { ...args } = getResizeInfoArgs(evt, true);
+        const { startTime, endTime } = args;
+        onResizing?.(args);
+        if (args.startTime && args.startTime !== startTime) {
+            currentStartTimeRef.current = args.startTime;
+        }
+        if (args.endTime && args.endTime !== endTime) {
+            currentEndTimeRef.current = args.endTime;
+        }
+    };
+
     const resizing: (evt: MouseEvent | TouchEvent) => void = useCallback((evt: MouseEvent | TouchEvent): void => {
         if (!resizeInfo.current) { return; }
         const point: Point = resizeInfo.current.getPointerCoordinates(evt);
@@ -289,15 +356,14 @@ UseResizeResult {
         initializeResizeAction(deltaX, deltaY);
         if (!resizeInfo.current.isActionPerformed) { return; }
         resizeInfoRef.current = evt;
-        const args: SchedulerResizeEvent = getResizeInfoArgs(evt);
-        onResizing?.(args);
-        if (args.cancel) { return; }
         CloneBase.currentActionName = 'resize';
-        if (args.startTime) {
-            currentStartTimeRef.current = args.startTime;
-        }
-        if (args.endTime) {
-            currentEndTimeRef.current = args.endTime;
+        if (isTimelineYearView) {
+            if (resizeInfo.current.enableScroll) { performAutoScroll(evt); }
+            resizeTimelineYear(evt);
+            notifyResizing(evt);
+            evt.preventDefault?.();
+            evt?.stopPropagation?.();
+            return;
         }
         if (((resizeInfo.current.isTimelineView && resizeInfo.current.isAllDaySource) ||
             !resizeInfo.current.isAllDaySource) && resizeInfo.current.enableScroll) {
@@ -310,6 +376,7 @@ UseResizeResult {
             resizeInfo.current.isSpannedCell) {
             setCorrectResizeTime(currentTargetCell);
         }
+        notifyResizing(evt);
         updateResizeCloneSegments(currentTargetCell);
         evt.preventDefault?.();
         evt?.stopPropagation?.();
@@ -411,32 +478,57 @@ UseResizeResult {
             }
         };
 
-    const showValidationAlert: (titleKey: string, messageKey: string) => void =
-        (titleKey: string, messageKey: string): void => {
+    const getResizedEvent: (evt: MouseEvent | TouchEvent) => EventModel = (evt: MouseEvent | TouchEvent): EventModel => {
+        const currentData: EventModel = Array.isArray(data) ? (data[0]) : (data);
+        const resized: EventModel =
+            { ...currentData, startTime: new Date(currentData.startTime), endTime: new Date(currentData.endTime) };
+        if (isTimelineYearView) {
+            if (currentStartTimeRef.current) { resized.startTime = new Date(currentStartTimeRef.current); }
+            if (currentEndTimeRef.current) { resized.endTime = new Date(currentEndTimeRef.current); }
+        } else {
+            applyResizeResult(resized, currentData);
+            if ((!resizeInfo.current.isTimelineView && resizeInfo.current.isAllDaySource) ||
+                resizeInfo.current.isMonthView || !timeScale.enable) {
+                updateAllDayAndMonthViewDates(evt, resized);
+            }
+        }
+        return resized;
+    };
+
+    const revertAndAlert: (titleKey?: string, messageKey?: string) => void =
+        (titleKey?: string, messageKey?: string): void => {
             const eventInfo: EventModel = EventService.getEventByGuid(eventsData, data.guid);
             if (eventInfo && eventData.current) {
                 eventInfo.startTime = new Date(eventData.current.startTime);
                 eventInfo.endTime = new Date(eventData.current.endTime);
             }
 
-            confirmationDialog?.show({
-                title: getString(titleKey),
-                message: getString(messageKey),
-                confirmText: getString('ok'),
-                showCancel: false,
-                onConfirm: () => confirmationDialog.hide()
-            });
+            if (titleKey && messageKey) {
+                confirmationDialog?.show({
+                    title: getString(titleKey),
+                    message: getString(messageKey),
+                    confirmText: getString('ok'),
+                    showCancel: false,
+                    onConfirm: () => confirmationDialog.hide()
+                });
+            }
         };
 
     const validateResizeResult: (updatedEvent: EventModel) => boolean =
         (updatedEvent: EventModel): boolean => {
-            if (!eventOverlap && EventService.checkEventOverlap(updatedEvent, eventsData)) {
-                showValidationAlert('eventOverlap', 'overlapAlert');
+            if (!DateService.isEventWithinDateRange(updatedEvent.startTime, updatedEvent.endTime, dateRange)) {
+                revertAndAlert();
+                return false;
+            }
+            if (!eventOverlap && EventService.checkEventOverlap(
+                updatedEvent, eventsData, groupedResourceFields
+            )) {
+                revertAndAlert('eventOverlap', 'overlapAlert');
                 return false;
             }
 
-            if (EventService.isBlockRange(updatedEvent, eventsData)) {
-                showValidationAlert('alert', 'blockAlert');
+            if (EventService.isBlockRange(updatedEvent, eventsData, groupedResourceFields)) {
+                revertAndAlert('alert', 'blockAlert');
                 return false;
             }
 
@@ -449,7 +541,11 @@ UseResizeResult {
                 original.recurrenceException = original.recurrenceException ??
                     getRecurrenceStringFromDate(eventData.current.startTime);
             }
-            updateDatasource(original, original.startTime, original.endTime, schedulerRef, eventSettings.fields, eventsData, timezone);
+            const updatedEvent: EventModel =
+                updateDatasource(original, original.startTime, original.endTime, eventSettings.fields, eventsData, timezone);
+            if (schedulerRef?.current?.saveEvent) {
+                schedulerRef.current.saveEvent(updatedEvent, original.recurrenceID ? 'EditOccurrence' : 'Edit');
+            }
         };
 
     const resizeStop: (evt: MouseEvent | TouchEvent) => void = useCallback((evt: MouseEvent | TouchEvent): void => {
@@ -459,26 +555,28 @@ UseResizeResult {
             return;
         }
         resizeInfo.current.isActionPerformed = false;
-        const args: SchedulerResizeEvent = getResizeInfoArgs(evt);
+        const args: SchedulerResizeEvent = getResizeInfoArgs(evt, true);
         onResizeStop?.(args);
         if (args.cancel) {
-            const originalEvent: EventModel = args.data;
-            if (originalEvent) {
-                currentStartTimeRef.current = originalEvent.startTime;
-                currentEndTimeRef.current = originalEvent.endTime;
-            }
+            currentStartTimeRef.current = data.startTime;
+            currentEndTimeRef.current = data.endTime;
             return;
         }
         const currentData: EventModel = Array.isArray(data) ? (data[0]) : (data);
-        const original: EventModel =
-            { ...currentData, startTime: new Date(currentData.startTime), endTime: new Date(currentData.endTime) };
-        applyResizeResult(original, currentData);
-        if ((!resizeInfo.current.isTimelineView && resizeInfo.current.isAllDaySource) ||
-            resizeInfo.current.isMonthView || !timeScale.enable) {
-            updateAllDayAndMonthViewDates(evt, original);
-        }
+        const original: EventModel = getResizedEvent(evt);
         const updatedEvent: EventModel = { ...original, startTime: original.startTime, endTime: original.endTime };
         if (!validateResizeResult(updatedEvent)) {
+            resizeInfo.current = null;
+            return;
+        }
+        const isResizeResultUnchanged: boolean = isMoveUnchanged(
+            { startTime: currentData.startTime, endTime: currentData.endTime, isAllDay: !!currentData.isAllDay },
+            { startTime: original.startTime, endTime: original.endTime, isAllDay: !!original.isAllDay }
+        );
+        if (isResizeResultUnchanged) {
+            currentStartTimeRef.current = undefined;
+            currentEndTimeRef.current = undefined;
+            resizeInfo.current = null;
             return;
         }
         finalizeEventUpdate(original);
@@ -586,7 +684,7 @@ UseResizeResult {
     };
 
     const processTimelineClone: (original: EventModel, dragOffsetPx: number | undefined) => void =
-        (original: EventModel, _dragOffsetPx: number | undefined): void => {
+        (original: EventModel): void => {
             const draggedEvent: EventModel = { ...original };
             if (resizeInfo.current.isTimelineView && resizeInfo.current.isAllDaySource
                 && !resizeInfo.current.isSpannedCell && !resizeInfo.current.isMonthView) {
@@ -696,7 +794,10 @@ UseResizeResult {
         scrollAnimationRef.current = null;
         if (!resizeInfo.current || resizeInfo.current.scrollInterval == null) { return; }
         const lastEvt: MouseEvent | TouchEvent | undefined = resizeInfoRef.current;
-        if (lastEvt) {
+        if (lastEvt && isTimelineYearView) {
+            // Timeline year cells are found by date, not by row/column index, so the Month clone pipeline below cannot be used.
+            resizeTimelineYear(lastEvt);
+        } else if (lastEvt) {
             let cell: HTMLElement | null = resizeInfo.current.getCellUnderPointer(lastEvt);
             if (!cell) {
                 const target: HTMLElement | null = (lastEvt as unknown as {target: HTMLElement}).target || null;

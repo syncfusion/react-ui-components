@@ -39,7 +39,7 @@ export const SchedulerPopupStateProvider: FC<{ children: ReactNode }> = ({ child
 /**
  * Hook to access the MorePopup visibility context.
  *
- * @returns {SchedulerPopupContextValue} The MorePopup visibility context
+ * @returns {SchedulerPopupState} The MorePopup visibility context
  * @throws {Error} If used outside of a PopupStateProvider
  * @private
  */

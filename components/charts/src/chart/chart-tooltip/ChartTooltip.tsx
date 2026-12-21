@@ -27,6 +27,7 @@ export const ChartTooltip: React.FC<ChartTooltipProps> = (props: ChartTooltipPro
         props.enable,
         props.showMarker,
         props.shared,
+        props.split,
         props.fill,
         props.location,
         props.headerText,

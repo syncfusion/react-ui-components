@@ -18,6 +18,7 @@ import {
     ClearSortIcon
 } from '@syncfusion/react-icons';
 import { useGridComputedProvider, useGridMutableProvider } from '../contexts';
+import type { AdaptiveModuleType } from '../types/adaptive.interfaces';
 import { AggregateColumnProps, AggregateType, ColumnMenuOpenEvent, ColumnProps, ColumnType, GridRef, MutableGridSetter } from '../types';
 import type { PivotColumnMenuHostProps } from '../contexts/PivotColumnMenuContext';
 
@@ -42,6 +43,9 @@ interface ColumnMenuProps {
     onClose: () => void;
 }
 
+/** CSS class for an adaptive (mobile) column menu action row */
+const CSS_ADAPTIVE_MENU_ROW: string = 'sf-adaptive-column-menu-row';
+
 const ColumnMenu: React.FC<ColumnMenuProps> = ({
     column,
     position,
@@ -50,7 +54,8 @@ const ColumnMenu: React.FC<ColumnMenuProps> = ({
 }: ColumnMenuProps): React.JSX.Element | null => {
     const grid: Partial<GridRef> & Partial<MutableGridSetter> = useGridComputedProvider();
     const { groupModule, aggregateModule, filterModule, columnChooserModule, aggregateSelection, uiColumns,
-        focusModule } = useGridMutableProvider();
+        focusModule, adaptiveModule } = useGridMutableProvider();
+    const AdaptiveDialogShell: AdaptiveModuleType['AdaptiveDialogShell'] = adaptiveModule?.AdaptiveDialogShell;
     const localization: { getConstant: (key: string) => string } | undefined =
         grid?.serviceLocator?.getService?.('localization') as { getConstant: (key: string) => string } | undefined;
     const isSortEnabled: boolean = !!grid?.sortSettings?.enabled;
@@ -197,11 +202,26 @@ const ColumnMenu: React.FC<ColumnMenuProps> = ({
         const rect: DOMRect = element.getBoundingClientRect();
         const parentRect: DOMRect | undefined =
             (grid?.element as HTMLElement | null)?.getBoundingClientRect?.() as DOMRect | undefined;
-        offsetPosition.current = {
-            top: rect.bottom - parentRect.top,
-            left: rect.left - parentRect.left
-        } as OffsetPosition;
-    }, [grid?.element]);
+        // In adaptive (mobile) mode the menu is centered inside the grid
+        // so it never overflows a narrow container.
+        const isAdaptive: boolean = !!grid?.adaptiveSettings?.enabled &&
+            (grid.element as HTMLElement)?.getBoundingClientRect?.().width <=
+            (parseInt(getComputedStyle(grid.element as HTMLElement).getPropertyValue('--sf-adaptive-max-width'), 10) || 769);
+        if (isAdaptive) {
+            // The popup measures itself once rendered; approximate with the trigger until then.
+            const popupRect: DOMRect = (grid.element as HTMLElement).querySelector('.sf-column-menu')
+                ?.getBoundingClientRect?.() ?? rect;
+            offsetPosition.current = {
+                top: (parentRect.height - popupRect.height) / 2,
+                left: (parentRect.width - popupRect.width) / 2
+            } as OffsetPosition;
+        } else {
+            offsetPosition.current = {
+                top: rect.bottom - parentRect.top,
+                left: rect.left - parentRect.left
+            } as OffsetPosition;
+        }
+    }, [grid?.element, grid?.adaptiveSettings]);
 
     const getMatchingAggregateColumn: (fieldName: string) => { rowIndex: number; field: string } =
         React.useCallback((fieldName: string): { rowIndex: number; field: string } => {
@@ -329,7 +349,8 @@ const ColumnMenu: React.FC<ColumnMenuProps> = ({
         }
         case 'ColumnChooser': {
             if (grid.openColumnChooser) {
-                const rect: DOMRect = targetRef?.current.getBoundingClientRect();
+                const menuTarget: HTMLElement = targetRef?.current ?? targetElement.current;
+                const rect: DOMRect = menuTarget.getBoundingClientRect();
                 const gridRect: DOMRect = (grid.element as HTMLElement).getBoundingClientRect();
                 const x: number = rect.left - gridRect.left;
                 const y: number = rect.bottom - gridRect.top;
@@ -341,12 +362,132 @@ const ColumnMenu: React.FC<ColumnMenuProps> = ({
         grid.onColumnMenuClick?.({
             item: id,
             column,
-            target: targetElement.current,
+            target: targetRef?.current ?? targetElement.current,
             event: args
         });
         setOpen(false);
         onClose();
     };
+
+    /**
+     * Whether the grid is currently narrow enough for the adaptive mobile UI.
+     * Mirrors the shared useAdaptiveDialog width test so the menu switches to the
+     * full-screen flow exactly when the other adaptive dialogs do.
+     */
+    const isNarrowAdaptive: boolean = React.useMemo((): boolean => {
+        const element: HTMLElement | null = grid?.element as HTMLElement | null;
+        if (!element || !AdaptiveDialogShell || !grid?.adaptiveSettings?.enabled) {
+            return false;
+        }
+        const declaredBreakpoint: string = getComputedStyle(element).getPropertyValue('--sf-adaptive-max-width');
+        const parsedBreakpoint: number = parseInt(declaredBreakpoint, 10);
+        const maxWidth: number = isNaN(parsedBreakpoint) ? 769 : parsedBreakpoint;
+        return element.getBoundingClientRect().width <= maxWidth;
+    }, [grid?.element, grid?.adaptiveSettings, AdaptiveDialogShell]);
+
+    /**
+     * Apply a menu action from the adaptive full-screen flow, reusing the shared
+     * desktop action handling, then close the flow.
+     */
+    const handleAdaptiveSelect: (id: string) => void = React.useCallback((id: string): void => {
+        // Aggregate actions carry a parent Aggregates entry in the desktop menu.
+        onSelect({ item: { id } } as MenuSelectEvent);
+    }, [onSelect]);
+
+    /**
+     * Adaptive full-screen column menu: renders the same permission-aware actions
+     * as full-width touch rows inside the shared adaptive dialog shell.
+     */
+    /**
+     * Adaptive full-screen column menu: renders the same permission-aware actions
+     * as full-width touch rows inside the shared adaptive dialog shell.
+     *
+     * @returns {React.JSX.Element} The adaptive full-screen column menu dialog.
+     */
+    const renderAdaptiveMenu: () => React.JSX.Element = (): React.JSX.Element => (
+        <AdaptiveDialogShell
+            dialogId="_adaptive_column_menu"
+            title={localization?.getConstant('columnMenuLabel') || 'Column menu'}
+            onClose={onClose}
+        >
+            {items.map((it: ColumnMenuItem): React.JSX.Element => {
+                if (it.id === 'Aggregates') {
+                    return (
+                        <React.Fragment key={it.id}>
+                            {it.items?.map((sub: ColumnMenuItem): React.JSX.Element => (
+                                <div
+                                    key={sub.id}
+                                    className={CSS_ADAPTIVE_MENU_ROW}
+                                    role="button"
+                                    tabIndex={0}
+                                    aria-disabled={it.disabled ? 'true' : 'false'}
+                                    onClick={(): void => !it.disabled && handleAdaptiveSelect(sub.id)}
+                                    onKeyDown={(e: React.KeyboardEvent<HTMLDivElement>): void => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                            e.preventDefault();
+                                            if (!it.disabled) {
+                                                handleAdaptiveSelect(sub.id);
+                                            }
+                                        }
+                                    }}
+                                >
+                                    <span className="sf-menu-item-text">{sub.text}</span>
+                                </div>
+                            ))}
+                        </React.Fragment>
+                    );
+                }
+                const icon: React.ReactNode = (() => {
+                    switch (it.id) {
+                    case 'Filter':
+                        return <FilterIcon className="sf-font-size-xl" />;
+                    case 'SortAsc':
+                        return <SortAscendingIcon className="sf-font-size-xl" />;
+                    case 'SortDesc':
+                        return <SortDescendingIcon className="sf-font-size-xl" />;
+                    case 'ClearSort':
+                        return <ClearSortIcon className="sf-font-size-xl" />;
+                    case 'GroupColumn':
+                    case 'UngroupColumn':
+                        return <GroupIconIcon className="sf-font-size-xl" />;
+                    case 'ExpandAllGroups':
+                        return <ExpandIcon className="sf-font-size-xl" />;
+                    case 'CollapseAllGroups':
+                        return <CollapseIcon className="sf-font-size-xl" />;
+                    case 'ColumnChooser':
+                        return <ColumnsIcon className="sf-font-size-xl" />;
+                    default:
+                        return null;
+                    }
+                })();
+                return (
+                    <div
+                        key={it.id}
+                        className={CSS_ADAPTIVE_MENU_ROW + (it.disabled ? ' sf-disabled' : '')}
+                        role="button"
+                        tabIndex={it.disabled ? -1 : 0}
+                        aria-disabled={it.disabled ? 'true' : 'false'}
+                        onClick={(): void => !it.disabled && handleAdaptiveSelect(it.id)}
+                        onKeyDown={(e: React.KeyboardEvent<HTMLDivElement>): void => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                if (!it.disabled) {
+                                    handleAdaptiveSelect(it.id);
+                                }
+                            }
+                        }}
+                    >
+                        <span className="sf-menu-item-icon" aria-hidden>{icon}</span>
+                        <span className="sf-menu-item-text">{it.text}</span>
+                    </div>
+                );
+            })}
+        </AdaptiveDialogShell>
+    );
+
+    if (isNarrowAdaptive) {
+        return renderAdaptiveMenu();
+    }
 
     return (
         <>
@@ -359,7 +500,7 @@ const ColumnMenu: React.FC<ColumnMenuProps> = ({
                     focusModule?.setGridFocus?.(true);
                     grid.onColumnMenuClose?.({
                         column,
-                        target: targetElement.current,
+                        target: targetRef?.current ?? targetElement.current,
                         event: undefined
                     });
                     onClose();

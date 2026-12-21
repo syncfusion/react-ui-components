@@ -6,8 +6,11 @@ import { IPopup, Popup, CollisionType, CollisionAxis, PopupAnimationOptions, Pop
     AlignmentPoint, HorizontalAlign, VerticalAlign } from '@syncfusion/react-popups';
 import { Button, Position, Color, Size, Variant, IButton } from '@syncfusion/react-buttons';
 import { useProviderContext, preRender, IAnimation, AnimationOptions, Animation, Effect } from '@syncfusion/react-base';
+import { ChevronDownFillIcon } from '@syncfusion/react-icons';
 import { createPortal } from 'react-dom';
 export { Color, Size, Variant, Position, CollisionAxis, CollisionType, PopupSettings, HorizontalAlign, VerticalAlign, AlignmentPoint };
+
+const DEFAULT_DROPDOWN_ICON: ReactNode = <ChevronDownFillIcon />;
 
 /**
  * ItemModel interface defines properties for each dropdown item.
@@ -162,6 +165,13 @@ export interface DropDownButtonProps {
      * @default Size.Medium
      */
     size?: Size;
+
+    /**
+     * Specifies the dropdown icon element. Customize the default chevron icon.
+     *
+     * @default ChevronDownFillIcon
+     */
+    dropdownIcon?: ReactNode;
 }
 
 /**
@@ -224,6 +234,7 @@ export const DropDownButton: ForwardRefExoticComponent<IDropDownButtonProps & Re
             color,
             variant,
             size = Size.Medium,
+            dropdownIcon = DEFAULT_DROPDOWN_ICON,
             onClose,
             onOpen,
             onSelect,
@@ -390,8 +401,9 @@ export const DropDownButton: ForwardRefExoticComponent<IDropDownButtonProps & Re
             popupSettings,
             color,
             variant,
-            size
-        }), [iconPosition, icon, items, lazyOpen, itemTemplate, popupSettings, color, variant, size]);
+            size,
+            dropdownIcon
+        }), [iconPosition, icon, items, lazyOpen, itemTemplate, popupSettings, color, variant, size, dropdownIcon]);
 
         const animationOption: {
             name: Effect;
@@ -596,7 +608,7 @@ export const DropDownButton: ForwardRefExoticComponent<IDropDownButtonProps & Re
                     className={`${className} sf-dropdown-btn sf-drp-btn-${size.toLowerCase().substring(0, 2)} ${isPopupOpen ? 'sf-active' : ''}`}
                     icon={icon}
                     color={color}
-                    dropIcon={true}
+                    dropdownIcon={dropdownIcon}
                     variant={variant}
                     size={size}
                     iconPosition={iconPosition}

@@ -13,6 +13,9 @@ import { MoreIndicator } from './more-indicator';
 import useCellInteraction from '../hooks/useCellInteraction';
 import { ResourceLevel } from '../services/ResourceGroupingService';
 import { MAX_EVENTS_STACK_MONTH } from '../utils/default-props';
+import { InlineCellAppointment } from './inline-cell-appointment';
+import { useVerticalViewVirtualizer, VerticalVirtualState } from '../context/vertical-virtual-context';
+import { ColumnSpacer } from './column-spacer';
 
 export const MonthCells: FC<MonthCellsProps> = (props: MonthCellsProps) => {
     const { weekRenderDates, hideOtherMonths, rowIndex, onHeightCalculated, resourceWorkCells } = props;
@@ -22,7 +25,8 @@ export const MonthCells: FC<MonthCellsProps> = (props: MonthCellsProps) => {
         cellHeader,
         cell,
         rowAutoHeight,
-        getAvailableViews
+        getAvailableViews,
+        inlineEditing
     } = useSchedulerPropsContext();
 
     const {
@@ -30,7 +34,12 @@ export const MonthCells: FC<MonthCellsProps> = (props: MonthCellsProps) => {
         handleMoreClick
     } = useMonthCells(props);
 
-    const workCells: MonthCell[] = resourceWorkCells || defaultCells;
+    const virtualizer: VerticalVirtualState = useVerticalViewVirtualizer();
+    const allWorkCells: MonthCell[] = resourceWorkCells || defaultCells;
+    const isVirtualized: boolean = virtualizer.enabled && !!resourceWorkCells;
+    const workCells: MonthCell[] = isVirtualized
+        ? allWorkCells.slice(virtualizer.startIndex, virtualizer.endIndex + 1)
+        : allWorkCells;
     const { handleCellClick, handleCellDoubleClick, handleKeyDown } = useCellInteraction();
     const { handleDateClick } = useNavigate();
     const {
@@ -60,10 +69,16 @@ export const MonthCells: FC<MonthCellsProps> = (props: MonthCellsProps) => {
             const dateKey: string = DateService.generateDateKey(date);
             const visibleEvents: ProcessedEventsData[] = getVisibleEvents(dateKey, resourceLeaf);
 
+            const isFirstOrOnlySegment: (eventInfo: ProcessedEventsData) => boolean =
+                (eventInfo: ProcessedEventsData): boolean => {
+                    const { totalSegments, isFirstSegmentInRenderRange } = eventInfo;
+                    if (!totalSegments || totalSegments <= 1) { return true; }
+                    return isFirstSegmentInRenderRange;
+                };
+
             if (hasAllDayBlock(dateKey, resourceLeaf)) {
                 const event: ProcessedEventsData = getAlldayBlockEvent(dateKey, resourceLeaf);
-                if (event && ((event.totalSegments && event.totalSegments > 1 && event.isFirstSegmentInRenderRange) ||
-                    (!event.totalSegments || event.totalSegments <= 1))) {
+                if (event && isFirstOrOnlySegment(event)) {
                     return (
                         <DayEvent
                             key={event.eventKey || event.event.guid}
@@ -76,22 +91,16 @@ export const MonthCells: FC<MonthCellsProps> = (props: MonthCellsProps) => {
                 }
             }
 
-            return visibleEvents.map((eventInfo: ProcessedEventsData) => {
-                const { totalSegments, isFirstSegmentInRenderRange, event, eventKey } = eventInfo;
-
-                if (!event.isBlock && ((totalSegments && totalSegments > 1 && isFirstSegmentInRenderRange) ||
-                    (!totalSegments || totalSegments <= 1))) {
-                    return (
-                        <DayEvent
-                            key={eventKey || eventInfo.event.guid}
-                            {...eventInfo}
-                            weekRenderDates={weekRenderDates}
-                            groupIndex={groupIndex}
-                        />
-                    );
-                }
-                return null;
-            });
+            return visibleEvents
+                .filter((eventInfo: ProcessedEventsData): boolean => !eventInfo.event.isBlock && isFirstOrOnlySegment(eventInfo))
+                .map((eventInfo: ProcessedEventsData): ReactNode => (
+                    <DayEvent
+                        key={eventInfo.eventKey || eventInfo.event.guid}
+                        {...eventInfo}
+                        weekRenderDates={weekRenderDates}
+                        groupIndex={groupIndex}
+                    />
+                ));
         };
 
     const renderBlockIndicator: () => ReactNode = (): ReactNode => {
@@ -107,11 +116,19 @@ export const MonthCells: FC<MonthCellsProps> = (props: MonthCellsProps) => {
     }, [calculatedRowHeight]);
 
     return (
-        <div className={CSS_CLASSES.WORK_CELLS_ROW} style={{ height: (rowAutoHeight || maxEventsStack >= 3) ? calculatedRowHeight : '' }}>
-            {workCells.map((monthCell: MonthCell): ReactNode => {
+        <div
+            className={CSS_CLASSES.WORK_CELLS_ROW}
+            role={isVirtualized ? 'row' : undefined}
+            style={{ height: (rowAutoHeight || maxEventsStack >= 3) ? calculatedRowHeight : '' }}
+        >
+            {isVirtualized && <ColumnSpacer width={virtualizer.paddingStart} />}
+            {workCells.map((monthCell: MonthCell, cellIndex: number): ReactNode => {
+                const ariaProps: { role?: string; 'aria-colindex'?: number } = isVirtualized
+                    ? { role: 'gridcell', 'aria-colindex': virtualizer.startIndex + cellIndex + 1 }
+                    : {};
                 if (hideOtherMonths && monthCell.className.includes('sf-other-month')) {
                     return (
-                        <div key={monthCell.key} className={monthCell.className} />
+                        <div key={monthCell.key} className={monthCell.className} {...ariaProps} />
                     );
                 }
                 const dateKey: string = DateService.generateDateKey(monthCell.date);
@@ -123,6 +140,8 @@ export const MonthCells: FC<MonthCellsProps> = (props: MonthCellsProps) => {
                         className={monthCell.className}
                         data-date={monthCell.dateTimestamp}
                         data-group-index={monthCell.groupIndex}
+                        aria-disabled={monthCell.className.includes(CSS_CLASSES.DISABLED) ? true : undefined}
+                        {...ariaProps}
                         onClick={(e: MouseEvent<HTMLElement>) => handleCellClick(e, monthCell.date, true)}
                         onDoubleClick={(e: MouseEvent<HTMLElement>) => handleCellDoubleClick(e, monthCell.date, true)}
                         onKeyDown={(e: React.KeyboardEvent<HTMLElement>) => { handleKeyDown(e, monthCell.date, true); }}
@@ -145,11 +164,19 @@ export const MonthCells: FC<MonthCellsProps> = (props: MonthCellsProps) => {
                         <div className={CSS_CLASSES.APPOINTMENT_WRAPPER}>
                             {renderEvents(monthCell.date, resourceLeaf, monthCell.groupIndex)}
                             {!rowAutoHeight && hasMoreIndicator(dateKey, resourceLeaf) && renderMoreIndicator(monthCell.date, resourceLeaf)}
+                            <InlineCellAppointment
+                                surface='work'
+                                date={monthCell.date}
+                                groupIndex={monthCell.groupIndex}
+                                className={CSS_CLASSES.INLINE_APPOINTMENT}
+                                enabled={inlineEditing}
+                            />
                         </div>
                         {cell && cell({ date: monthCell.date, type: 'monthCell' })}
                     </div>
                 );
             })}
+            {isVirtualized && <ColumnSpacer width={virtualizer.paddingEnd} />}
         </div>
     );
 };

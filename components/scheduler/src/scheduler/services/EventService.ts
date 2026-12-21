@@ -1,14 +1,14 @@
 import { CSSProperties } from 'react';
 import { EventFields, EventModel, SchedulerGroup, SchedulerResource, TimeScaleProps } from '../types/scheduler-types';
-import { ProcessedEventsData, CellData } from '../types/internal-interface';
+import { ProcessedEventsData, CellData, EventAriaLabelOptions } from '../types/internal-interface';
 import { DateService, MS_PER_DAY } from './DateService';
 import { PositioningService } from './PositioningService';
 import { Timezone } from './Timezone';
-import { getCellFromIndex, getEventMaxID } from '../utils/actions';
+import { getCellFromIndex, getEventMaxID, getFirstVisibleColumn } from '../utils/actions';
 import { CSS_CLASSES } from '../common/constants';
 import { DEFAULT_FIELDS, MAX_EVENTS_STACK_ALLDAY } from '../utils/default-props';
 import { ResourceGroupingMetadata, ResourceLevel, TimelineResourceRowMeta } from './ResourceGroupingService';
-import { isNullOrUndefined } from '@syncfusion/react-base';
+import { isNullOrUndefined, formatDate } from '@syncfusion/react-base';
 
 export const ALL_DAY_EVENT_HEIGHT: number = 24;
 export const EVENTS_GAP: number = 4;
@@ -20,6 +20,8 @@ export const SLOT_ROW_HEIGHT: number = 80;
 export const BASE_COLUMN_WIDTH: number = 86;
 export const EVENT_GAP: number = 2;
 export const BLOCKINDICATOR_WIDTH: number = 18;
+
+type ResourceValue = string | number | (string | number)[] | null | undefined;
 
 /** @private */
 export class EventService {
@@ -100,6 +102,8 @@ export class EventService {
 
         // Default field mappings if none provided
         const fieldMappings: EventFields = fields || DEFAULT_FIELDS;
+        const mappedSourceKeys: Set<string> = new Set(Object.values(fieldMappings));
+        const mappedFieldKeys: Set<string> = new Set(Object.values(DEFAULT_FIELDS));
 
         return events.map((eventData: Record<string, any>): EventModel => {
             const mappedEvent: Partial<EventModel> = {};
@@ -160,11 +164,12 @@ export class EventService {
             }
 
             // Preserve any additional fields from the original event that are not mapped
-            const mappedSourceKeys: Set<string> = new Set(Object.values(fieldMappings));
-            const mappedFieldKeys: Set<string> = new Set(Object.values(DEFAULT_FIELDS));
-            const preservedExtras: Record<string, any> = Object.fromEntries(
-                Object.entries(eventData).filter(([key]: [string, any]) => !(mappedSourceKeys.has(key) && mappedFieldKeys.has(key)))
-            );
+            const preservedExtras: Record<string, any> = {};
+            for (const key of Object.keys(eventData)) {
+                if (!(mappedSourceKeys.has(key) && mappedFieldKeys.has(key))) {
+                    preservedExtras[key as string] = eventData[key as string];
+                }
+            }
             Object.assign(mappedEvent as Record<string, any>, preservedExtras);
 
             mappedEvent.guid = EventService.generateEventGuid();
@@ -289,7 +294,7 @@ export class EventService {
         });
     }
 
-    static resolveOverlappingEvents(events: ProcessedEventsData[]): ProcessedEventsData[][] {
+    static resolveOverlappingEvents(events: ProcessedEventsData[], resourceFields?: string[]): ProcessedEventsData[][] {
         if (!events || events.length === 0) {
             return [];
         }
@@ -304,6 +309,7 @@ export class EventService {
             }
             const conflicts: ProcessedEventsData[] = prioritizedEvents.filter((otherEvent: ProcessedEventsData) =>
                 eventInfo !== otherEvent && !processedEvents.has(otherEvent) && this.eventsOverlap(eventInfo, otherEvent)
+                && this.sharesResources(eventInfo.event, otherEvent.event, resourceFields)
             );
             const group: ProcessedEventsData[] = [{
                 ...eventInfo,
@@ -368,10 +374,11 @@ export class EventService {
      *
      * @param {EventModel[]} events - Array of events to filter
      * @param {Date[]} renderDates - Array of render dates for date-based grouping
+     * @param {string[]} [resourceFields] - Event field names of the grouped resources; when given, only events that share a resource conflict
      * @returns {EventModel[]} - Filtered array containing only non-overlapping events (highest priority from each group within same date)
      * @private
      */
-    static filterNonOverlappingEvents(events: EventModel[], renderDates: Date[]): EventModel[] {
+    static filterNonOverlappingEvents(events: EventModel[], renderDates: Date[], resourceFields?: string[]): EventModel[] {
         if (!events || events.length === 0 || !renderDates || renderDates.length === 0) {
             return events;
         }
@@ -398,7 +405,7 @@ export class EventService {
 
             if (processedEvents.length === 0) { return; }
 
-            const resolvedGroups: ProcessedEventsData[][] = this.resolveOverlappingEvents(processedEvents);
+            const resolvedGroups: ProcessedEventsData[][] = this.resolveOverlappingEvents(processedEvents, resourceFields);
             const processedEventGuids: Set<string> = new Set(processedEvents.map((e: ProcessedEventsData) => e.event.guid || `${e.event.id}`));
             const resolvedGroupGuids: Set<string> = new Set(resolvedGroups.flatMap((group: ProcessedEventsData[]) => group.map((e: ProcessedEventsData) => e.event.guid || `${e.event.id}`)));
 
@@ -450,13 +457,55 @@ export class EventService {
     }
 
     /**
+     * Resolves the event field names of the resources the Scheduler is grouped by.
+     *
+     * @param {SchedulerResource[]} [resources] - Resource configurations
+     * @param {SchedulerGroup} [group] - Group configuration
+     * @returns {string[] | undefined} Field names in group order, or `undefined` when resources are not grouped
+     * @private
+     */
+    static getGroupedResourceFields(resources?: SchedulerResource[], group?: SchedulerGroup): string[] | undefined {
+        if (!resources?.length || !group?.resources?.length) { return undefined; }
+        const fields: string[] = group.resources
+            .map((name: string) => resources.find((resource: SchedulerResource) => resource.name === name)?.field)
+            .filter((field: string | undefined) => !isNullOrUndefined(field));
+        return fields.length > 0 ? fields : undefined;
+    }
+
+    /**
+     * Checks whether two events are assigned to the same effective resource for every grouped resource field.
+     * Array values (multiple resources) share a resource when any id matches; two unassigned values are the same.
+     * Without `resourceFields` (not grouped) every pair of events shares its resource.
+     *
+     * @param {EventModel} first - First event
+     * @param {EventModel} second - Second event
+     * @param {string[]} [resourceFields] - Event field names of the grouped resources
+     * @returns {boolean} True if the events belong to the same resource
+     * @private
+     */
+    static sharesResources(first: EventModel, second: EventModel, resourceFields?: string[]): boolean {
+        if (!resourceFields?.length) { return true; }
+        return resourceFields.every((field: string) => {
+            const firstIds: (string | number)[] = [first?.[field as keyof EventModel] as ResourceValue].flat()
+                .filter((id: string | number) => !isNullOrUndefined(id));
+            const secondIds: (string | number)[] = [second?.[field as keyof EventModel] as ResourceValue].flat()
+                .filter((id: string | number) => !isNullOrUndefined(id));
+            if (firstIds.length === 0 || secondIds.length === 0) {
+                return firstIds.length === secondIds.length;
+            }
+            return firstIds.some((id: string | number) => secondIds.includes(id));
+        });
+    }
+
+    /**
      * Checks if an event overlaps with any other events in the collection
      *
      * @param {EventModel} event - Event to check
      * @param {EventModel[]} allEvents - All events in the scheduler
+     * @param {string[]} [resourceFields] - Event field names of the grouped resources; when given, only events that share a resource conflict
      * @returns {boolean} True if event overlaps with any other event
      */
-    static checkEventOverlap(event: EventModel, allEvents: EventModel[]): boolean {
+    static checkEventOverlap(event: EventModel, allEvents: EventModel[], resourceFields?: string[]): boolean {
         const newStartTime: Date = event.startTime;
         const newEndTime: Date = event.endTime;
 
@@ -483,6 +532,9 @@ export class EventService {
             if (!oldStartTime || !oldEndTime) {
                 return false;
             }
+            if (!this.sharesResources(event, otherEvent, resourceFields)) {
+                return false;
+            }
             if (isAllDay || event?.isAllDay) {
                 const oldStartDateOnly: Date = DateService.normalizeDate(oldStartTime);
                 const oldEndDateOnly: Date = DateService.normalizeDate(oldEndTime);
@@ -498,9 +550,10 @@ export class EventService {
      *
      * @param {EventModel | EventModel[]} eventData - Event(s) to check
      * @param {EventModel[]} allEvents - All events in the scheduler
+     * @param {string[]} [resourceFields] - Event field names of the grouped resources; when given, only blocks that share a resource conflict
      * @returns {boolean} True if event overlaps with a blocked event
      */
-    static isBlockRange(eventData: EventModel | EventModel[], allEvents?: EventModel[]): boolean {
+    static isBlockRange(eventData: EventModel | EventModel[], allEvents?: EventModel[], resourceFields?: string[]): boolean {
         const eventCollection: EventModel[] = Array.isArray(eventData) ? eventData : [eventData];
 
         if (eventCollection && eventCollection.length === 0) { return false; }
@@ -521,6 +574,7 @@ export class EventService {
                 const eventEnd: Date = event.endTime;
 
                 if (!eventStart || !eventEnd) { continue; }
+                if (!EventService.sharesResources(event, block, resourceFields)) { continue; }
 
                 let overlaps: boolean;
 
@@ -749,17 +803,57 @@ export class EventService {
     }
 
     /**
-     * Gets accessibility label for an event
+     * Gets accessibility label for an event.
      *
      * @param {EventModel} event - The event
+     * @param {EventAriaLabelOptions} [options] - Optional localized labels and formatting values
      * @returns {string} Accessibility label text
      */
-    static getAriaLabel(event: EventModel): string {
-        const { subject, startTime, endTime } = event;
-        const startDateString: string = startTime ? startTime.toString() : '';
-        const endDateString: string = endTime ? endTime.toString() : '';
+    static getAriaLabel(event: EventModel, options: EventAriaLabelOptions = {}): string {
+        const {
+            locale = 'en-US',
+            timeFormat,
+            addTitleLabel = 'Add title',
+            allDayLabel = 'All day',
+            to = 'to',
+            recurringEventLabel = ''
+        } = options;
+        const { subject, location, startTime, endTime, isAllDay, recurrenceRule, recurrenceID } = event;
 
-        return `${subject} Begin From ${startDateString} Ends At ${endDateString}`;
+        const date: (value: Date) => string = (value: Date): string =>
+            formatDate(value, { type: 'date', skeleton: 'full', locale });
+        const time: (value: Date) => string = (value: Date): string =>
+            formatDate(value, { type: 'time', skeleton: 'short', format: timeFormat, locale });
+        const dateTime: (value: Date) => string = (value: Date): string => `${time(value)} ${date(value)}`;
+        const range: (from: string, until: string) => string = (from: string, until: string): string =>
+            `${from} ${to} ${until}`;
+
+        const hasRange: boolean = !!(startTime && endTime);
+        const isMultiDay: boolean = hasRange && !DateService.isSameDay(startTime, endTime);
+        // An all-day event stored as [day 00:00, next day 00:00] still covers a single day.
+        const endsNextMidnight: boolean = hasRange && DateService.isMidnight(endTime) &&
+            DateService.isSameDay(endTime, DateService.addDays(DateService.normalizeDate(startTime), 1));
+        const singleTime: Date | undefined = startTime || endTime;
+
+        let schedule: string = '';
+        if (isAllDay) {
+            const spansDays: boolean = isMultiDay && !endsNextMidnight;
+            const days: string = spansDays ? range(date(startTime), date(endTime)) : (singleTime ? date(singleTime) : '');
+            schedule = [allDayLabel, days].filter(Boolean).join(', ');
+        } else if (isMultiDay) {
+            schedule = range(dateTime(startTime), dateTime(endTime));
+        } else if (hasRange) {
+            schedule = `${range(time(startTime), time(endTime))}, ${date(startTime)}`;
+        } else if (singleTime) {
+            schedule = dateTime(singleTime);
+        }
+
+        return [
+            subject || addTitleLabel,
+            schedule,
+            location ? String(location) : '',
+            (recurrenceRule || recurrenceID) ? recurringEventLabel : ''
+        ].filter(Boolean).join(', ');
     }
 
     /**
@@ -779,7 +873,7 @@ export class EventService {
         if (!event.isBlock) {
             eventClasses.push('sf-appointment');
             if (event.isReadonly) {
-                eventClasses.push('sf-read-only');
+                eventClasses.push(CSS_CLASSES.READ_ONLY);
             }
         } else {
             eventClasses.push('sf-block-appointment');
@@ -841,7 +935,9 @@ export class EventService {
         const filteredEvents: EventModel[] = isResourceScoped ? eventsData : EventService.filterEventsByDateRange(eventsData, renderDates);
         const events: ProcessedEventsData[] = [];
 
-        const usePerResourcePositioning: boolean = Boolean(groupingConfig?.resources?.length) && !isResourceScoped;
+        const hasGroupedResources: boolean = Boolean(groupingConfig?.resources?.length);
+        const usePerResourcePositioning: boolean = hasGroupedResources && !isResourceScoped;
+        const isCellLocalPositioning: boolean = hasGroupedResources && groupingConfig?.byDate === true;
 
         const { sharedPositionMap, positionMapsPerResource } =
             PositioningService.initializePositionMaps(renderDates, usePerResourcePositioning);
@@ -861,7 +957,21 @@ export class EventService {
                 event, resources, positionMapsPerResource, renderDates, sharedPositionMap
             );
 
-            const positionIndex: number = !event.isBlock ?
+            const resolveLane: (date: Date, spanIndex: number) => number | null =
+                (date: Date, spanIndex: number): number | null => {
+                    if (event.isBlock) { return null; }
+                    if (isCellLocalPositioning) {
+                        return EventService.findNonConflictingPosition(
+                            [date],
+                            date,
+                            DateService.addDays(date, 1),
+                            false,
+                            positionMapForEvent
+                        );
+                    }
+                    return spanIndex;
+                };
+            const spanPositionIndex: number | null = (!event.isBlock && !isCellLocalPositioning) ?
                 EventService.findNonConflictingPosition(renderDates, startDate, endDate, includeEndMidnight, positionMapForEvent) : null;
 
             if (isMultiDay) {
@@ -871,6 +981,8 @@ export class EventService {
                         (currentDate.getTime() === endDate.getTime() && includeEndMidnight)
                     );
                     if (!shouldIncludeDate) { continue; }
+
+                    const positionIndex: number | null = resolveLane(currentDate, spanPositionIndex);
 
                     if (!event.isBlock) {
                         PositioningService.setIndexPosition(positionMapForEvent, date, positionIndex);
@@ -918,6 +1030,7 @@ export class EventService {
                     });
                 }
             } else {
+                const positionIndex: number | null = resolveLane(startDate, spanPositionIndex);
                 if (!event.isBlock) {
                     PositioningService.setIndexPosition(positionMapForEvent, startDate, positionIndex);
                 }
@@ -1001,22 +1114,29 @@ export class EventService {
             groupingConfig
         );
 
+        // Only the windowed resource columns are mounted, so the logical column maps to a mounted cell relative to the window start.
+        const firstVisibleColumn: number = getFirstVisibleColumn(schedulerRef);
         const alldayRow: HTMLElement | null = schedulerRef?.querySelector(`.${CSS_CLASSES.ALL_DAY_ROW}`) ?? null;
         if (isAllDaySource && alldayRow) {
             const alldayCells: NodeListOf<HTMLElement> = alldayRow.querySelectorAll<HTMLElement>(`.${CSS_CLASSES.ALL_DAY_CELL}`);
-            targetCell = alldayCells.item(absoluteColumnIndex);
+            targetCell = alldayCells.item(absoluteColumnIndex - firstVisibleColumn);
             topPx = alldayRow.offsetTop;
         } else {
-            targetCell = getCellFromIndex(schedulerRef, eventInfo.rowIndex, absoluteColumnIndex);
+            targetCell = getCellFromIndex(schedulerRef, eventInfo.rowIndex, absoluteColumnIndex - firstVisibleColumn);
             if (isMonthView) {
                 topPx = (targetCell?.querySelector(`.${CSS_CLASSES.APPOINTMENT_WRAPPER}`) as HTMLElement)?.offsetTop;
             } else {
                 topPx = targetCell?.offsetTop;
-                heightPx = Math.max(0, (currentCell.offsetHeight));
+                heightPx = Math.max(0, (currentCell?.offsetHeight ?? 0));
             }
         }
 
         const style: CSSProperties = { top: `${topPx}px`, width: `${widthPx}px`, height: `${heightPx}px` };
+        if (!targetCell) {
+            // The cell is outside the mounted window (e.g. while auto-scrolling): no position can be read, so only the
+            // dimensions are returned (top and inset omitted) and nothing throws.
+            return heightPx === undefined ? { width: style.width } : { width: style.width, height: style.height };
+        }
         if (isRtl) {
             const rightpx: number = targetCell.parentElement ? Math.max(0, (targetCell.parentElement.clientWidth -
                 (targetCell.offsetLeft + targetCell.offsetWidth))) : 0;
@@ -1199,13 +1319,18 @@ export class EventService {
                 groupingConfig
             );
 
-            const targetCell: HTMLElement = getCellFromIndex(schedulerRef, 0, absoluteColumnIndex); // first index '0'
+            const targetCell: HTMLElement = getCellFromIndex(schedulerRef, 0, absoluteColumnIndex - getFirstVisibleColumn(schedulerRef)); // first index '0'
             segment.eventStyle = {
                 top: topPx,
                 height: heightPx,
                 width: `${cellWidth}px`
             };
 
+            // The column is outside the mounted window: no horizontal position can be read, so the segment is omitted.
+            if (!targetCell) {
+                segment.eventStyle = null;
+                return;
+            }
             if (isRtl) {
                 const rightpx: number = targetCell.parentElement ? Math.max(0, (targetCell.parentElement.clientWidth -
                     (targetCell.offsetLeft + targetCell.offsetWidth))) : 0;
@@ -1216,7 +1341,7 @@ export class EventService {
             this.applyResourceColorToSegment(segment, event, resources, resourceColorField, groupIndex, groupingConfig);
         });
 
-        return segments;
+        return segments.filter((segment: ProcessedEventsData): boolean => !!segment.eventStyle);
     }
 
     /**

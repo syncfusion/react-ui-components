@@ -1,140 +1,104 @@
-import { JSX, useEffect, useState } from 'react';
+import { JSX } from 'react';
 import { Chart, Rect } from '../chart-area/chart-interfaces';
-const clipRectRef: { current: null | ((clipRect: Rect) => void); } =
-{
-    current: null as null | ((clipRect: Rect) => void)
-};
+import {
+    ChartIdSource, createScopedRegistry, notifyScoped, ScopedListenerRegistry, triggerScopedVersion, UNSCOPED_ID,
+    useScopedCounter, useScopedVersion, VersionInfo
+} from '../../common/scoped-render-registry';
 
-export const useRegisterClipRectSetter: () => (fn: (clipRect: Rect) => void) => void = () => {
-    return (fn: (clipRect: Rect) => void) => {
-        clipRectRef.current = fn;
-    };
-};
-
-export const useUnregisterClipRectSetter: () => () => void = () => {
-    return () => {
-        clipRectRef.current = null;
-    };
-};
-
-export const useClipRectSetter: () => ((clipRect: Rect) => void) | null = () => {
-    return clipRectRef.current;
-};
-
-// For axis render version
-interface VersionInfo {
-    version: number;
-    id: string;
+export type { ChartIdSource } from '../../common/scoped-render-registry';
+/**
+ * A registered clip rectangle setter and the chart it belongs to.
+ */
+interface ClipRectSetterEntry {
+    setter: (clipRect: Rect) => void;
+    getChartId: () => string | undefined;
 }
 
+/**
+ * Registered clip rectangle setters, most recent last. Each chart registers its own setter, so the axes of a chart
+ * update the clip rectangle of that chart only. Earlier a single setter was shared by all the charts on a page: the
+ * axes of every chart updated (and re-rendered) the chart area of the chart that was mounted last.
+ */
+const clipRectSetters: ClipRectSetterEntry[] = [];
+
+export const useRegisterClipRectSetter: () => (fn: (clipRect: Rect) => void, chartId?: string | (() => string | undefined)) => void
+    = () => {
+        return (fn: (clipRect: Rect) => void, chartId?: string | (() => string | undefined)) => {
+            const getChartId: () => string | undefined = typeof chartId === 'function' ? chartId : () => chartId;
+            clipRectSetters.push({ setter: fn, getChartId });
+        };
+    };
+
+export const useUnregisterClipRectSetter: () => (fn?: (clipRect: Rect) => void) => void = () => {
+    return (fn?: (clipRect: Rect) => void) => {
+        if (!fn) {
+            clipRectSetters.length = 0;
+            return;
+        }
+        for (let i: number = clipRectSetters.length - 1; i >= 0; i--) {
+            if (clipRectSetters[i as number].setter === fn) {
+                clipRectSetters.splice(i, 1);
+            }
+        }
+    };
+};
+
+/**
+ * Returns the clip rectangle setter of a chart.
+ *
+ * @param {string} [chartId] - The chart id. When omitted, the most recently registered setter is returned.
+ * @returns {Function | null} The setter, or `null` when none is registered.
+ * @private
+ */
+export const useClipRectSetter: (chartId?: string) => ((clipRect: Rect) => void) | null = (chartId?: string) => {
+    for (let i: number = clipRectSetters.length - 1; i >= 0; i--) {
+        const entry: ClipRectSetterEntry = clipRectSetters[i as number];
+        if (!chartId || entry.getChartId() === chartId) {
+            return entry.setter;
+        }
+    }
+    return null;
+};
+
 const axisRenderVersions: {[chartId: string]: number} = {};
-let listeners: ((info: VersionInfo) => void)[] = [];
+const axisRenderListeners: ScopedListenerRegistry<VersionInfo> = createScopedRegistry<VersionInfo>();
 
 export const useRegisterAxisRender: () => (chartId?: string) => void = () => {
     return (chartId?: string) => {
-        const id: string = chartId || 'default';
-
-        if (!axisRenderVersions[id as string]) {
-            axisRenderVersions[id as string] = 0;
-        }
-
-        axisRenderVersions[id as string]++;
-        listeners.forEach((fn: (info: VersionInfo) => void) => fn({version: axisRenderVersions[id as string], id}));
+        triggerScopedVersion(axisRenderListeners, axisRenderVersions, chartId);
     };
 };
 
-export const useAxisRenderVersion: (chartId?: string) => VersionInfo = (chartId?: string) => {
-    const id: string = chartId || 'default';
-
-    if (axisRenderVersions[id as string] === undefined) {
-        axisRenderVersions[id as string] = 0;
-    }
-
-    const [versionInfo, setVersionInfo] = useState<VersionInfo>({
-        version: axisRenderVersions[id as string] || 0,
-        id
-    });
-
-    useEffect(() => {
-        const updateVersion: (info: VersionInfo) => void = (info: VersionInfo) => {
-            // Update when any version changes - components can check the ID
-            setVersionInfo(info);
-        };
-
-        listeners.push(updateVersion);
-        return () => {
-            listeners = listeners.filter((fn: (info: VersionInfo) => void) => fn !== updateVersion);
-        };
-    }, []);
-
-    return versionInfo;
+export const useAxisRenderVersion: (chartId?: ChartIdSource) => VersionInfo = (chartId?: ChartIdSource) => {
+    return useScopedVersion(axisRenderListeners, axisRenderVersions, chartId);
 };
 
 // For series render version
 const seriesRenderVersions: {[chartId: string]: number} = {};
-let seriesListeners: ((info: VersionInfo) => void)[] = [];
+const seriesListeners: ScopedListenerRegistry<VersionInfo> = createScopedRegistry<VersionInfo>();
 
 export const useRegisterSeriesRender: () => (chartId?: string) => void = () => {
     return (chartId?: string) => {
-        const id: string = chartId || 'default';
-
-        if (!seriesRenderVersions[id as string]) {
-            seriesRenderVersions[id as string] = 0;
-        }
-
-        seriesRenderVersions[id as string]++;
-        seriesListeners.forEach((fn: (info: VersionInfo) => void) => fn({version: seriesRenderVersions[id as string], id}));
+        triggerScopedVersion(seriesListeners, seriesRenderVersions, chartId);
     };
 };
 
-export const useSeriesRenderVersion: (chartId?: string) => VersionInfo = (chartId?: string) => {
-    const id: string = chartId || 'default';
-
-    if (seriesRenderVersions[id as string] === undefined) {
-        seriesRenderVersions[id as string] = 0;
-    }
-
-    const [versionInfo, setVersionInfo] = useState<VersionInfo>({
-        version: seriesRenderVersions[id as string] || 0,
-        id
-    });
-
-    useEffect(() => {
-        const updateVersion: (info: VersionInfo) => void = (info: VersionInfo) => {
-            // Update when any version changes - components can check the ID
-            setVersionInfo(info);
-        };
-
-        seriesListeners.push(updateVersion);
-        return () => {
-            seriesListeners = seriesListeners.filter((fn: (info: VersionInfo) => void) => fn !== updateVersion);
-        };
-    }, []);
-
-    return versionInfo;
+export const useSeriesRenderVersion: (chartId?: ChartIdSource) => VersionInfo = (chartId?: ChartIdSource) => {
+    return useScopedVersion(seriesListeners, seriesRenderVersions, chartId);
 };
 
 let zoomToolkitVersion: number = 0;
-let zoomToolkitListeners: ((version: number) => void)[] = [];
+const zoomToolkitListeners: ScopedListenerRegistry<number> = createScopedRegistry<number>();
 
-export const useRegisterZoomToolkitVisibility: () => () => void = () => {
-    return () => {
+export const useRegisterZoomToolkitVisibility: () => (chartId?: string) => void = () => {
+    return (chartId?: string) => {
         zoomToolkitVersion++;
-        zoomToolkitListeners.forEach((fn: (version: number) => void) => fn(zoomToolkitVersion));
+        notifyScoped(zoomToolkitListeners, chartId || UNSCOPED_ID, zoomToolkitVersion);
     };
 };
 
-export const useZoomToolkitVisibility: () => number = (): number => {
-    const [version, setVersion] = useState(zoomToolkitVersion);
-
-    useEffect(() => {
-        zoomToolkitListeners.push(setVersion);
-        return () => {
-            zoomToolkitListeners = zoomToolkitListeners.filter((fn: (version: number) => void) => fn !== setVersion);
-        };
-    }, []);
-
-    return version;
+export const useZoomToolkitVisibility: (chartId?: ChartIdSource) => number = (chartId?: ChartIdSource): number => {
+    return useScopedCounter(zoomToolkitListeners, zoomToolkitVersion, chartId);
 };
 
 /**
@@ -296,50 +260,20 @@ export function getZoomRectSetter(): ((rect: JSX.Element | null) => void) | null
 }
 
 const axisVersion: { [chartId: string]: number } = {};
-let axisListeners: ((info: VersionInfo) => void)[] = [];
+const axisListeners: ScopedListenerRegistry<VersionInfo> = createScopedRegistry<VersionInfo>();
 
 export const useRegisterAxesRender: () => (chartId?: string) => void = () => {
     return (chartId?: string) => {
-        const id: string = chartId || 'default';
-
-        if (!axisVersion[id as string]) {
-            axisVersion[id as string] = 0;
-        }
-
-        axisVersion[id as string]++;
-        axisListeners.forEach((fn: (info: VersionInfo) => void) => fn({ version: axisVersion[id as string], id }));
+        triggerScopedVersion(axisListeners, axisVersion, chartId);
     };
 };
 
-export const useAxesRendereVersion: (chartId?: string) => VersionInfo = (chartId?: string) => {
-    const id: string = chartId || 'default';
-
-    if (axisVersion[id as string] === undefined) {
-        axisVersion[id as string] = 0;
-    }
-
-    const [versionInfo, setVersionInfo] = useState<VersionInfo>({
-        version: axisVersion[id as string] || 0,
-        id
-    });
-
-    useEffect(() => {
-        const updateVersion: (info: VersionInfo) => void = (info: VersionInfo) => {
-            // Update when any version changes - components can check the ID
-            setVersionInfo(info);
-        };
-
-        axisListeners.push(updateVersion);
-        return () => {
-            axisListeners = axisListeners.filter((fn: (info: VersionInfo) => void) => fn !== updateVersion);
-        };
-    }, []);
-
-    return versionInfo;
+export const useAxesRendereVersion: (chartId?: ChartIdSource) => VersionInfo = (chartId?: ChartIdSource) => {
+    return useScopedVersion(axisListeners, axisVersion, chartId);
 };
 
 const legendShapeVersions: {[chartId: string]: number} = {};
-let legendShapeListeners: ((info: VersionInfo) => void)[] = [];
+const legendShapeListeners: ScopedListenerRegistry<VersionInfo> = createScopedRegistry<VersionInfo>();
 
 /**
  * Hook to register legend shape change trigger function
@@ -348,71 +282,47 @@ let legendShapeListeners: ((info: VersionInfo) => void)[] = [];
  */
 export const useRegisterLegendShapeRender: () => (chartId?: string) => void = () => {
     return (chartId?: string) => {
-        const id: string = chartId || 'default';
-
-        if (!legendShapeVersions[id as string]) {
-            legendShapeVersions[id as string] = 0;
-        }
-
-        legendShapeVersions[id as string]++;
-        legendShapeListeners.forEach((fn: (info: VersionInfo) => void) => fn({version: legendShapeVersions[id as string], id}));
+        triggerScopedVersion(legendShapeListeners, legendShapeVersions, chartId);
     };
 };
 
 /**
  * Hook to subscribe to legend shape changes
  *
- * @param {string} [chartId] - Optional chart ID
+ * @param {ChartIdSource} [chartId] - Optional chart ID, or a function returning it. When provided, only the changes of this chart are received.
  * @returns {VersionInfo} The current version info for legend shape changes
  */
-export const useLegendShapeRenderVersion: (chartId?: string) => VersionInfo = (chartId?: string): VersionInfo => {
-    const id: string = chartId || 'default';
-
-    if (legendShapeVersions[id as string] === undefined) {
-        legendShapeVersions[id as string] = 0;
-    }
-
-    const [versionInfo, setVersionInfo] = useState<VersionInfo>({
-        version: legendShapeVersions[id as string] || 0,
-        id
-    });
-
-    useEffect(() => {
-        const updateVersion: (info: VersionInfo) => void = (info: VersionInfo) => {
-            setVersionInfo(info);
-        };
-
-        legendShapeListeners.push(updateVersion);
-        return () => {
-            legendShapeListeners = legendShapeListeners.filter((fn: (info: VersionInfo) => void) => fn !== updateVersion);
-        };
-    }, []);
-
-    return versionInfo;
+export const useLegendShapeRenderVersion: (chartId?: ChartIdSource) => VersionInfo = (chartId?: ChartIdSource): VersionInfo => {
+    return useScopedVersion(legendShapeListeners, legendShapeVersions, chartId);
 };
 
 let axisOutSideVersion: number = 0;
-let axisOutsideListeres: ((v: number) => void)[] = [];
-export const useRegisterAxieOutsideRender: () => () => void = () => {
-    return () => {
+const axisOutsideListeres: ScopedListenerRegistry<number> = createScopedRegistry<number>();
+export const useRegisterAxieOutsideRender: () => (chartId?: string) => void = () => {
+    return (chartId?: string) => {
         axisOutSideVersion++;
         setTimeout(() => {
-            axisOutsideListeres.forEach((fn: (v: number) => void) =>
-                fn(axisOutSideVersion)
-            );
+            notifyScoped(axisOutsideListeres, chartId || UNSCOPED_ID, axisOutSideVersion);
         }, 0);
     };
 };
 
-export const useAxisOutsideRendereVersion: () => number = (): number => {
-    const [version, setVersion] = useState(axisOutSideVersion);
-
-    useEffect(() => {
-        axisOutsideListeres.push(setVersion);
-        return () => {
-            axisOutsideListeres = axisOutsideListeres.filter((fn: (v: number) => void) => fn !== setVersion);
-        };
-    }, []);
-
-    return version;
+export const useAxisOutsideRendereVersion: (chartId?: ChartIdSource) => number = (chartId?: ChartIdSource): number => {
+    return useScopedCounter(axisOutsideListeres, axisOutSideVersion, chartId);
 };
+
+/**
+ * Removes the render notification versions and the event handler lists stored for a chart that has been removed
+ * from the page.
+ *
+ * @param {string} chartId - The id of the removed chart element.
+ * @returns {void}
+ * @private
+ */
+export function releaseChartRegistryEntries(chartId: string): void {
+    delete axisRenderVersions[chartId as string];
+    delete seriesRenderVersions[chartId as string];
+    delete axisVersion[chartId as string];
+    delete legendShapeVersions[chartId as string];
+    delete chartEventHandlers[chartId as string];
+}

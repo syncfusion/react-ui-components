@@ -4,7 +4,7 @@ import { AxisDataProps, Chart, ChartSizeProps, ChartTrendlineModel, VisibleRange
 import { Animation } from '../../common';
 import { HorizontalAlignment, VerticalAlignment } from '@syncfusion/react-base';
 import { JSX } from 'react';
-import { FadeOutMode, LegendPosition, TextOverflow, Theme, TitlePosition } from '../../common';
+import { FadeOutMode, LegendPosition, TextOverflow, Theme, TitlePosition, LegendLayout } from '../../common';
 import { ConnectorProps, FocusOutlineProps } from '../../common/interfaces';
 import { AnnotationCoordinateUnit } from '../../common/annotation';
 
@@ -790,6 +790,27 @@ export interface ChartZoomSettingsProps {
 }
 
 /**
+ * Defines the complete virtual range used by a DateTime lazy-loading scrollbar.
+ */
+export interface ChartScrollbarRangeProps {
+    /**
+     * Specifies the minimum value of the complete virtual DateTime range.
+     * Both minimum and maximum must be provided to enable range-based lazy loading.
+     *
+     * @default null
+     */
+    minimum?: Date | string | number | null;
+
+    /**
+     * Specifies the maximum value of the complete virtual DateTime range.
+     * Both minimum and maximum must be provided to enable range-based lazy loading.
+     *
+     * @default null
+     */
+    maximum?: Date | string | number | null;
+}
+
+/**
  *  Defines configuration options for enabling and customizing the scrollbar associated with an axis.
  */
 export interface ChartScrollbarProps {
@@ -799,6 +820,23 @@ export interface ChartScrollbarProps {
      * @default true
      */
     enable?: boolean;
+
+    /**
+     * Specifies the total number of data points available for lazy loading on a Double or Logarithmic axis.
+     * The scrollbar uses this value to calculate its size and position, so the series data source needs to
+     * contain only the points for the currently visible range.
+     * @default null
+     */
+    pointsLength?: number | null;
+
+    /**
+     * Specifies the complete date range available for lazy loading on a DateTime axis.
+     * The scrollbar uses this range to calculate its size and position.
+     * Lazy loading is enabled only when both minimum and maximum are set to valid dates, and minimum is earlier than maximum.
+     *
+     * @default { minimum: null, maximum: null }
+     */
+    range?: ChartScrollbarRangeProps;
 
     /**
      * Specifies the thickness of the scrollbar track. For horizontal scrollbars this represents height;
@@ -897,6 +935,40 @@ export interface ResizeCircleSettingProps {
      * @default '#6E6E6E'
      */
     arrowColor?: string;
+}
+
+/**
+ * Represents a resolved range requested by a lazy-loading scrollbar interaction.
+ */
+export interface ChartScrollRangeProps {
+    /** The minimum value of the requested range. */
+    minimum: number | Date;
+
+    /** The maximum value of the requested range. */
+    maximum: number | Date;
+}
+
+/**
+ * Represents the event arguments for a lazy-loading scrollbar interaction.
+ */
+export interface ChartScrollEvent {
+    /** The value type of the axis affected by the scrollbar interaction. */
+    axisValueType?: AxisValueType;
+
+    /** The name of the affected axis. */
+    axisName: string;
+
+    /** The requested range before the current interaction. */
+    previousRange: ChartScrollRangeProps;
+
+    /** The range requested by the current interaction. */
+    currentRange: ChartScrollRangeProps;
+
+    /** The zoom factor represented by the scrollbar thumb. */
+    zoomFactor: number;
+
+    /** The zoom position represented by the scrollbar thumb. */
+    zoomPosition: number;
 }
 
 /**
@@ -1300,6 +1372,28 @@ export interface ChartComponentProps {
     onZoomStart?: (args: ZoomStartEvent) => void;
 
     /**
+     * Triggers once when the user starts dragging or resizing the lazy-loading scrollbar.
+     * @event onScrollStart
+     */
+    onScrollStart?: (args: ChartScrollEvent) => void;
+
+    /**
+     * Triggers repeatedly while the scrollbar range changes as the user drags or resizes the lazy-loading scrollbar.
+     * Because this event fires frequently, use it for lightweight updates such as displaying the current range,
+     * and avoid expensive operations such as fetching data.
+     * @event onScrollChanged
+     */
+    onScrollChanged?: (args: ChartScrollEvent) => void;
+
+    /**
+     * Triggers once when the user finishes dragging or resizing the lazy-loading scrollbar.
+     * Use args.currentRange to fetch the data for the new visible range, and update the series data source through React state.
+     *
+     * @event onScrollEnd
+     */
+    onScrollEnd?: (args: ChartScrollEvent) => void;
+
+    /**
      * Triggered when the mouse moves over the chart.
      * Provides information about the mouse event, including the target element and pointer coordinates relative to the chart.
      *
@@ -1474,6 +1568,21 @@ export interface ChartComponentProps {
      * ```
      */
     noDataTemplate?: string | Function;
+
+    /**
+     * When `true`, numbers rendered by the chart use the culture's group separator.
+     * Applies to axis labels, data labels, tooltip, trackball and crosshair labels.
+     * The separator character and grouping pattern come from the chart's active locale.
+     *
+     * @default false
+     *
+     * @example
+     * ```tsx
+     * <Chart useGroupingSeparator={true}>
+     * </Chart>
+     * ```
+     */
+    useGroupingSeparator?: boolean;
 }
 
 /**
@@ -3292,6 +3401,17 @@ export interface ChartTooltipProps {
     shared?: boolean;
 
     /**
+     * Specifies whether the tooltip is split into individual tooltips for each series.
+     * When set to true, a separate tooltip is displayed for every visible series that has a data point
+     * at the hovered x-value, and each tooltip is positioned next to its corresponding point.
+     * When set to false, a single tooltip is displayed.
+     * This property is applicable only for Cartesian charts and is ignored for other chart types.
+     *
+     * @default false
+     */
+    split?: boolean;
+
+    /**
      * Sets the background color of the tooltip.
      * Accepts any valid CSS color value (hex, RGB, named colors).
      *
@@ -3885,6 +4005,49 @@ export interface ChartLegendProps {
      * @default 'Series'
      */
     mode?: LegendMode;
+
+    /**
+     * Custom formatter for legend labels.
+     *
+     * The callback receives the legend value and the current label text.
+     * It can return a string, `true` to preserve the default label,
+     * `false` to hide the label, or an `HTMLElement` for custom HTML rendering.
+     */
+    formatter?: (value: number, text: string) => string | boolean | HTMLElement;
+
+    /**
+     * Custom template for legend labels.
+     *
+     * The template may be a string with `{value}` and `{text}` placeholders,
+     * or a function that receives the legend value and current label text.
+     * It can return a string, `true` to preserve the default label,
+     * `false` to hide the label, or an `HTMLElement` for custom HTML rendering.
+     */
+    template?: string | ((value: number, text: string) => string | boolean | HTMLElement);
+
+    /**
+     * Specifies how legend items are arranged within the legend area.
+     *
+     * Available options:
+     * * `Auto` - Intelligently arranges legend items based on available space and maximumColumns.
+     * * `Horizontal` - Arranges legend items in a single horizontal row.
+     * * `Vertical` - Arranges legend items in a single vertical column.
+     *
+     * @default 'Auto'
+     */
+    layout?: LegendLayout;
+
+    /**
+     * Specifies the maximum number of columns that can be used when the legend
+     * layout is set to `Auto`.
+     *
+     * This property is ignored when `layout` is explicitly set to `Horizontal`
+     * or `Vertical`.
+     *
+     * @default null
+     */
+    maximumColumns?: number | null;
+
 }
 
 /**
@@ -5409,21 +5572,65 @@ export interface ChartRadialGradientProps {
 
 
 /**
- * Inputs for the gradient-decision pipeline consumed by the renderer.
+ * Represents the dimensions of a single legend item after measurement.
+ * Used for layout calculations to determine column and row positions.
  *
  * @private
  */
-export interface GradientRenderInfo {
-    /** Namespaced SVG `<defs>` id, e.g. `container_series_0_linear_gradient`. */
-    id: string;
-    /** Resolved `fill="url(#…)"` (or `null` when fallback applies). */
-    fillUrl: string | null;
-    /** Resolved `stroke="url(#…)"` (or `null` when gradient does not target stroke). */
-    strokeUrl: string | null;
-    /** Owner label used in dev-mode diagnostics. */
-    owner: 'series' | 'marker' | 'tooltip' | 'trendline' | 'indicator';
-    /** Per-owner index used for stable id namespacing. */
-    index: number;
+export interface LegendItemSize {
+    /** Width of the legend item in pixels */
+    width: number;
+    /** Height of the legend item in pixels */
+    height: number;
 }
 
+/**
+ * Represents the calculated position and dimension of a legend item within the layout grid.
+ * Used internally by the legend layout engine.
+ *
+ * @private
+ */
+export interface LegendLayoutItem {
+    /** Index of the item within the legend items collection */
+    index: number;
+    /** Measured or assigned width of the legend item */
+    width: number;
+    /** Measured or assigned height of the legend item */
+    height: number;
+    /** X-coordinate position of the legend item */
+    x: number;
+    /** Y-coordinate position of the legend item */
+    y: number;
+    /** Row number of the legend item in the grid */
+    row: number;
+    /** Column number of the legend item in the grid */
+    column: number;
+    /** Whether the legend item is visible */
+    visible: boolean;
+}
 
+/**
+ * Represents the complete calculated layout state for the legend.
+ * Contains dimensions, grid information, and positioned items.
+ *
+ * @private
+ */
+export interface LegendLayoutState {
+    /** Total width of the legend container */
+    width: number;
+    /** Total height of the legend container */
+    height: number;
+    /** Number of columns in the legend grid */
+    columns: number;
+    /** Number of rows in the legend grid */
+    rows: number;
+    /** Width of a single legend item (for fixed-width or Auto layout) */
+    itemWidth: number;
+    /** Height of a single legend item */
+    itemHeight: number;
+    /** Array of calculated layout items with positions */
+    items: LegendLayoutItem[];
+}
+
+// Re-export layout types from common for convenience
+export type { LegendLayout, ChartLegendAlignment } from '../../common';

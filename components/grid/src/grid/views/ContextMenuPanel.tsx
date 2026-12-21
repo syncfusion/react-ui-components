@@ -15,6 +15,7 @@ import { ColumnProps } from '../types/column.interfaces';
 import { IRow } from '../types/interfaces';
 import { ContextMenuOpenEvent, ContextMenuParentItem, ContextMenuPanelRef, ContextMenuArgs, ContextMenuItemProps, ContextMenuClickEvent } from '../types/context.interfaces';
 import { AggregateColumnProps, AggregateRowProps } from '../types/aggregate.interfaces';
+import { TreeGridRow } from '../types/treeData.interfaces';
 import { AggregateType, ColumnPinDirection, ContextMenuItem } from '../types/enum';
 import { SaveIcon } from '@syncfusion/react-icons/src/icons/save';
 import { CloseIcon } from '@syncfusion/react-icons/src/icons/close';
@@ -52,6 +53,18 @@ import { Chart2dStackedBarIcon } from '@syncfusion/react-icons/src/icons/chart-2
 import { Chart2d100PercentStackedBarIcon } from '@syncfusion/react-icons/src/icons/chart-2d-100-percent-stacked-bar';
 import { Chart2dPie2Icon } from '@syncfusion/react-icons/src/icons/chart-2d-pie-2';
 import { ChartScatter } from '@syncfusion/react-icons/src/icons/chart-scatter';
+import { CutIcon } from '@syncfusion/react-icons/src/icons/cut';
+import { CopyIcon } from '@syncfusion/react-icons/src/icons/copy';
+import { PasteIcon } from '@syncfusion/react-icons/src/icons/paste';
+import { AutoFitColumnIcon } from '@syncfusion/react-icons/src/icons/auto-fit-column';
+import { AutoFitAllColumnIcon } from '@syncfusion/react-icons/src/icons/auto-fit-all-column';
+import { ExportPdfIcon } from '@syncfusion/react-icons/src/icons/export-pdf';
+import { ExportExcelIcon } from '@syncfusion/react-icons/src/icons/export-excel';
+import { ExportCsvIcon } from '@syncfusion/react-icons/src/icons/export-csv';
+import { ChevronDownDoubleIcon } from '@syncfusion/react-icons/src/icons/chevron-down-double';
+import { ChevronUpDoubleIcon } from '@syncfusion/react-icons/src/icons/chevron-up-double';
+import { ExpandAll } from '@syncfusion/react-icons/src/icons/expand-all';
+import { ChevronUpDown } from '@syncfusion/react-icons/src/icons/chevron-up-down';
 
 /**
  * ContextMenuPanelBase component manages the right-click context menu for grid interactions.
@@ -71,10 +84,11 @@ const ContextMenuPanelBase: (props: RefAttributes<ContextMenuPanelRef>) => React
             getRowObjectFromUID, getPrimaryKeyFieldNames, pagerRef, goToPage, getColumnByUid, sortByColumn, getColumns,
             removeSortColumn, getSelectedRowIndexes, clearSelection, selectionSettings, clearRowSelection, selectionModule,
             focusModule, aggregates, refresh, pinRows, unpinRows, pinColumn, unpinColumn, pinningSettings,
-            isRowPinnable, enableGridChart } = useGridComputedProvider();
+            isRowPinnable, enableGridChart, clipboardSettings } = useGridComputedProvider();
         const isRowPinningActive: () => boolean = () => isRowPinningEnabled(pinningSettings);
         const isColumnPinningActive: () => boolean = () => isColumnPinningEnabled(pinningSettings);
-        const { editModule, sortModule, cssClass, commandColumnModule, aggregateSelection } = useGridMutableProvider();
+        const { editModule, sortModule, cssClass, commandColumnModule, aggregateSelection, treeModule, treeDataSettings,
+            clipboardModule, autoFitModule } = useGridMutableProvider();
 
         const className: string = `${contextMenuSettings.menuSettings.className ? contextMenuSettings.menuSettings.className : ''} ${cssClass ? cssClass : ''} sf-grid-contextmenu`;
         const localization: IL10n = serviceLocator?.getService<IL10n>('localization');
@@ -195,8 +209,9 @@ const ContextMenuPanelBase: (props: RefAttributes<ContextMenuPanelRef>) => React
          */
         const defaultItems: ContextMenuItem[] = useMemo((): ContextMenuItem[] => {
             return ['Edit', 'Delete', 'Save', 'Cancel', 'SortAscending', 'SortDescending', 'ClearSort', 'FirstPage', 'PrevPage',
-                'LastPage', 'NextPage', 'SelectRow', 'ClearRowSelection', 'ClearSelection', 'Sum', 'Average', 'Min', 'Max',
-                'Count', 'TrueCount', 'FalseCount', 'Custom', 'UnpinRow', 'PinToTop', 'PinToBottom',
+                'LastPage', 'NextPage', 'SelectRow', 'UnselectRow', 'ClearRowSelection', 'ClearSelection', 'Sum', 'Average', 'Min', 'Max',
+                'Count', 'TrueCount', 'FalseCount', 'Custom', 'UnpinRow', 'PinToTop', 'PinToBottom', 'Expand', 'Collapse',
+                'ExpandAll', 'CollapseAll', 'AutoFit', 'AutoFitAll', 'Cut', 'Copy', 'Paste',
                 'PinToLeft', 'PinToRight', 'UnpinColumn', 'Bar', 'StackingBar', 'StackingBar100', 'Pie', 'Column',
                 'StackingColumn', 'StackingColumn100', 'Line', 'StackingLine', 'StackingLine100', 'Area',
                 'StackingArea', 'StackingArea100', 'Scatter'];
@@ -237,6 +252,16 @@ const ContextMenuPanelBase: (props: RefAttributes<ContextMenuPanelRef>) => React
                 ClearSelection: { target: '.sf-grid-content-row', text: localization?.getConstant('clearSelectionLabel'), id: generateItemID('ClearSelection'), icon: <ClearAllIcon /> },
                 SelectRow: { target: '.sf-grid-content-row', text: localization?.getConstant('selectRowLabel'), id: generateItemID('SelectRow'), icon: <FreezeRowIcon /> },
                 ClearRowSelection: { target: '.sf-grid-content-row', text: localization?.getConstant('clearRowSelectionLabel'), id: generateItemID('ClearRowSelection'), icon: <ClearRowSelectionIcon /> },
+                UnselectRow: { target: '.sf-grid-content-row', text: localization?.getConstant('unselectRowLabel'), id: generateItemID('UnselectRow'), icon: <ClearRowSelectionIcon /> },
+                Expand: { target: '.sf-grid-content-row', text: localization?.getConstant('expandRecordLabel'), id: generateItemID('Expand'), icon: <ExpandAll /> },
+                Collapse: { target: '.sf-grid-content-row', text: localization?.getConstant('collapseRecordLabel'), id: generateItemID('Collapse'), icon: <ChevronUpDown /> },
+                ExpandAll: { target: '.sf-grid-content-row', text: localization?.getConstant('expandAllLabel'), id: generateItemID('ExpandAll'), icon: <ChevronDownDoubleIcon /> },
+                CollapseAll: { target: '.sf-grid-content-row', text: localization?.getConstant('collapseAllLabel'), id: generateItemID('CollapseAll'), icon: <ChevronUpDoubleIcon /> },
+                AutoFit: { target: '.sf-grid-header-row', text: localization?.getConstant('autoFitLabel'), id: generateItemID('AutoFit'), icon: <AutoFitColumnIcon /> },
+                AutoFitAll: { target: '.sf-grid-header-row', text: localization?.getConstant('autoFitAllLabel'), id: generateItemID('AutoFitAll'), icon: <AutoFitAllColumnIcon /> },
+                Cut: { target: '.sf-grid-content-row', text: localization?.getConstant('cutRecordLabel'), id: generateItemID('Cut'), icon: <CutIcon /> },
+                Copy: { target: '.sf-grid-content-row', text: localization?.getConstant('copyRecordLabel'), id: generateItemID('Copy'), icon: <CopyIcon /> },
+                Paste: { target: '.sf-grid-content-row', text: localization?.getConstant('pasteRecordLabel'), id: generateItemID('Paste'), icon: <PasteIcon /> },
                 Sum: { target: '.sf-grid-summary-row', text: localization?.getConstant('sumLabel'), id: generateItemID('Sum') },
                 Average: { target: '.sf-grid-summary-row', text: localization?.getConstant('averageLabel'), id: generateItemID('Average') },
                 Min: { target: '.sf-grid-summary-row', text: localization?.getConstant('minLabel'), id: generateItemID('Min') },
@@ -272,7 +297,11 @@ const ContextMenuPanelBase: (props: RefAttributes<ContextMenuPanelRef>) => React
                 Area: { target: '.sf-grid-content-row', text: localization?.getConstant('areaLabel'), id: generateItemID('Area'), icon: <Chart2dAreaIcon /> },
                 StackingArea: { target: '.sf-grid-content-row', text: localization?.getConstant('stackingAreaLabel'), id: generateItemID('StackingArea'), icon: <Chart2dStackedAreaIcon /> },
                 StackingArea100: { target: '.sf-grid-content-row', text: localization?.getConstant('stackingArea100Label'), id: generateItemID('StackingArea100'), icon: <Chart2d100PercentStackedAreaIcon /> },
-                Scatter: { target: '.sf-grid-content-row', text: localization?.getConstant('scatterLabel'), id: generateItemID('Scatter'), icon: <ChartScatter /> }
+                Scatter: { target: '.sf-grid-content-row', text: localization?.getConstant('scatterLabel'), id: generateItemID('Scatter'), icon: <ChartScatter /> },
+                Export: { target: '.sf-grid-content-row', text: localization?.getConstant('exportLabel'), id: generateItemID('Export') },
+                PdfExport: { target: '.sf-grid-content-row', text: localization?.getConstant('pdfExportLabel'), id: generateItemID('PdfExport'), icon: <ExportPdfIcon /> },
+                ExcelExport: { target: '.sf-grid-content-row', text: localization?.getConstant('excelExportLabel'), id: generateItemID('ExcelExport'), icon: <ExportExcelIcon /> },
+                CsvExport: { target: '.sf-grid-content-row', text: localization?.getConstant('csvExportLabel'), id: generateItemID('CsvExport'), icon: <ExportCsvIcon /> }
             };
         }, [localization, generateItemID]);
 
@@ -308,6 +337,40 @@ const ContextMenuPanelBase: (props: RefAttributes<ContextMenuPanelRef>) => React
                 break;
             case 'ClearRowSelection':
                 visible = !element.closest('.sf-grid-edit-form') && selectedRowIndexes.includes(rowObject.rowIndex);
+                break;
+            case 'UnselectRow':
+                visible = !element.closest('.sf-grid-edit-form') && selectedRowIndexes.includes(rowObject.rowIndex);
+                break;
+            case 'Expand':
+            case 'Collapse': {
+                const treeRow: TreeGridRow = rowObject?.data as TreeGridRow;
+                const treeKey: string | undefined = treeRow?.treeKey as string;
+                visible = !!treeDataSettings?.enabled && !!treeRow?.isTreeParent && !!treeKey &&
+                    (item === 'Expand'
+                        ? !treeModule?.expandedKeys?.has(treeKey)
+                        : treeModule?.expandedKeys?.has(treeKey) === true);
+                break;
+            }
+            case 'ExpandAll':
+            case 'CollapseAll':
+                visible = !!treeDataSettings?.enabled;
+                break;
+            case 'AutoFit':
+            case 'AutoFitAll':
+                visible = !!element.closest('.sf-grid-header-row') && !!getColumn()?.allowResize;
+                break;
+            case 'Cut':
+                visible = !!clipboardModule && !element.closest('.sf-grid-edit-form') && clipboardSettings?.enabled !== false &&
+                    clipboardSettings?.allowCut !== false &&
+                    (editModule?.editSettings?.allowDelete !== false);
+                break;
+            case 'Copy':
+                visible = !!clipboardModule && !element.closest('.sf-grid-edit-form') && clipboardSettings?.enabled !== false;
+                break;
+            case 'Paste':
+                visible = !!clipboardModule && !element.closest('.sf-grid-edit-form') && clipboardSettings?.enabled !== false &&
+                    clipboardSettings?.allowPaste !== false &&
+                    editModule?.editSettings?.allowEdit !== false;
                 break;
             case 'UnpinRow':
                 visible = !element.closest('.sf-grid-edit-form') && isRowPinningActive() &&
@@ -364,6 +427,11 @@ const ContextMenuPanelBase: (props: RefAttributes<ContextMenuPanelRef>) => React
             case 'Scatter':
                 visible = enableGridChart;
                 break;
+            case 'PdfExport':
+            case 'ExcelExport':
+            case 'CsvExport':
+                visible = !element.closest('.sf-grid-edit-form');
+                break;
             case 'Sum':
             case 'Average':
             case 'Min':
@@ -378,7 +446,8 @@ const ContextMenuPanelBase: (props: RefAttributes<ContextMenuPanelRef>) => React
             }
             return visible;
         }, [getSelectedRowIndexes, getRowObject, getColumn, getAggregateRowIndex, isAggregateItemVisible,
-            getColumnPinDirection, pinColumn, unpinColumn, pinningSettings, isRowPinnable]);
+            getColumnPinDirection, pinColumn, unpinColumn, pinningSettings, isRowPinnable, treeDataSettings,
+            treeModule, clipboardSettings, clipboardModule, editModule]);
 
         /**
          * Determines if a context menu item should be disabled based on the current grid configuration and state.
@@ -412,9 +481,32 @@ const ContextMenuPanelBase: (props: RefAttributes<ContextMenuPanelRef>) => React
                 case 'PinColumn':
                     disabled = !pinColumn || !isColumnPinningActive();
                     break;
+                case 'Cut':
+                    disabled = !clipboardModule || clipboardSettings?.enabled === false ||
+                        clipboardSettings?.allowCut === false || editModule?.editSettings?.allowDelete === false;
+                    break;
+                case 'Copy':
+                    disabled = !clipboardModule || clipboardSettings?.enabled === false;
+                    break;
+                case 'Paste':
+                    disabled = !clipboardModule || clipboardSettings?.enabled === false ||
+                        clipboardSettings?.allowPaste === false || editModule?.editSettings?.allowEdit === false;
+                    break;
+                case 'AutoFit':
+                case 'AutoFitAll':
+                    disabled = !autoFitModule;
+                    break;
+                case 'ExpandAll':
+                case 'CollapseAll':
+                case 'Expand':
+                case 'Collapse':
+                case 'UnselectRow':
+                    disabled = false;
+                    break;
                 }
                 return disabled;
-            }, [editModule, pagerRef, sortModule, selectionSettings, isRowPinningActive, isColumnPinningActive, pinRows, pinColumn]);
+            }, [editModule, pagerRef, sortModule, selectionSettings, isRowPinningActive, isColumnPinningActive, pinRows, pinColumn,
+                clipboardSettings, clipboardModule, autoFitModule]);
 
         /**
          * Generates menu items from the provided context menu items array.
@@ -426,6 +518,7 @@ const ContextMenuPanelBase: (props: RefAttributes<ContextMenuPanelRef>) => React
                 const selectItems: ContextMenuItemProps[] = [];
                 const pinItems: ContextMenuItemProps[] = [];
                 const pinColumnItems: ContextMenuItemProps[] = [];
+                const exportItems: ContextMenuItemProps[] = [];
                 const barChartItems: ContextMenuItemProps[] = [];
                 const columnChartItems: ContextMenuItemProps[] = [];
                 const lineChartItems: ContextMenuItemProps[] = [];
@@ -439,6 +532,8 @@ const ContextMenuPanelBase: (props: RefAttributes<ContextMenuPanelRef>) => React
                     const isPinItems: boolean = typeof item === 'string' && (item === 'UnpinRow' || item === 'PinToTop' || item === 'PinToBottom');
                     const isPinColumnItems: boolean = typeof item === 'string' &&
                         (item === 'PinToLeft' || item === 'PinToRight' || item === 'UnpinColumn');
+                    const isExportItems: boolean = typeof item === 'string' &&
+                        (item === 'PdfExport' || item === 'ExcelExport' || item === 'CsvExport');
                     const isBarChartItems: boolean = typeof item === 'string' && barChartList.includes(item);
                     const isColumnChartItems: boolean = typeof item === 'string' && columnChartList.includes(item);
                     const isLineChartItems: boolean = typeof item === 'string' && lineChartList.includes(item);
@@ -452,6 +547,8 @@ const ContextMenuPanelBase: (props: RefAttributes<ContextMenuPanelRef>) => React
                         pinItems.push(typeof item === 'string' ? { ...menuItemsInfo[`${item}`], disabled: disabled(item) } : item);
                     } else if (isPinColumnItems) {
                         pinColumnItems.push(typeof item === 'string' ? { ...menuItemsInfo[`${item}`], disabled: disabled(item) } : item);
+                    } else if (isExportItems) {
+                        exportItems.push(typeof item === 'string' ? { ...menuItemsInfo[`${item}`], disabled: disabled(item) } : item);
                     } else if (isBarChartItems) {
                         barChartItems.push(typeof item === 'string' ? { ...menuItemsInfo[`${item}`], disabled: disabled(item) } : item);
                     } else if (isColumnChartItems) {
@@ -498,6 +595,9 @@ const ContextMenuPanelBase: (props: RefAttributes<ContextMenuPanelRef>) => React
                 }
                 if (pinColumnItems.length) {
                     menuItems.push({ ...menuItemsInfo.PinColumn, items: pinColumnItems });
+                }
+                if (exportItems.length) {
+                    menuItems.push({ ...menuItemsInfo.Export, items: exportItems });
                 }
                 if (chartItems.length) {
                     menuItems.push({ ...menuItemsInfo.Chart, items: chartItems });
@@ -579,10 +679,26 @@ const ContextMenuPanelBase: (props: RefAttributes<ContextMenuPanelRef>) => React
          * Handles the context menu closing event. Clears the menu offset position and triggers
          * the onContextMenuClose callback to allow custom cleanup logic.
          */
-        const onClose: () => void = useCallback(() => {
+        const onClose: (event?: Event) => void = useCallback((event?: Event) => {
             offsetPosition.current = null;
             onContextMenuClose?.();
             setOpen(false);
+            if (event?.type === 'keydown' && (event as KeyboardEvent).key === 'Escape') {
+                const editFormSelector: string = '.sf-grid-edit-form, .sf-grid-cell-edit-form';
+                const editTarget: HTMLElement | null = targetElement.current;
+                const editForm: HTMLElement | null = targetRef.current?.querySelector<HTMLElement>(editFormSelector) ?? null;
+                const focusableEditorSelector: string = 'input:not(:disabled), textarea:not(:disabled), select:not(:disabled)';
+                const focusTarget: HTMLElement | null = editTarget?.matches(focusableEditorSelector) &&
+                    editTarget.closest(editFormSelector) ? editTarget :
+                    editForm?.querySelector<HTMLElement>(focusableEditorSelector) ?? null;
+                if (focusTarget) {
+                    requestAnimationFrame(() => {
+                        if (focusTarget.isConnected && focusTarget.closest(editFormSelector)) {
+                            focusTarget.focus();
+                        }
+                    });
+                }
+            }
         }, [onContextMenuClose]);
 
         /**
@@ -649,6 +765,99 @@ const ContextMenuPanelBase: (props: RefAttributes<ContextMenuPanelRef>) => React
                 break;
             case 'ClearRowSelection':
                 clearRowSelection([rowObject.rowIndex]);
+                break;
+            case 'UnselectRow':
+                clearRowSelection([rowObject.rowIndex]);
+                break;
+            case 'Expand': {
+                const treeRow: TreeGridRow = rowObject?.data as TreeGridRow;
+                if (treeRow?.treeKey) {
+                    // Intent-expressing command: guarantees expanded and fires onRowExpand.
+                    treeModule?.expandRow(treeRow.treeKey, treeRow);
+                }
+                break;
+            }
+            case 'Collapse': {
+                const treeRow: TreeGridRow = rowObject?.data as TreeGridRow;
+                if (treeRow?.treeKey) {
+                    // Intent-expressing command: guarantees collapsed and fires onRowCollapse.
+                    treeModule?.collapseRow(treeRow.treeKey, treeRow);
+                }
+                break;
+            }
+            case 'ExpandAll':
+                treeModule?.expandAll?.();
+                break;
+            case 'CollapseAll':
+                treeModule?.collapseAll?.();
+                break;
+            case 'AutoFit':
+                if (column?.field) {
+                    autoFitModule?.autoFitColumns?.([{ field: column.field }]);
+                }
+                break;
+            case 'AutoFitAll':
+                autoFitModule?.autoFitColumns?.();
+                break;
+            case 'Cut':
+                if (treeDataSettings?.enabled) {
+                    // Row-level tree cut (ADR-0030). The row is copied first and
+                    // removed from the hierarchical source only after the copy
+                    // succeeded, so a failed or cancelled copy never destroys
+                    // the record without a clipboard backup.
+                    const treeRowIndex: number = rowObject?.rowIndex ?? -1;
+                    void clipboardModule?.cutTreeRowToClipboard?.(treeRowIndex).then((cutSucceeded: boolean): void => {
+                        if (cutSucceeded && rowObject?.data) {
+                            treeModule?.deleteTreeRecord?.(rowObject.data as Record<string, unknown>);
+                        }
+                    });
+                } else {
+                    void clipboardModule?.cutToClipboard?.();
+                }
+                break;
+            case 'Copy':
+                if (treeDataSettings?.enabled) {
+                    // Row-level tree copy (ADR-0030): the whole right-clicked
+                    // row is serialized, not the focused cell.
+                    void clipboardModule?.copyTreeRowToClipboard?.(rowObject?.rowIndex ?? -1);
+                } else {
+                    void clipboardModule?.copyToClipboard?.();
+                }
+                break;
+            case 'Paste':
+                // The tree-aware routing lives inside useClipboard.pasteFromClipboard
+                // (ADR-0026); the menu only needs to feed the clipboard text through.
+                if (treeDataSettings?.enabled) {
+                    // The right-clicked row is the paste anchor (spec scenario
+                    // RightClickPasteAsBelowSiblingInTreeMode): the new record
+                    // enters the hierarchy under the target row's parent, not
+                    // under whatever row holds keyboard focus.
+                    const anchorRowIndex: number = rowObject?.rowIndex ?? -1;
+                    // Prefer the in-grid copy cache so that a copy performed by
+                    // the grid is not lost when the OS clipboard read is
+                    // denied or resolves to an empty string. Fall back to the
+                    // browser clipboard for text pasted from another source.
+                    const cachedText: string = clipboardModule?.getLastCopyText?.() ?? '';
+                    if (cachedText) {
+                        void clipboardModule?.pasteFromClipboard?.(cachedText, anchorRowIndex);
+                    } else {
+                        navigator.clipboard?.readText?.().then((clipboardText: string) => {
+                            if (clipboardText) {
+                                void clipboardModule?.pasteFromClipboard?.(clipboardText, anchorRowIndex);
+                            }
+                        }).catch(() => {
+                            // Clipboard read permission denied or unavailable; nothing to paste.
+                        });
+                    }
+                } else {
+                    navigator.clipboard?.readText?.().then((clipboardText: string) => {
+                        if (clipboardText) {
+                            void clipboardModule?.pasteFromClipboard?.(clipboardText);
+                        }
+                    }).catch(() => {
+                        // Clipboard read permission denied or unavailable; nothing to paste.
+                    });
+                }
                 break;
             case 'UnpinRow':
                 unpinRows?.([rowObject.data as never]);
@@ -717,7 +926,8 @@ const ContextMenuPanelBase: (props: RefAttributes<ContextMenuPanelRef>) => React
             setOpen(false);
         }, [onContextMenuClick, editModule, pagerRef, goToPage, getColumn, getPrimaryKeyFieldNames, sortByColumn, getRowObject,
             removeSortColumn, clearSelection, selectRow, clearRowSelection, getItemKey, selectionSettings, selectionModule,
-            getAggregateRowIndex, getMatchingAggregateColumn, aggregateSelection, refresh, pinRows, unpinRows]);
+            getAggregateRowIndex, getMatchingAggregateColumn, aggregateSelection, refresh, pinRows, unpinRows,
+            treeModule, treeDataSettings, autoFitModule, clipboardModule]);
 
         /**
          * Shows the context menu at the specified position targeting a specific element.

@@ -17,6 +17,11 @@ interface UseEventPositioningProps {
      * The dates being rendered in the current view
      */
     renderDates: Date[];
+
+    /**
+     * Whether the event is rendered in a Timeline Year day cell
+     */
+    isTimelineYear?: boolean;
 }
 
 /**
@@ -63,7 +68,7 @@ interface UseEventPositioningResult {
  */
 export const useEventPositioning: (props: UseEventPositioningProps) => UseEventPositioningResult =
 (props: UseEventPositioningProps): UseEventPositioningResult => {
-    const { eventInfo, renderDates } = props;
+    const { eventInfo, renderDates, isTimelineYear } = props;
     const { groupConfig } = useResourceGroupingContext();
 
     // Process event model
@@ -78,8 +83,8 @@ export const useEventPositioning: (props: UseEventPositioningProps) => UseEventP
 
     // Calculate position style
     const positionStyle: CSSProperties = useMemo(() => {
-        return PositioningService.calculatePositionStyles(eventInfo, renderDates, groupConfig?.byDate);
-    }, [eventInfo, renderDates]);
+        return PositioningService.calculatePositionStyles(eventInfo, renderDates, groupConfig?.byDate, isTimelineYear);
+    }, [eventInfo, renderDates, isTimelineYear]);
 
     return {
         processedEvent,

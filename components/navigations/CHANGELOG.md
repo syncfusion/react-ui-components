@@ -1,5 +1,51 @@
 # Changelog
 
+## 35.1.37 (2026-12-17)
+
+### Breadcrumb
+
+The Breadcrumb component renders the user's location in a hierarchy as a navigation trail. Each crumb pairs a link with the separator that follows it, with controlled sizing, disabled states, and custom separators and icons.
+
+  **Key features**
+
+  - **Composite API:** Build each crumb with `BreadcrumbList`, `BreadcrumbItem`, `BreadcrumbLink`, `BreadcrumbCurrent`, `BreadcrumbSeparator`, and `BreadcrumbIcon` for a fully composable trail.
+  - **Current Page:** Mark the active location with `BreadcrumbCurrent`, which renders an `aria-current="page"` span and is never interactive.
+  - **Disabled States:** Disable the whole trail with `disabled` on `Breadcrumb`, a single crumb with `disabled` on `BreadcrumbItem`, or one link with `disabled` on `BreadcrumbLink`.
+  - **Size Variants:** Choose `Size.Small`, `Size.Medium`, or `Size.Large` through the `size` prop.
+  - **Custom Separators and Icons:** Pass any content to `BreadcrumbSeparator` to replace the default chevron, and use `BreadcrumbIcon` to place an icon before a label.
+  - **Item Click:** Respond to `onItemClick` for the activated crumb, its containing item, and its sanitized `href`.
+  - **Accessible by Default:** The component renders a `nav` landmark, hides separators and icons from assistive technology, and keeps a disabled link out of the tab order.
+### Tabs
+
+The Tabs component organizes related content into selectable views, rendering a list of tabs with associated content panels, supporting flexible header placement, overflow handling, transition animations, closeable tabs, and rich keyboard navigation for accessibility.
+
+  **Key features**
+
+  - **Controlled and Uncontrolled State:** Manage active tabs with `value`/`onValueChange` for controlled usage or `defaultValue` for uncontrolled usage.
+  - **Composite API:** Compose tabs using `Tabs`, `TabList`, `Tab`, `TabPanels`, `TabPanel`, and optional `TabIndicator` for flexible layout design.
+  - **Header Placement:** Position tab headers relative to panels at `Top`, `Bottom`, `Left`, or `Right` to support horizontal and vertical layouts.
+  - **Overflow Modes:** Handle overflowing tabs using `Scrollable` navigation buttons with customizable `scrollStep` or a `Popup` menu.
+  - **Visual Variants:** Support for `Default` (active indicator underline), `Fill` (filled background), and `Accent` styling variants.
+  - **Closeable and Reorderable Tabs:** Enable tab closing with the `closable` prop and `onClose` callback, and drag-and-drop tab reordering with `draggable` and `onDragStop`.
+  - **Transition Animations:** Customize panel transitions via the `animation` prop, supporting `SlideLeft`, `SlideRight`, and `None` effects with configurable duration and easing (defaults to `SlideLeft` for the previous panel and `SlideRight` for the next panel).
+  - **Render Modes:** Choose between `Active` (mount only the currently active panel), `Retained` (mount on first activation and keep mounted), and `All` (mount every panel on initial render) via the `renderMode` prop.
+  - **Keyboard Navigation:** Comprehensive keyboard support for accessibility, including arrow keys to move focus, Home/End for first/last tab, Enter/Space for selection, and configurable `selectOnFocus` (default off) and `loopFocus` (default on).
+
+### Accordion
+
+The Accordion component renders a vertically stacked, collapsible content container. Each panel pairs a header with a content region, with single- or multi-open behavior, controlled and uncontrolled value support, configurable mount strategies, and rich keyboard interaction for accessibility.
+
+  **Key features**
+
+  - **Controlled and Uncontrolled State:** Manage the active panel(s) through `value`/`onChange` for controlled usage or `defaultValue` for uncontrolled usage.
+  - **Single or Multiple Panels:** Toggle the `multiple` prop to allow one panel at a time or several panels to be expanded simultaneously.
+  - **Composite API:** Build each panel with `AccordionPanel`, `AccordionHeader`, `AccordionTrigger`, `AccordionIndicator`, and `AccordionContent` for a fully composable layout.
+  - **Render Modes:** Choose between `Active` (mount only the currently expanded panels), `Retained` (mount on first expand and keep mounted), and `All` (mount every panel on initial render) via the `renderMode` prop.
+  - **Open on Focus:** Enable `openOnFocus` to automatically expand a panel when its header receives focus.
+  - **Configurable Animations:** Customize the open and close transitions independently with `effect` (`SlideDown`/`SlideUp`/`None`), `duration`, and `easing` through the `animation` prop.
+  - **Borderless Layout:** Render a clean, borderless accordion by setting the `borderless` prop.
+  - **Keyboard Navigation:** Comprehensive keyboard support for accessibility, including arrow keys to move focus, Home/End for first/last panel, Enter/Space to toggle, and focus management that respects disabled panels.
+
 ## 35.1.37 (2026-09-29)
 
 ### TreeView

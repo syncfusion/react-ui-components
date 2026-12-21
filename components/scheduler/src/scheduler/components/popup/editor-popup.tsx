@@ -6,6 +6,7 @@ import { useSchedulerLocalization } from '../../common/locale';
 import { CSS_CLASSES } from '../../common/constants';
 import { SchedulerEditorProps } from '../../types/scheduler-types';
 import useEditorActions from '../../hooks/useEditorActions';
+import { useSchedulerPropsContext } from '../../context/scheduler-context';
 import EditorPopupFields from './editor-popup-fields';
 import RecurrenceEditorDialog from './recurrence-editor-dialog';
 
@@ -21,7 +22,11 @@ export const SchedulerEditorPopup: FC<SchedulerEditorProps> = ({
 }: SchedulerEditorProps) => {
     const { locale } = useProviderContext();
     const { getString } = useSchedulerLocalization(locale || 'en-US');
+    const { eventSettings } = useSchedulerPropsContext();
     const { handleCancel, handleDelete, handleSave } = useEditorActions(onClose);
+    const allowAdding: boolean | undefined = eventSettings?.allowAdding;
+    const allowEditing: boolean | undefined = eventSettings?.allowEditing;
+    const allowDeleting: boolean | undefined = eventSettings?.allowDeleting;
 
     const handleKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void =
         useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -44,6 +49,7 @@ export const SchedulerEditorPopup: FC<SchedulerEditorProps> = ({
                     <Button
                         className={CSS_CLASSES.DELETE_EVENT}
                         variant={Variant.Standard}
+                        disabled={!allowDeleting}
                         onClick={handleDelete}
                     >
                         {getString('delete')}
@@ -52,6 +58,7 @@ export const SchedulerEditorPopup: FC<SchedulerEditorProps> = ({
                 <Button
                     className={CSS_CLASSES.SAVE_EVENT}
                     variant={Variant.Standard}
+                    disabled={action === 'Add' ? !allowAdding : !allowEditing}
                     onClick={handleSave}
                 >
                     {getString('save')}
@@ -65,7 +72,7 @@ export const SchedulerEditorPopup: FC<SchedulerEditorProps> = ({
                 </Button>
             </>
         );
-    }, [dialogProps?.footer, action, handleDelete, handleSave, handleCancel]);
+    }, [dialogProps?.footer, action, allowAdding, allowEditing, allowDeleting, handleDelete, handleSave, handleCancel]);
 
     return (
         <>

@@ -21,19 +21,21 @@ import {
     ReactNode
 } from 'react';
 import { IRowBase, RowRef, ICell, IRow } from '../types/interfaces';
-import { CellTypes, RenderType, RowType, CellSelectionType, GroupType, ColumnPinDirection, ColumnType } from '../types/enum';
+import { CellTypes, RenderType, RowType, CellSelectionType, GroupType, ColumnPinDirection, ColumnType, RowRenderingMode } from '../types/enum';
 import { ColumnProps, IColumnBase, CustomAttributes, PinDirectionInput } from '../types/column.interfaces';
 import { AggregateColumnProps, AggregateRowRenderEvent } from '../types/aggregate.interfaces';
 import { RowRenderEvent, ValueType } from '../types/interfaces';
 import { useGridComputedProvider, useGridMutableProvider } from '../contexts/GridProviders';
 import { ColumnBase } from './Column';
+import { ShowChangeTemplate, SlideChangeTemplate } from './ChangeHighlight';
 import { EditFormTemplate, InlineEditFormRef, CellEditFormRef, CellEditFormProps } from '../types/edit.interfaces';
 import { IL10n } from '@syncfusion/react-base/src/l10n';
 import { isNullOrUndefined } from '@syncfusion/react-base/src/util';
-import { parseUnit, getCellSelectionBorderClasses, getWithoutSpecialColumns, resolvePinDirection,
+import { parseUnit, getObject, getCellSelectionBorderClasses, getWithoutSpecialColumns, resolvePinDirection,
     getLeftPinnedOffsets, getRightPinnedOffsets, getLeftPinnedBoundaryField, getRightPinnedBoundaryField } from '../utils/utils';
 import { RowCellInfo } from '../types/cell-selection.interfaces';
-import type { GroupedData } from '../../../grid';
+import type { FormulaProjection, GroupedData } from '../../../grid';
+import { FormulaErrorCode } from '../types/formula.interfaces';
 
 // CSS class constants following enterprise naming convention
 const CSS_CELL: string = 'sf-cell';
@@ -45,7 +47,6 @@ const CSS_LEFT_PIN_CELL: string = 'sf-left-pinned-cell';
 const CSS_RIGHT_PIN_CELL: string = 'sf-right-pinned-cell';
 const CSS_LEFT_MOST_PIN_CELL: string = 'sf-left-most-pinned-cell';
 const CSS_RIGHT_MOST_PIN_CELL: string = 'sf-right-most-pinned-cell';
-
 /**
  * RowBase component renders a table row with cells based on provided column definitions
  *
@@ -77,10 +78,12 @@ const RowBase: <T>(props: IRowBase<T> & RefAttributes<RowRef>) => ReactElement =
             dataModule, offsetX, focusModule, virtualSettings, cellSelectionModule, leftPinnedColumns, rightPinnedColumns,
             filterModule, formulaModule, columnUidMap } = useGridMutableProvider<T>();
         const { onRowRender, onAggregateRowRender, serviceLocator, rowClass, filterSettings, stackedRowEntries,
-            sortSettings, rowHeight, editSettings, columns, rowTemplate, selectionSettings, headerScrollRef, headerSectionRef, element,
+            sortSettings, rowHeight, editSettings, columns, rowTemplate, fullWidthRow, selectionSettings, headerScrollRef,
+            headerSectionRef, element,
             contentPanelRef, scrollModule, getVisibleColumns, stackedHeaderColumns, stackedFlattedColumns, isStackedHeader, id,
             getPrimaryKeyFieldNames, enableAutoSpan, isSpannedColumns, groupSettings,
-            autoFillModule, getColumns, rowNumberSettings, dragAndDropSettings } = useGridComputedProvider<T>();
+            autoFillModule, getColumns, rowNumberSettings, dragAndDropSettings, enableRtl, formulaSettings, adaptiveSettings,
+            enableCellTextSelection } = useGridComputedProvider<T>();
         const rowRef: RefObject<HTMLTableRowElement> = useRef<HTMLTableRowElement>(null);
         const cellsRef: RefObject<ICell<ColumnProps<T>>[]> = useRef<ICell<ColumnProps<T>>[]>([]);
         const localization: IL10n = serviceLocator?.getService<IL10n>('localization');
@@ -170,7 +173,8 @@ const RowBase: <T>(props: IRowBase<T> & RefAttributes<RowRef>) => ReactElement =
             editModule?.editSettings?.newRowPosition,
             editSettings?.template,
             commandColumnModule && Object.keys(commandColumnModule?.commandEditRef?.current).length,
-            editModule?.InlineEditForm
+            editModule?.InlineEditForm,
+            scrollModule?.virtualColumnInfo?.startIndex
         ]);
 
         /**
@@ -283,7 +287,9 @@ const RowBase: <T>(props: IRowBase<T> & RefAttributes<RowRef>) => ReactElement =
                         !element.contains(focusModule?.focusedCell.current?.element) && currentStackedElement)) {
                 const virtualCell: HTMLTableCellElement = isStackedHeader && currentStackedElement ? currentStackedElement :
                     rowRef.current?.querySelector(`td[aria-colindex="${focusModule?.focusedCell.current?.virtualAriaColIndex}"]`);
-                if (!focusModule?.focusedCell?.current.element?.classList?.contains('sf-focused') || (currentStackedElement && scrollModule.virtualColumnInfo.prevStackedFocusCell.isHiddenCellFocus)) {
+                if (!document.activeElement.closest('.sf-inline-advanced-filter input')
+                    && (!focusModule?.focusedCell?.current.element?.classList?.contains('sf-focused')
+                        || (currentStackedElement && scrollModule.virtualColumnInfo.prevStackedFocusCell.isHiddenCellFocus))) {
                     focusModule?.addFocus?.({...focusModule?.focusedCell.current, element: virtualCell, elementToFocus: virtualCell});
                 }
             }
@@ -320,6 +326,12 @@ const RowBase: <T>(props: IRowBase<T> & RefAttributes<RowRef>) => ReactElement =
             return undefined;
         }, [rowType, editModule?.editCellIndex?.field, editModule?.editCellIndex?.primaryKeyValue,
             editModule?.editCellIndex?.rowUid, rowObject?.data, rowObject?.uid, getPrimaryKeyFieldNames]);
+        const formulaPrimaryKeyField: string | undefined = getPrimaryKeyFieldNames?.()?.[0];
+        // eslint-disable-next-line security/detect-object-injection
+        const formulaRowKeyValue: unknown = formulaPrimaryKeyField ?
+            (rowObject?.data as Record<string, unknown>)?.[formulaPrimaryKeyField as string] : undefined;
+        const formulaRowKey: string | number | undefined = typeof formulaRowKeyValue === 'string' ||
+            typeof formulaRowKeyValue === 'number' ? formulaRowKeyValue : undefined;
 
         /**
          * Memoize the Cell Edit Form to optimize rendering
@@ -352,13 +364,14 @@ const RowBase: <T>(props: IRowBase<T> & RefAttributes<RowRef>) => ReactElement =
                     ref={editCellFormRef}
                     key={`cell-edit-${contentCellEditField}-${rowObject?.rowIndex}`}
                     field={contentCellEditField}
-                    value={editSettings?.mode === 'Cell' && formulaModule && editingColumn?.allowFormula ? formulaModule.toDisplayFormula(
+                    value={editSettings?.mode === 'Cell' && formulaSettings?.enabled && formulaModule && editingColumn?.allowFormula ? formulaModule.toDisplayFormula(
                         String(editModule?.editData?.[contentCellEditField as keyof T] ??
                             (rowObject?.data as T)?.[contentCellEditField as keyof T] ?? ''), rowObject.rowIndex) :
                         editModule?.editData?.[contentCellEditField as keyof T] ??
                         (rowObject?.data as T)?.[contentCellEditField as keyof T]}
                     column={editingColumn as ColumnProps<T>}
                     rowIndex={rowObject?.rowIndex}
+                    rowKey={formulaRowKey}
                     rowData={rowObject?.data as T}
                     onFieldChange={handleFieldChange}
                     onSave={() => editModule?.saveCellChanges()}
@@ -373,6 +386,7 @@ const RowBase: <T>(props: IRowBase<T> & RefAttributes<RowRef>) => ReactElement =
             editModule?.editData,
             editModule?.validationErrors,
             editModule?.CellEditForm,
+            formulaRowKey,
             rowObject,
             columns
         ]);
@@ -383,8 +397,8 @@ const RowBase: <T>(props: IRowBase<T> & RefAttributes<RowRef>) => ReactElement =
          * Used to set `position:sticky; left: Xpx` on each cell so they freeze independently.
          */
         const leftPinnedOffsets: Map<string, number> = useMemo(() =>
-            getLeftPinnedOffsets<T>(uiColumns as RefObject<ColumnProps<T>[]>, columns as ColumnProps<T>[]),
-                                                               [leftPinnedColumns, uiColumns.current, columns]);
+            getLeftPinnedOffsets<T>(uiColumns as RefObject<ColumnProps<T>[]>, columns as ColumnProps<T>[], enableRtl),
+                                                               [leftPinnedColumns, uiColumns.current, columns, enableRtl]);
         /*
             const result: Map<string, number> = new Map<string, number>();
             const cols: ColumnProps<T>[] =
@@ -420,8 +434,8 @@ const RowBase: <T>(props: IRowBase<T> & RefAttributes<RowRef>) => ReactElement =
             return result;
         */
         const rightPinnedOffsets: Map<string, number> = useMemo(() =>
-            getRightPinnedOffsets<T>(uiColumns as RefObject<ColumnProps<T>[]>, columns as ColumnProps<T>[]),
-                                                                [rightPinnedColumns, uiColumns.current, columns]);
+            getRightPinnedOffsets<T>(uiColumns as RefObject<ColumnProps<T>[]>, columns as ColumnProps<T>[], enableRtl),
+                                                                [rightPinnedColumns, uiColumns.current, columns, enableRtl]);
 
         const leftPinnedBoundaryField: string | undefined = useMemo(() =>
             getLeftPinnedBoundaryField(leftPinnedOffsets), [leftPinnedOffsets]);
@@ -467,6 +481,7 @@ const RowBase: <T>(props: IRowBase<T> & RefAttributes<RowRef>) => ReactElement =
                 : renderedColumns[index as number];
             if (!child) { return { isFirstVisibleCell, lastCellCount, buffer, renderedColumnWidth, dataColIndex }; }
             // Determine cell class based on row type and position
+            // Text selection stays disabled by default via the shared sf-disableuserselect utility class
             const cellClassName: string = rowType === RenderType.Header
                 ? `${CSS_CELL}${(groupSettings.enabled && child.props?.allowGroup) || child.props.allowSort && sortSettings?.enabled ? CSS_MOUSE_POINTER : CSS_DEFAULT_CURSOR}${rowHeight && !isNullOrUndefined(child.props.field) ? CSS_SORT_ICON : ''}`
                 : CSS_CELL;
@@ -521,7 +536,8 @@ const RowBase: <T>(props: IRowBase<T> & RefAttributes<RowRef>) => ReactElement =
                 visibleColumns?.[visibleColumns?.length - 1]?.uid === child?.props?.uid) ||
                 ((rowType === RenderType.Header && isStackedHeader)
                 && lastStackedCell?.uid === child?.props?.uid)) && isVisible) ? ' row-last-cell' : '';
-            const spanInfo: ICell<ColumnProps<T>> = row?.spanCells?.[count as number] as ICell<ColumnProps<T>>;
+            const spanInfo: ICell<ColumnProps<ColumnProps<T>>> = row?.spanCells?.find((cell: ICell<ColumnProps<T>>) =>
+                cell.column?.uid === child.props.uid) ?? row?.spanCells?.[count as number];
             const shouldSkipCell: boolean = spanInfo?.visible === false;
             if (rowType === RenderType.Content && (isSpannedColumns || (groupSettings?.enabled && groupSettings?.columns?.length &&
                 groupSettings?.type === GroupType.GroupRows && !rowNumberSettings?.enabled && !dragAndDropSettings?.enabled &&
@@ -563,6 +579,15 @@ const RowBase: <T>(props: IRowBase<T> & RefAttributes<RowRef>) => ReactElement =
             const rowKey: string | number | undefined = primaryKeyField ?
                 // eslint-disable-next-line security/detect-object-injection
                 (rowObject?.data as Record<string, string | number>)?.[primaryKeyField] : undefined;
+            const rawCellValue: unknown = child.props.field && rowObject?.data ?
+                getObject(child.props.field, rowObject.data) : undefined;
+            const formulaProjection: FormulaProjection = rowType === RenderType.Content && child.props.allowFormula && child.props.field &&
+                rowKey !== undefined ? formulaModule?.getProjection(rowKey, child.props.field) : undefined;
+            const missingIdentityError: FormulaErrorCode | undefined = rowType === RenderType.Content && formulaSettings?.enabled &&
+                child.props.allowFormula && child.props.field && rowKey === undefined && typeof rawCellValue === 'string' &&
+                rawCellValue.trim().startsWith('=') ? formulaModule?.previewFormula(undefined, child.props.field, rawCellValue) : undefined;
+            const formulaErrorClass: string = formulaProjection?.error || missingIdentityError ? ' sf-formula-error' : '';
+            // const formulaErrorClass: string = formulaProjection?.error || missingIdentityError ? ' sf-formula-error' : '';
             const isBatchCellDirty: boolean = rowType === RenderType.Content && !!child.props.field && rowKey !== undefined &&
                 editModule?.isBatchCellDirty?.(rowKey, child.props.field) === true;
             const isNormalBatchEdit: boolean = rowType === RenderType.Content && editModule?.editSettings?.mode === 'Normal' &&
@@ -598,7 +623,8 @@ const RowBase: <T>(props: IRowBase<T> & RefAttributes<RowRef>) => ReactElement =
                 ...cellAttributes,
                 'data-mappinguid': child.props.uid,
                 ...(child.props?.template && child.props?.templateSettings?.ariaLabel?.length > 0 ? { 'aria-label': child.props?.templateSettings?.ariaLabel } : {}),
-                className: `${cellClassName}${!isVisible ? ` ${CSS_CELL_HIDE}` : ''}${dirtyCellClass}${dirtyRowClass}${shouldAddActiveClass ? ' sf-active' : ''}${selectionClass}${borderClasses}${rowFirstCellClass}${rowLastCellClass}${pinnedClassName}${pinnedEdgeClassName}`,
+                className: `${cellClassName}${!isVisible ? ` ${CSS_CELL_HIDE}` : ''}${dirtyCellClass}${dirtyRowClass}${shouldAddActiveClass ? ' sf-active' : ''}${selectionClass}${borderClasses}${rowFirstCellClass}${rowLastCellClass}${pinnedClassName}${pinnedEdgeClassName}${formulaErrorClass}${enableCellTextSelection ? '' : ' sf-disableuserselect'}`,
+                ...(formulaErrorClass ? { 'aria-invalid': true } : {}),
                 title: rowType === RenderType.Filter ? (child.props.headerText || child.props.field) + localization?.getConstant('filterBarTooltip') : undefined,
                 role: rowType === RenderType.Header || rowType === RenderType.Filter ? 'columnheader' : 'gridcell',
                 tabIndex: -1,
@@ -649,13 +675,15 @@ const RowBase: <T>(props: IRowBase<T> & RefAttributes<RowRef>) => ReactElement =
                 rowSpan: rowSpan,
                 index,
                 colIndex: index,
-                className: row?.uid === 'empty-row-uid' ? '' : `${cellClassName}${!isVisible ? ` ${CSS_CELL_HIDE}` : ''}${dirtyCellClass}${dirtyRowClass}${pinnedClassName}`
+                className: row?.uid === 'empty-row-uid' ? '' : `${cellClassName}${!isVisible ? ` ${CSS_CELL_HIDE}` : ''}${dirtyCellClass}${dirtyRowClass}${pinnedClassName}${enableCellTextSelection ? '' : ' sf-disableuserselect'}`
             };
             if (rowType === RenderType.Summary) {
                 const aggregateColumn: AggregateColumnProps<T> = aggregateRow.columns
                     .find((aggregate: AggregateColumnProps<T>) => aggregate.columnName === child.props.field);
                 cellOption.isDataCell = aggregateColumn ? true : false;
-                cellOption.isTemplate = aggregateColumn && aggregateColumn.footerTemplate ? true : false;
+                cellOption.isTemplate = Boolean(aggregateColumn?.footerTemplate ||
+                    (isNullOrUndefined(aggregateColumn?.footerTemplate) &&
+                        (child.props.template === ShowChangeTemplate || child.props.template === SlideChangeTemplate)));
                 cellOption.aggregateColumn = aggregateColumn || {};
             }
 
@@ -718,7 +746,7 @@ const RowBase: <T>(props: IRowBase<T> & RefAttributes<RowRef>) => ReactElement =
             aggregateRow, columns, leftPinnedColumns?.size, rowNumberSettings?.enabled, getPrimaryKeyFieldNames,
             editModule?.editSettings?.mode, editModule?.editSettings?.allowBatchSave, editModule?.isBatchRowDirty,
             editModule?.isBatchCellDirty, leftPinnedOffsets, rightPinnedOffsets, leftPinnedBoundaryField, rightPinnedBoundaryField,
-            columnUidMap]);
+            columnUidMap, formulaModule, formulaSettings?.enabled]);
 
         const leftPinnedChildrenArray: ReactElement<IColumnBase<T>>[] = useMemo(() => {
             const pinnedColumns: ReactNode[] = Array.from(
@@ -831,11 +859,11 @@ const RowBase: <T>(props: IRowBase<T> & RefAttributes<RowRef>) => ReactElement =
                         lastCellOption.index + lastCellOption?.colSpan : to;
                 }
             }
-            if (from > 0 && leftPinnedColumns?.size) {
+            if (from > 0 && leftPinnedColumns?.size && !rowObject?.isDetailRow) {
                 elements.unshift(...processedLeftPinnedColumns?.elements);
             }
             if (rightPinnedColumns?.size && !(rowType === RenderType.Content && rowObject?.isCaptionRow && groupSettings?.type ===
-                GroupType.GroupRows)) {
+                GroupType.GroupRows) && !rowObject?.isDetailRow) {
                 // Build a set of fields already rendered so we skip duplicates.
                 const renderedFieldSet: Set<string> = new Set<string>(
                     cellOptions.map((co: ICell<IColumnBase<T>>) => co.column?.field ??
@@ -973,6 +1001,17 @@ const RowBase: <T>(props: IRowBase<T> & RefAttributes<RowRef>) => ReactElement =
             return null;
         }, [rowTemplate, rowObject?.data, rowType, sanitizeHtml]);
 
+        /**
+         * Full width row content returned by the fullWidthRow callback.
+         * Evaluated only for content rows with data; a null return keeps column-based rendering.
+         */
+        const fullWidthRowContent: ReactNode = useMemo((): ReactNode => {
+            if (!renderRowTemplate && fullWidthRow && rowType === RenderType.Content && rowObject?.data) {
+                return fullWidthRow({ data: rowObject.data as T, rowIndex: rowObject.rowIndex });
+            }
+            return null;
+        }, [fullWidthRow, renderRowTemplate, rowObject?.data, rowObject?.rowIndex, rowType]);
+
         const customRowClass: string | undefined = useMemo(() => {
             if (rowType === RenderType.Content && rowObject?.uid !== 'empty-row-uid') {
                 return !isNullOrUndefined(rowClass) ? (typeof rowClass === 'function' ?
@@ -996,7 +1035,17 @@ const RowBase: <T>(props: IRowBase<T> & RefAttributes<RowRef>) => ReactElement =
 
         return (
             <>
-                {renderRowTemplate ? renderRowTemplate :
+                {renderRowTemplate ? renderRowTemplate : fullWidthRowContent ?
+                    (<tr
+                        ref={rowRef}
+                        {...attr}
+                        className={attr.className + ' sf-full-width-row'}
+                        {...setAriaSelected}
+                    >
+                        <td className={CSS_CELL + ' sf-templatecell'} colSpan={(getVisibleColumns?.() ?? uiColumns.current ?? columns)?.length}>
+                            {fullWidthRowContent}
+                        </td>
+                    </tr>) :
                     rowType === RenderType.Content && editModule?.editSettings?.allowEdit && editModule?.editSettings.mode === 'Normal' && ((editModule?.isEdit &&
                         editModule?.editRowIndex >= 0 && editModule?.editRowIndex === currentRow.rowIndex &&
                         !isNullOrUndefined(editModule?.originalData) && !commandColumnModule?.commandEdit.current) ||
@@ -1010,6 +1059,8 @@ const RowBase: <T>(props: IRowBase<T> & RefAttributes<RowRef>) => ReactElement =
                                     ? ' ' + (customRowClass || customNoRecordRowClass || customAggregateRowClass)
                                     : '') +
                                 (rowObject?.isPinned ? ' sf-pinned-row' : '') +
+                                (rowType === RenderType.Content && !!adaptiveSettings?.enabled &&
+                                    adaptiveSettings?.rowRenderingMode === RowRenderingMode.Vertical ? ' sf-vertical-row' : '') +
                                 (pinBucket === 'top' ? ' sf-pinned-row-top' : pinBucket === 'bottom' ? ' sf-pinned-row-bottom' : '')
                             }
                             {...setAriaSelected}

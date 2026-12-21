@@ -8,6 +8,7 @@ import { Checkbox, CheckboxChangeEvent } from '@syncfusion/react-buttons/src/che
 import { RadioButton, RadioButtonChangeEvent } from '@syncfusion/react-buttons/src/radio-button/radio-button';
 import { Color, Variant, Size } from '@syncfusion/react-base/src/enums';
 import { useGridComputedProvider, useGridMutableProvider } from '../../contexts/GridProviders';
+import { useAdaptiveDialogConfig } from '../../hooks/useAdaptiveDialogConfig';
 import { FilterDialogAfterOpenEvent, FilterPredicates, ExcelFilterDialogProps} from '../../types/filter.interfaces';
 import { ColumnProps, IColumnBase } from '../../types/column.interfaces';
 import { IGrid } from '../../types/grid.interfaces';
@@ -28,29 +29,45 @@ import { DropDownList, ChangeEvent as DDLChangeEvent } from '@syncfusion/react-d
 import { InputBase, renderClearButton, renderFloatLabelElement } from '@syncfusion/react-inputs/src/common/inputbase';
 import { NumericChangeEvent, NumericTextBox, NumericTextBoxProps } from '@syncfusion/react-inputs/src/numeric-textbox/index';
 import { TextBox, TextBoxChangeEvent, TextBoxProps } from '@syncfusion/react-inputs/src/textbox/index';
-import { generatePredicate, getDatePredicate, padZero, getCustomDateFormat, getPredicate } from '../../utils/utils';
+import {
+    generatePredicate, getDatePredicate, padZero, getCustomDateFormat, getPredicate, getDatePickerParams
+} from '../../utils/utils';
 import { AnimationType, Skeleton, Variants } from '@syncfusion/react-notifications/src/skeleton/skeleton';
-import { DatePicker, DatePickerChangeEvent, DatePickerProps } from '@syncfusion/react-calendars/src/datepicker/index';
+import { DatePicker, DatePickerChangeEvent } from '@syncfusion/react-calendars/src/datepicker/index';
 import { DataManager, AdaptorOptions, DataResult, DataUtil, Predicate, Query, ReturnType } from '@syncfusion/react-data';
 import { DateTimePickerChangeEvent, DateTimePickerProps } from '@syncfusion/react-calendars/src/datetimepicker/types';
 import DateTimePicker from '@syncfusion/react-calendars/src/datetimepicker/datetimepicker';
 import { OffsetPosition } from '@syncfusion/react-navigations';
 import { FormulaValue } from '../../types';
+import { GridDateRangePicker } from '../FilterBar';
 
 const CSS_EXCEL_ASC: string = 'sf-excel-ascending sf-menu-item';
 const CSS_EXCEL_DEC: string = 'sf-excel-descending sf-menu-item';
 const CSS_SEPARATOR: string = 'sf-separator sf-excel-separator';
 const CSS_CLEAR_ITEM: string = 'sf-menu-item sf-clear-filter';
 
+/** Scroll offset of an element, captured to undo a browser focus-induced scroll. */
+interface ScrollOffset {
+    element: Element;
+    top: number;
+    left: number;
+}
+
 export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
     isOpen,
     options,
     embedded = false,
-    onCancel
+    onCancel,
+    hideFooter = false,
+    initialOperator,
+    onApply,
+    applyRef,
+    startInAdvanced = false
 }: ExcelFilterDialogProps): React.ReactElement | null => {
     const grid: Partial<IGrid> & Partial<MutableGridSetter> = useGridComputedProvider();
     const gridMutable: Partial<MutableGridBase> = useGridMutableProvider();
-    const { offsetX, dataModule, formulaModule } = gridMutable;
+    const { isAdaptive: isAdaptiveDialog, dialogStyle, dialogTarget } = useAdaptiveDialogConfig();
+    const { dataModule, formulaModule } = gridMutable;
     const enableSort: boolean = options.enableSort || false;
     const hideSearchbox: boolean = options.disableSearchOption;
     const hideSorting: boolean =  options.disableSortOption;
@@ -60,6 +77,55 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
     const virtualContentScrollRef: React.RefObject<HTMLDivElement> = useRef<HTMLDivElement>(null);
     const localization: IL10n = options.serviceLocator?.getService<IL10n>('localization');
     const searchInputRef: React.RefObject<HTMLInputElement> = useRef<HTMLInputElement>(null);
+    // avoiding the on-screen keyboard covering the full-screen dialog.
+    const adaptiveFirstCheckboxRef: React.RefObject<HTMLElement> = useRef<HTMLElement>(null);
+    const pointerScrollRef: React.RefObject<ScrollOffset[] | null> = useRef<ScrollOffset[] | null>(null);
+    const pointerScrollTimerRef: React.RefObject<number | null> = useRef<number | null>(null);
+
+    /**
+     * Records the scroll offsets of the page and of every ancestor when a pointer press starts inside the filter.
+     * Browsers scroll a partially visible checkbox input into view while focusing it (Chrome centers it), which moves
+     * the page and the clipped dialog containers; the snapshot lets the focus handler undo that shift.
+     *
+     * @param {React.PointerEvent<HTMLElement>} event - Pointer down event raised inside the filter container.
+     * @returns {void}
+     */
+    const capturePointerScroll: (event: React.PointerEvent<HTMLElement>) => void =
+        useCallback((event: React.PointerEvent<HTMLElement>): void => {
+            const offsets: ScrollOffset[] = [];
+            const pageScroller: Element | null = document.scrollingElement;
+            if (pageScroller) {
+                offsets.push({ element: pageScroller, top: pageScroller.scrollTop, left: pageScroller.scrollLeft });
+            }
+            for (let node: Element | null = event.target as Element; node && node !== pageScroller; node = node.parentElement) {
+                // Unscrolled ancestors (offset 0) are recorded too: clipped dialog containers start at 0 and
+                // are the ones the browser moves when it reveals the focused checkbox.
+                offsets.push({ element: node, top: node.scrollTop, left: node.scrollLeft });
+            }
+            pointerScrollRef.current = offsets;
+            window.clearTimeout(pointerScrollTimerRef.current);
+            pointerScrollTimerRef.current = window.setTimeout((): void => { pointerScrollRef.current = null; }, 500);
+        }, []);
+
+    /**
+     * Restores the offsets captured on pointer down once the pointer press focuses a checkbox input.
+     * Keyboard focus never has a snapshot, so native scroll-into-view still applies there.
+     *
+     * @param {React.FocusEvent<HTMLElement>} event - Focus event raised inside the filter container.
+     * @returns {void}
+     */
+    const restorePointerScroll: (event: React.FocusEvent<HTMLElement>) => void =
+        useCallback((event: React.FocusEvent<HTMLElement>): void => {
+            const offsets: ScrollOffset[] | null = pointerScrollRef.current;
+            if (!offsets || (event.target as HTMLInputElement).type !== 'checkbox') { return; }
+            pointerScrollRef.current = null;
+            for (const { element, top, left } of offsets) {
+                if (element.scrollTop !== top) { element.scrollTop = top; }
+                if (element.scrollLeft !== left) { element.scrollLeft = left; }
+            }
+        }, []);
+
+    useEffect(() => (): void => window.clearTimeout(pointerScrollTimerRef.current), []);
     const [showSpinner, setShowSpinner] = useState<boolean>(false);
     const updateColumn: ColumnProps = options.column;
     const hdrele: string = options.target?.getAttribute('aria-sort');
@@ -89,7 +155,8 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
     const [addCurrentFilter, setAddCurrentFilter] = useState<boolean>(false);
     const dialogRef: React.RefObject<IDialog> = useRef<IDialog>(null);
     const menuRef: React.RefObject<HTMLDivElement> = useRef<HTMLDivElement>(null);
-    const [defaultFilter, setDefaultFilter] = useState<boolean>(isMenu ? false : true);
+    // form on mount for every filter type, including CheckBox value lists.
+    const [defaultFilter, setDefaultFilter] = useState<boolean>(startInAdvanced ? false : isMenu ? false : true);
     const isImmediateMode: boolean = options?.mode === 'Immediate';
     const delay: number = options.immediateModeDelay;
     const operators: { [key: string]: object; }[] | string[] = Array.isArray(options.operators) ? options.operators : [];
@@ -97,15 +164,16 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
     let oprerator2: string = operator;
     let value2: ValueType | ValueType[] = null;
     if (filterColumns.length === 2) {
-        oprerator2 = filterColumns[1].operator;
+        oprerator2 = filterColumns[1].isRangeFilter ? 'between' : filterColumns[1].operator;
         value2 = filterColumns[1].value;
     }
-    const [firstOperator, setFirstOperator] = useState(filterColumns[0]?.operator || operator);
+    const firstConditionOperator: string = filterColumns[0]?.isRangeFilter ? 'between' : filterColumns[0]?.operator || initialOperator || operator;
+    const [firstOperator, setFirstOperator] = useState(firstConditionOperator);
     const [secondOperator, setSecondOperator] = useState(oprerator2);
     const [firstOperatorValue, setFirstOperatorValue] = useState<ValueType | ValueType[]>(filterColumns[0]?.value);
     const [secondOperatorValue, setSecondOperatorValue] = useState<ValueType | ValueType[]>(value2);
     const firstOperatorRef: React.RefObject<string> = useRef<string>(
-        filterColumns[0]?.operator || operator
+        firstConditionOperator
     );
     const secondOperatorRef: React.RefObject<string> = useRef<string>(oprerator2);
     const firstOperatorValueRef: React.RefObject<ValueType | ValueType[] | null> = useRef<
@@ -119,14 +187,38 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
     const [andConditionUI, setAndConditionUI] = useState<boolean>(initialAndCondition);
     const scrollStopTimerRef: React.RefObject<number> = useRef<number | null>(null);
     const filterChoiceCount: number = 1000;
-    const checkBoxesCount: number = 5;
+    const [contentHeight, setContentHeight] = useState<number>(0);
+    const [checkBoxesCount, setCheckBoxesCount] = useState<number>(5);
     const checkBoxHeight: number = 40;
     const [filteredData, setFilteredData] = useState<Object[]>([]);
     const isPopupRendered: React.RefObject<boolean> = useRef<boolean>(true);
+    const isDateRange: boolean = type === 'date' || type === 'dateonly';
+    const existingRanges: FilterPredicates[] = filterColumns.filter((col: FilterPredicates) => col.isRangeFilter);
+    const existingRange: FilterPredicates = existingRanges[0];
+    const existingSecondRange: FilterPredicates = existingRanges[1];
+    const [rangeValue, setRangeValue] = useState<[Date | null, Date | null]>(
+        [existingRange?.rangeValue?.start ?? null, existingRange?.rangeValue?.end ?? null]);
+    const rangeValueRef: React.RefObject<[Date | null, Date | null]> = useRef<[Date | null, Date | null]>(rangeValue);
+    const [secondRangeValue, setSecondRangeValue] = useState<[Date | null, Date | null]>(
+        [existingSecondRange?.rangeValue?.start ?? null, existingSecondRange?.rangeValue?.end ?? null]);
+    const secondRangeValueRef: React.RefObject<[Date | null, Date | null]> =
+        useRef<[Date | null, Date | null]>(secondRangeValue);
+    const isRangeInvalid: boolean = !!(rangeValue[0] && rangeValue[1] && rangeValue[1].getTime() < rangeValue[0].getTime());
+    const isSecondRangeInvalid: boolean = !!(secondRangeValue[0] && secondRangeValue[1] &&
+        secondRangeValue[1].getTime() < secondRangeValue[0].getTime());
     const disableAdvancedOkBtn: boolean = useMemo(() => {
+        if (isDateRange) {
+            const firstHasValue: boolean = firstOperator === 'between' ? !!(rangeValue[0] || rangeValue[1]) :
+                !isNullOrUndefined(firstOperatorValue) && firstOperatorValue !== '';
+            const secondHasValue: boolean = secondOperator === 'between' ? !!(secondRangeValue[0] || secondRangeValue[1]) :
+                !isNullOrUndefined(secondOperatorValue) && secondOperatorValue !== '';
+            return (!firstHasValue && !secondHasValue) ||
+                (firstOperator === 'between' && isRangeInvalid) || (secondOperator === 'between' && isSecondRangeInvalid);
+        }
         return (isNullOrUndefined(firstOperatorValue) || firstOperatorValue === '') &&
             (isNullOrUndefined(secondOperatorValue) || secondOperatorValue === '');
-    }, [firstOperatorValue, secondOperatorValue]);
+    }, [firstOperator, secondOperator, firstOperatorValue, secondOperatorValue, isDateRange, rangeValue, secondRangeValue,
+        isRangeInvalid, isSecondRangeInvalid]);
     const filterExistingColumns: FilterPredicates[] = (options.filteredColumns).filter((col: FilterPredicates) => {
         return updateColumn.field !== col.field;
     });
@@ -215,6 +307,7 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
         const dialogElement: Element | null = dialogRef.current?.element;
         const popup: Element = closest(target, '.sf-excel-filter') || closest(target, '.sf-excel-filter-dropdown')
             || closest(target, '.sf-grid-excel-filter-container')
+            || closest(target, '.sf-daterangepicker')
             || (dialogElement?.contains(target) ? dialogElement : null);
         const filterIcon: Element = closest(target, '.sf-grid-filter-container');
         const datePickerCalendar: Element = closest(target, '.sf-calendar') || closest(target, '.sf-datepicker') || closest(target, '.sf-datetimepicker')
@@ -275,10 +368,10 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
         operator?: string;
         matchCase?: boolean;
         ignoreAccent?: boolean;
-    }) => FilterPredicates[] = useCallback((defaults: {
+    }, adaptorName?: string) => FilterPredicates[] = useCallback((defaults: {
         predicate?: string, field?: string, type?: string, uid?: string
         operator?: string, matchCase?: boolean, ignoreAccent?: boolean
-    }): FilterPredicates[] => {
+    }, adaptorName?: string): FilterPredicates[] => {
         const coll: FilterPredicates[] = [];
         if (defaults.type === 'string') {
             coll.push(
@@ -287,11 +380,13 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
                     operator: defaults.operator, predicate: defaults.predicate, value: ''
                 });
         }
-        coll.push(
-            {
-                field: defaults.field, caseSensitive: defaults.matchCase, operator: defaults.operator,
-                predicate: defaults.predicate, value: undefined
-            });
+        if (adaptorName !== 'ODataV4Adaptor') {
+            coll.push(
+                {
+                    field: defaults.field, caseSensitive: defaults.matchCase, operator: defaults.operator,
+                    predicate: defaults.predicate, value: undefined
+                });
+        }
         coll.push(
             {
                 field: defaults.field,
@@ -318,9 +413,60 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
 
     const filterbtnHandler: () => void = useCallback((): void => {
         closeDialogIfEditDirty();
+        if (isDateRange && !defaultFilter) {
+            const field: string = updateColumn.field;
+            const condition: string = andCondition.current ? 'and' : 'or';
+            const dateConditions: {
+                operator: string;
+                value: ValueType | ValueType[] | null;
+                range: [Date | null, Date | null];
+            }[] = [
+                { operator: firstOperatorRef.current, value: firstOperatorValueRef.current, range: rangeValueRef.current },
+                { operator: secondOperatorRef.current, value: secondOperatorValueRef.current, range: secondRangeValueRef.current }
+            ];
+            const datePredicates: FilterPredicates[] = [];
+            for (const dateCondition of dateConditions) {
+                if (dateCondition.operator === 'between') {
+                    const [start, end]: [Date | null, Date | null] = dateCondition.range;
+                    if (start && end && end.getTime() < start.getTime()) {
+                        return;
+                    }
+                    if (start || end) {
+                        datePredicates.push({
+                            field,
+                            predicate: condition,
+                            operator: 'greaterThanOrEqual',
+                            value: start ?? end,
+                            isRangeFilter: true,
+                            rangeValue: { start, end },
+                            columnType: type as 'date' | 'dateonly',
+                            type
+                        });
+                    }
+                } else if (['isNull', 'isNotNull', 'isEmpty', 'isNotEmpty'].includes(dateCondition.operator) ||
+                    (!isNullOrUndefined(dateCondition.value) && dateCondition.value !== '')) {
+                    datePredicates.push({
+                        field,
+                        predicate: condition,
+                        operator: dateCondition.operator,
+                        value: dateCondition.value,
+                        type
+                    });
+                }
+            }
+            const predicates: FilterPredicates[] = datePredicates.concat(filterExistingColumns);
+            if (predicates.length) {
+                options.handler(predicates, 'filter', updateColumn.field);
+            } else {
+                options.handler(null, 'clear-filter', updateColumn.field);
+            }
+            if (!isImmediateMode && !embedded) {
+                handleCancel();
+            }
+            return;
+        }
         if (!defaultFilter && (isImmediateMode ? firstOperatorValueRef.current !== ''
-            || firstOperatorValueRef.current !== null ? true : false : true)) {
-            let fColl: FilterPredicates[] = [];
+            || firstOperatorValueRef.current !== null ? true : false : true)) {            let fColl: FilterPredicates[] = [];
             const field: string = updateColumn.field;
             const matchCase: boolean = options.type === 'string' || isNullOrUndefined(options.type) ?
                 (options.caseSensitive || false) : undefined;
@@ -403,7 +549,7 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
                     field: string, predicate: string, operator: string, matchCase: boolean, ignoreAccent: boolean, value: string
                 };
                 if (filterValue === '' || isNullOrUndefined(filterValue)) {
-                    coll = coll.concat(generateNullValuePredicates(defaults));
+                    coll = coll.concat(generateNullValuePredicates(defaults, isRemote ? moduleName?.getModuleName?.() : null));
                 } else {
                     coll.push(fObj);
                 }
@@ -452,9 +598,18 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
         if (!isImmediateMode && !embedded) {
             handleCancel();
         }
+        onApply?.();
 
-    }, [updateColumn, filterExistingColumns, defaultFilter, firstOperator, secondOperator,
-        firstOperatorValue, secondOperatorValue, shouldSkipConfirmOnEdit, embedded]);
+    }, [updateColumn, filterExistingColumns, defaultFilter, firstOperator, secondOperator, isDateRange,
+        rangeValue, secondRangeValue, firstOperatorValue, secondOperatorValue, shouldSkipConfirmOnEdit, embedded, onApply]);
+
+    useEffect(() => {
+        if (applyRef) {
+            applyRef.current = filterbtnHandler;
+            return () => { applyRef.current = null; };
+        }
+        return undefined;
+    }, [applyRef, filterbtnHandler]);
 
     const scheduleImmediateApply: () => void = useCallback(() => {
         if (!isImmediateMode) {
@@ -469,6 +624,13 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
         }, delay);
     }, [isImmediateMode, options, filterbtnHandler]);
 
+    const handleMenuItemKeyDown: (e: React.KeyboardEvent<HTMLLIElement>) => void = (e: React.KeyboardEvent<HTMLLIElement>): void => {
+        if (e.key === 'Enter' && e.target === e.currentTarget && !e.currentTarget.classList.contains('sf-disabled')) {
+            e.preventDefault();
+            e.currentTarget.click();
+        }
+    };
+
     const renderExcelMenu: React.JSX.Element = useMemo(() => {
         return (
             <div className="sf-excel-contextmenu-wrapper" ref={menuRef}>
@@ -477,6 +639,7 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
                         <><li
                             className={CSS_EXCEL_ASC + ((!updateColumn?.allowSort || hdrele === 'ascending' || !defaultFilter) ? ' sf-disabled' : '')}
                             tabIndex={(!updateColumn?.allowSort || hdrele === 'ascending' || !defaultFilter) ? -1 : 0}
+                            onKeyDown={handleMenuItemKeyDown}
                             onClick={() => {
                                 if (!embedded) {
                                     handleCancel();
@@ -490,6 +653,7 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
                         <li
                             className={CSS_EXCEL_DEC + ((!updateColumn?.allowSort || hdrele === 'descending' || !defaultFilter) ? ' sf-disabled' : '')}
                             tabIndex={(!updateColumn?.allowSort || hdrele === 'descending' || !defaultFilter) ? -1 : 0}
+                            onKeyDown={handleMenuItemKeyDown}
                             onClick={() => {
                                 if (!embedded) {
                                     handleCancel();
@@ -504,6 +668,7 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
                     <li
                         className={CSS_CLEAR_ITEM + (filterLength < 1 ? ' sf-disabled' : '')}
                         tabIndex={filterLength < 1 || !defaultFilter ? -1 : 0}
+                        onKeyDown={handleMenuItemKeyDown}
                         onClick={() => {
                             // if (filterLength > 0) {
                             options.handler(null, 'clear-filter', updateColumn.field);
@@ -881,30 +1046,73 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
      * Reset selection state when dialog opens
      */
     useEffect(() => {
+        let animationFrame: number | undefined;
+        // is laid out so the standard virtualized list renders with the real
+        // available height (no blank space or flicker while scrolling).
+        if (internalOpen && embedded) {
+            const measure: () => void = () => {
+                const embeddedContent: HTMLElement | null =
+                    adaptiveFirstCheckboxRef.current?.closest?.('.sf-dlg-content') ??
+                    document.querySelector('.sf-adaptive-dialog .sf-dlg-content');
+                if (!embeddedContent) { return; }
+                const contentRect: DOMRect = embeddedContent.getBoundingClientRect();
+                const contentStyle: CSSStyleDeclaration = getComputedStyle(embeddedContent);
+                // The list's own top is stable (everything above it — type filter
+                // row, search input, Select All — is fixed), so the exact space the
+                // list may fill is from its current top to the content's inner
+                // bottom edge. Measuring from the live DOM keeps the virtualized
+                // row count aligned with the real visible rows (no blank space,
+                // no clipped last row, no dead padding below the list).
+                const listHost: HTMLElement | null =
+                    embeddedContent.querySelector('.sf-search-container .sf-checkbox-content');
+                const height: number = listHost
+                    ? contentRect.bottom - parseFloat(contentStyle.paddingBottom) -
+                      listHost.getBoundingClientRect().top
+                    : contentRect.height - parseFloat(contentStyle.paddingTop) -
+                      parseFloat(contentStyle.paddingBottom) - 110;
+                if (height > 0) {
+                    setContentHeight(height);
+                    setCheckBoxesCount(Math.floor(height / checkBoxHeight));
+                }
+            };
+            measure();
+            // The shell content reaches its final flex height after the dialog
+            // finishes opening; re-measure on the next frames so the virtualized
+            // row count and transforms are computed from the real client height.
+            const raf1: number = requestAnimationFrame(measure);
+            const raf2: number = requestAnimationFrame(() => requestAnimationFrame(measure));
+            return () => {
+                cancelAnimationFrame(raf1);
+                cancelAnimationFrame(raf2);
+            };
+        }
         if (internalOpen && isRender.current) {
-            const target: HTMLElement = options.target?.querySelector('.sf-grid-filter-container');
-            const hostEl: HTMLElement | undefined = dialogRef.current?.element as HTMLElement | undefined;
-            const dialogElement: HTMLElement | undefined = hostEl?.firstElementChild as HTMLElement | undefined;
-            if (!hostEl || !dialogElement) {
-                return;
-            }
-            dialogElement.style.display = 'block';
-            dialogElement.style.visibility = 'hidden';
-            const dlgWidth: number = dialogElement.offsetWidth as number;
-            hostEl.style.position = 'absolute';
-            hostEl.style.width = dialogElement.offsetWidth + 'px';
-            const sbPanel: HTMLElement = document.querySelector('.sb-scrollbar.sb-desktop');
-            const newpos: OffsetPosition = calculatePosition(target, dialogElement, { horizontal: 'left', vertical: 'bottom' }, { horizontal: 'right',
-                vertical: 'top' }, null, null, sbPanel);
-            dialogElement.style.display = '';
-            dialogElement.style.visibility = '';
-            hostEl.style.top =  (newpos.top + target.getBoundingClientRect().height) + 'px';
-            // Calculate left position with offsetX for accurate overflow detection after virtual scroll
-            const leftPos: number = (newpos.left  + (offsetX ?? 0) + target.clientWidth);
-            if (leftPos < options.parentElement.getBoundingClientRect().left) {
-                hostEl.style.left = ((dlgWidth / 2) + leftPos) - 16 + 'px'; // right calculation
-            } else {
-                hostEl.style.left = leftPos + -4 + 'px';
+            if (!isAdaptiveDialog) {
+                const target: HTMLElement = options.target?.querySelector('.sf-grid-filter-container');
+                const hostEl: HTMLElement | undefined = dialogRef.current?.element as HTMLElement | undefined;
+                const dialogElement: HTMLElement | undefined = hostEl?.firstElementChild as HTMLElement | undefined;
+                if (!hostEl || !dialogElement) {
+                    return undefined;
+                }
+                dialogElement.style.display = 'block';
+                dialogElement.style.visibility = 'hidden';
+                const dlgWidth: number = dialogElement.offsetWidth as number;
+                hostEl.style.position = 'absolute';
+                hostEl.style.width = dialogElement.offsetWidth + 'px';
+                const sbPanel: HTMLElement = document.querySelector('.sb-scrollbar.sb-desktop');
+                const newpos: OffsetPosition = calculatePosition(target, dialogElement, { horizontal: 'left', vertical: 'bottom' }, { horizontal: 'right',
+                    vertical: 'top' }, null, null, sbPanel);
+                dialogElement.style.display = '';
+                dialogElement.style.visibility = '';
+                hostEl.style.top =  (newpos.top + target.getBoundingClientRect().height) + 'px';
+                // The anchor position is measured from the rendered filter icon, so it already includes the column
+                // virtualization translate; adding the virtual offsetX again would shift the popup off-screen.
+                const leftPos: number = (newpos.left + target.clientWidth);
+                if (leftPos < options.parentElement.getBoundingClientRect().left) {
+                    hostEl.style.left = ((dlgWidth / 2) + leftPos) - 16 + 'px'; // right calculation
+                } else {
+                    hostEl.style.left = leftPos + -4 + 'px';
+                }
             }
             isRender.current = false;
             const args: FilterDialogAfterOpenEvent = {
@@ -914,8 +1122,31 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
             args.type = ActionType.FilterDialogAfterOpen;
             grid.onFilterDialogAfterOpen?.(args);
         }
+        if (internalOpen && isAdaptiveDialog && defaultFilter && !embedded) {
+            const measure: () => void = (): void => {
+                const dialogContent: HTMLElement | null =
+                    dialogRef.current?.element?.querySelector('.sf-dlg-content') ?? null;
+                const listHost: HTMLElement | null = dialogContent?.querySelector('.sf-checkbox-content') ?? null;
+                if (!dialogContent || !listHost) { return; }
+                const contentRect: DOMRect = dialogContent.getBoundingClientRect();
+                const listRect: DOMRect = listHost.getBoundingClientRect();
+                const paddingBottom: number = parseFloat(getComputedStyle(dialogContent).paddingBottom) || 0;
+                const height: number = contentRect.bottom - paddingBottom - listRect.top;
+                if (height > 0) {
+                    setContentHeight(height);
+                    setCheckBoxesCount(Math.floor(height / checkBoxHeight));
+                }
+            };
+            measure();
+            animationFrame = requestAnimationFrame(measure);
+        }
         recomputeSelectAll();
-    }, [internalOpen, totalCount]);
+        return (): void => {
+            if (animationFrame !== undefined) {
+                cancelAnimationFrame(animationFrame);
+            }
+        };
+    }, [internalOpen, totalCount, embedded, isAdaptiveDialog, defaultFilter]);
 
     const generateKeys: (data: Object[]) => Object[] = useCallback((data: Object[]): Object[] => {
         const keys: (string | number | boolean | null)[] = [];
@@ -1078,7 +1309,7 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
         }
         if (parsed && typeof val === 'string' &&
             localization?.getConstant('blanks').toLowerCase().indexOf((val as string).toLowerCase()) >= 0) {
-            coll = coll.concat(generateNullValuePredicates(defaults));
+            coll = coll.concat(generateNullValuePredicates(defaults, isRemote ? moduleName?.getModuleName?.() : null));
             const emptyValPredicte: Predicate = generatePredicate(coll, undefined, isRemote ? moduleName?.getModuleName?.() ?? 'UrlAdaptor' : null);
             emptyValPredicte.predicates.push(predicte);
             predicte = emptyValPredicte;
@@ -1314,6 +1545,8 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
                         aria-posinset={i}
                         style={{ height: `${checkBoxHeight}px`, width: '100%' }}>
                         <Checkbox
+                            {...(isAdaptiveDialog && !adaptiveFirstCheckboxRef.current ?
+                                { ref: adaptiveFirstCheckboxRef as never } : {})}
                             checked={checked}
                             label={(updateColumn.disableHtmlEncode === false ?
                                 <span dangerouslySetInnerHTML={{ __html: formattedValue }} /> : formattedValue) as unknown as string}
@@ -1330,7 +1563,8 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
 
         return filterCheckBox;
 
-    }, [searchValue, filteredData, cacheData, totalCount, startIdx, updateColumn.field, updateColumn.disableHtmlEncode, selectionVersion]);
+    }, [searchValue, filteredData, cacheData, totalCount, startIdx, updateColumn.field, updateColumn.disableHtmlEncode, selectionVersion,
+        checkBoxesCount]);
 
     const searchContainer: React.JSX.Element = useMemo(() => {
         if (!defaultFilter) { return null; }
@@ -1338,7 +1572,12 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
         const transY: number = (startIdx - from) * checkBoxHeight;
         const bottomPadding: string | number = isImmediateMode && isExcel ? '12px' : 0;
         return (
-            <div className={`sf-search-container ${isExcel ? '' : 'sf-checkbox-filter'}`} style={{ paddingBottom: bottomPadding }}>
+            <div
+                className={`sf-search-container ${isExcel ? '' : 'sf-checkbox-filter'}`}
+                style={{ paddingBottom: bottomPadding }}
+                onPointerDownCapture={capturePointerScroll}
+                onFocusCapture={restorePointerScroll}
+            >
                 {!hideSearchbox && <span className='sf-searchbox sf-fields'>
                     <span className={`sf-input-group sf-control sf-medium ${isFocused ? ' sf-input-focus' : ''}`}>
                         <InputBase
@@ -1392,8 +1631,11 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
                     </div>
                 )}
 
-                <div className='sf-checkbox-content' style={{ height: '200px', width: '100%', position: 'relative' }} >
-                    <div ref={contentScrollRef} className='sf-spinner' style={{ height: '200px', width: '100%' }} onScroll={onContentScroll}>
+                {/* The adaptive shell (embedded or dialog) sizes the list from the
+                    measured content height so the standard virtualized rendering
+                    (row count, transform positioning, scroll math) stays intact. */}
+                <div className='sf-checkbox-content' style={{ height: isAdaptiveDialog ? contentHeight + 'px' : '200px', width: '100%', position: 'relative' }} >
+                    <div ref={contentScrollRef} className='sf-spinner' style={{ height: isAdaptiveDialog ? contentHeight + 'px' : '200px', width: '100%' }} onScroll={onContentScroll}>
                         {!isShimmer && <Spinner visible={showSpinner} className={cssClass} overlay={true} />}
                         <div className='sf-virtual-checkbox' style={{
                             position: 'absolute', minHeight: 200, maxHeight: '100%',
@@ -1439,7 +1681,7 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
         );
 
     }, [searchValue, isFocused, filteredData, cacheData, totalCount, startIdx, selectionVersion, previousCount,
-        selectAllChecked, selectAllIndeterminate, showSpinner, addCurrentFilter]);
+        selectAllChecked, selectAllIndeterminate, showSpinner, addCurrentFilter, checkBoxesCount, contentHeight]);
 
     const filterType: React.JSX.Element = useMemo(() => {
         return (
@@ -1479,25 +1721,49 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
     { operator: string, setOperator: React.Dispatch<React.SetStateAction<string>>,
         setOperatorValue: React.Dispatch<React.SetStateAction<ValueType | ValueType[] | null>>, isSecondOperator?: boolean}
     ): JSX.Element => {
+        const firstConditionHasValue: boolean = firstOperatorRef.current === 'between'
+            ? !!(rangeValueRef.current[0] || rangeValueRef.current[1])
+            : !isNullOrUndefined(firstOperatorValueRef.current) && firstOperatorValueRef.current !== '';
         return (
             <DropDownList
                 value={operator}
                 variant={Variant.Outlined}
                 fields={{ text: 'text', value: 'value' }}
                 dataSource={operators}
-                disabled={isSecondOperator && (
-                    (isNullOrUndefined(firstOperatorValueRef.current) || firstOperatorValueRef.current === '') &&
+                disabled={isSecondOperator && !startInAdvanced && (
+                    !firstConditionHasValue &&
                     (firstOperatorRef.current !== 'isEmpty' && firstOperatorRef.current !== 'isNotEmpty' &&
                         firstOperatorRef.current !== 'isNull' && firstOperatorRef.current !== 'isNotNull')
                 )}
-                popupSettings={{ zIndex: parseInt(window.getComputedStyle(dialogRef.current?.element ?? document.body).zIndex, 10) }}
+                // the closest dialog element; otherwise it stacks on the
+                // filter's own Dialog.
+                popupSettings={{ zIndex: parseInt(window.getComputedStyle(
+                    adaptiveFirstCheckboxRef.current?.closest?.('.sf-adaptive-dialog') ??
+                    dialogRef.current?.element ?? document.body).zIndex, 10) }}
                 onChange={(args: DDLChangeEvent) => {
-                    const newOperator: string = args.value as string;
+                    const itemData: unknown = args.itemData;
+                    const fallbackOperator: string = isSecondOperator ? secondOperatorRef.current : firstOperatorRef.current;
+                    const newOperator: string = itemData && typeof itemData === 'object' && 'value' in itemData &&
+                        typeof itemData.value === 'string' ? itemData.value :
+                        typeof args.value === 'string' ? args.value : fallbackOperator;
+                    const previousOperator: string = isSecondOperator ? secondOperatorRef.current : firstOperatorRef.current;
                     setOperator(newOperator);
                     if (isSecondOperator) {
                         secondOperatorRef.current = newOperator;
+                        if (previousOperator === 'between' || newOperator === 'between') {
+                            setSecondOperatorValue(null);
+                            secondOperatorValueRef.current = null;
+                            setSecondRangeValue([null, null]);
+                            secondRangeValueRef.current = [null, null];
+                        }
                     } else {
                         firstOperatorRef.current = newOperator;
+                        if (previousOperator === 'between' || newOperator === 'between') {
+                            setFirstOperatorValue(null);
+                            firstOperatorValueRef.current = null;
+                            setRangeValue([null, null]);
+                            rangeValueRef.current = [null, null];
+                        }
                     }
                     if (newOperator === 'isNull' || newOperator === 'isNotNull' || newOperator === 'isEmpty' || newOperator === 'isNotEmpty') {
                         setOperatorValue(null);
@@ -1557,6 +1823,43 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
             const secondInputDisabled: boolean =  secondOperator === 'isNull' || secondOperator === 'isNotNull' || secondOperator === 'isEmpty' || secondOperator === 'isNotEmpty';
             const placeholder: string = localization?.getConstant('enterValue');
             const format: string | Record<string, unknown> = updateColumn.format as string | Record<string, unknown>;
+            const selectedOperator: string = second ? secondOperator : firstOperator;
+            const selectedRange: [Date | null, Date | null] = second ? secondRangeValue : rangeValue;
+            if (isDateRange && selectedOperator === 'between') {
+                return (<div className='sf-excel-top-separator'>
+                    <GridDateRangePicker
+                        pickerParams={updateColumn.filter.params}
+                        enablePreset={updateColumn.filter.enablePreset}
+                        value={selectedRange}
+                        placeholder={placeholder}
+                        className={cssClass}
+                        variant={Variant.Outlined}
+                        format={format ? getCustomDateFormat(format, type) : 'M/d/yyyy'}
+                        onChange={(args: { value: [Date | null, Date | null] } | [Date | null, Date | null]) => {
+                            const val: [Date | null, Date | null] = (Array.isArray(args) ? args : args?.value) ?? [null, null];
+                            if (second) {
+                                setSecondRangeValue(val);
+                                secondRangeValueRef.current = val;
+                            } else {
+                                setRangeValue(val);
+                                rangeValueRef.current = val;
+                            }
+                            if (isImmediateMode) {
+                                scheduleImmediateApply();
+                            }
+                        }}
+                        onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) =>
+                            event.code === 'Enter' ? filterbtnHandler() : undefined}
+                        disabled={second ? secondInputDisabled || (
+                            (isNullOrUndefined(firstOperatorValueRef.current) || firstOperatorValueRef.current === '') &&
+                            firstOperatorRef.current !== 'isNull' && firstOperatorRef.current !== 'isNotNull' &&
+                            firstOperatorRef.current !== 'between'
+                        ) : firstInputDisabled}
+                    />
+                    {(second ? isSecondRangeInvalid : isRangeInvalid) &&
+                        <div className='sf-error' role='alert'>{localization?.getConstant('dateRangeInvalidMessage')}</div>}
+                </div>);
+            }
             switch (type) {
             case 'number':
                 return (<NumericTextBox
@@ -1579,7 +1882,7 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
                     onKeyDown={(event: React.KeyboardEvent<HTMLInputElement>) => event.code === 'Enter' ? filterbtnHandler() : undefined}
                     format={(typeof (format) === 'object' && format ? getNumberPattern(format, false)?.toLowerCase() :
                         (format as string)?.toLowerCase()) ?? 'n2'} // only provided string format support.
-                    disabled={second ? secondInputDisabled || (isNullOrUndefined(firstOperatorValueRef.current) && firstOperatorRef.current !== 'isNull' && firstOperatorRef.current !== 'isNotNull') : firstInputDisabled}
+                    disabled={second ? secondInputDisabled : firstInputDisabled}
                     {...updateColumn.filter.params as NumericTextBoxProps}
                 />);
 
@@ -1604,8 +1907,9 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
                             scheduleImmediateApply();
                         }
                     }}
-                    disabled={second ? secondInputDisabled || (isNullOrUndefined(firstOperatorValueRef.current) && firstOperatorRef.current !== 'isNull' && firstOperatorRef.current !== 'isNotNull') : firstInputDisabled}
-                    {...updateColumn.filter.params as DatePickerProps}
+                    disabled={second ? secondInputDisabled || (isNullOrUndefined(firstOperatorValueRef.current) && firstOperatorRef.current !== 'isNull' && firstOperatorRef.current !== 'isNotNull' &&
+                        firstOperatorRef.current !== 'between') : firstInputDisabled}
+                    {...getDatePickerParams(updateColumn.filter.params as Record<string, unknown>)}
                 />);
 
             case 'datetime':
@@ -1628,7 +1932,7 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
                             scheduleImmediateApply();
                         }
                     }}
-                    disabled={second ? secondInputDisabled || (isNullOrUndefined(firstOperatorValueRef.current) && firstOperatorRef.current !== 'isNull' && firstOperatorRef.current !== 'isNotNull') : firstInputDisabled}
+                    disabled={second ? secondInputDisabled : firstInputDisabled}
                     {...updateColumn.filter.params as unknown as DateTimePickerProps}
                 />);
 
@@ -1651,14 +1955,7 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
                     }
                     placeholder={localization?.getConstant('enterValue')}
                     className={cssClass}
-                    disabled={
-                        second
-                            ? secondInputDisabled || (
-                                (isNullOrUndefined(firstOperatorValueRef.current) || firstOperatorValueRef.current === '') &&
-                                (firstOperatorRef.current !== 'isEmpty' && firstOperatorRef.current !== 'isNotEmpty')
-                            )
-                            : firstInputDisabled
-                    }
+                    disabled={second ? secondInputDisabled : firstInputDisabled}
                     {...updateColumn.filter.params as TextBoxProps}
                 />);
             }
@@ -1685,7 +1982,9 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
             </div>
         );
     }, [firstOperator, secondOperator, normalizeValueToDepKey(firstOperatorValue), normalizeValueToDepKey(secondOperatorValue),
-        andConditionUI, defaultFilter]);
+        isExcel, isMenu,
+        andConditionUI, defaultFilter, isDateRange, rangeValue, secondRangeValue, isRangeInvalid,
+        isSecondRangeInvalid]);
 
     const filterContent: React.JSX.Element = (
         <>
@@ -1696,7 +1995,7 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
         </>
     );
 
-    const filterFooter: React.JSX.Element = isMenu && !isImmediateMode ? (
+    const filterFooter: React.JSX.Element = hideFooter ? undefined : isMenu && !isImmediateMode ? (
         <div className='sf-menu-filter-actions'>
             <Button variant={Variant.Standard} className={cssClass + ' sf-menu-filter-clear'} onClick={clearFilter}>
                 Clear
@@ -1739,16 +2038,17 @@ export const ExcelFilter: React.FC<ExcelFilterDialogProps> = ({
                 <Dialog
                     id={options.id + '_ExcelFilter'}
                     ref={dialogRef}
-                    className={cssClass + ' sf-filter-popup sf-excel-filter'}
+                    className={cssClass + ' sf-filter-popup sf-excel-filter' + (isAdaptiveDialog ? ' sf-adaptive-dialog' : '')}
                     open={internalOpen}
                     data-uid={updateColumn.uid}
-                    initialFocusRef={searchInputRef}
+                    initialFocusRef={isAdaptiveDialog ? adaptiveFirstCheckboxRef : searchInputRef}
                     modal={false}
-                    target={target as HTMLElement}
+                    target={dialogTarget ?? (target as HTMLElement)}
+                    position={isAdaptiveDialog ? 'LeftTop' : undefined}
                     closeIcon={false}
                     onKeyDown={keyDownHandler}
                     onKeyUp={keyUpHandler}
-                    style={{ width: '285px', maxHeight: '800px', zIndex: 10000, position: 'absolute' }}
+                    style={dialogStyle ?? { width: '285px', maxHeight: '800px', zIndex: 10000, position: 'absolute' }}
                     footer={filterFooter}
                 >
                     {filterContent}

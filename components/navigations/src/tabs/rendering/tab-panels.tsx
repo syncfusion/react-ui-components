@@ -1,9 +1,29 @@
-﻿import { ReactNode, HTMLAttributes, useMemo } from 'react';
+import { ReactNode, HTMLAttributes, useMemo } from 'react';
 import { COMMON_CLASSES, TABS_CLASSES } from '../../common/constants';
 import { useTabsContext } from '../tabs-context';
+import { hasSlideAnimation, resolveTabAnimation } from '../animation';
 
 /**
  * Specifies the props for the `<TabPanels>` sub-component.
+ *
+ * ```tsx
+ * import { Tabs, TabList, Tab, TabPanels, TabPanel } from '@syncfusion/react-navigations';
+ *
+ * export default function App() {
+ *   return (
+ *     <Tabs defaultValue="overview">
+ *       <TabList>
+ *         <Tab value="overview">Overview</Tab>
+ *         <Tab value="specs">Specs</Tab>
+ *       </TabList>
+ *       <TabPanels>
+ *         <TabPanel value="overview">Overview content</TabPanel>
+ *         <TabPanel value="specs">Specs content</TabPanel>
+ *       </TabPanels>
+ *     </Tabs>
+ *   );
+ * }
+ * ```
  *
  * @public
  */
@@ -43,10 +63,15 @@ export const TabPanels: (props: TabPanelsComponentProps) => ReactNode =
 
         const panelsDOMProps: ReturnType<typeof ctx.getTabPanelsProps> = ctx.getTabPanelsProps({ id });
 
+        const resolved: ReturnType<typeof resolveTabAnimation> = resolveTabAnimation(ctx.animation, ctx.getDirection());
+        const composedStyle: React.CSSProperties = hasSlideAnimation(resolved)
+            ? { ...(style || {}), ...(panelsDOMProps.style || {}), overflow: 'hidden' }
+            : { ...(style || {}), ...(panelsDOMProps.style || {}) };
+
         return (
             <div
                 className={composedClassName}
-                style={style}
+                style={composedStyle}
                 {...panelsDOMProps}
             >
                 {children}

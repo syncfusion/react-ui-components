@@ -17,6 +17,7 @@ import { addClass } from '@syncfusion/react-base/src/dom';
 import { FormState } from '@syncfusion/react-inputs/src/form-validator/index';
 import { IFormValidator } from '@syncfusion/react-inputs/src/form-validator/form-validator';
 import { buildDeletepayload, getCurrentPageSelectedItems, getRowObjFromElement, executeGridAsyncAction } from '../utils/utils';
+import { safeGet } from '../utils/safeAccess';
 import { InlineEditForm } from '../views/editing/InlineEditForm';
 import { PopupEditForm } from '../views/editing/PopupEditForm';
 import { CellEditForm } from '../views/editing/CellEditForm';
@@ -26,11 +27,13 @@ import { useCellEdit } from './useCellEdit';
 import { ToolbarModule } from './useToolbar';
 import { ConfirmDialog } from '../views/editing/ConfirmDialog';
 import { DeleteDialog } from '../views/DeleteDialog';
-import { DataManager, DataResult, ReturnType, DataUtil } from '@syncfusion/react-data';
+import { DataManager, DataResult, ReturnType as DataReturnType, DataUtil } from '@syncfusion/react-data';
 import { useBatchEdit } from './useBatchEdit';
 import { StagedFieldChange, StagedRowData, UseBatchEditResult } from '../types/batch-edit.interfaces';
 import { UseUndoRedoResult, UndoRedoAction, UndoRedoState } from '../types/undoredo.interfaces';
-
+import { useChangeHighlight } from './useChangeHighlight';
+import { ChangeHighlightService } from '../services/change-highlight.service';
+import { ITreeDataResult, ITreeAddOptions } from '../types/treeData.interfaces';
 
 /**
  * Edit hook for managing inline editing functionality in React Grid
@@ -52,6 +55,7 @@ import { UseUndoRedoResult, UndoRedoAction, UndoRedoState } from '../types/undor
  * @param {PinningModuleResult} pinningModule - Reference to the row pinning module
  * @param {RefObject<Map<string | number, StagedRowData<T>>>} batchEditStagedRowsRef - Reference to the batch edit staged rows map
  * @param {UseUndoRedoResult} undoRedoModule - Reference to the undo/redo module for action history tracking
+ * @param {RefObject<ITreeDataResult | undefined>} treeModuleRef - Forward ref to the tree data module, set in Tree mode only
  * @returns {Object} Edit state and methods
  */
 const useEdit: <T>(
@@ -70,7 +74,8 @@ const useEdit: <T>(
     virtualSettings: VirtualSettings,
     pinningModule?: PinningModuleResult<T>,
     batchEditStagedRowsRef?: RefObject<Map<string | number, StagedRowData<T>>>,
-    undoRedoModule?: UseUndoRedoResult
+    undoRedoModule?: UseUndoRedoResult,
+    treeModuleRef?: RefObject<ITreeDataResult | undefined>
 ) => UseEditResult<T> = <T>(
     _gridRef: RefObject<GridRef<T>>,
     serviceLocator: ServiceLocator,
@@ -87,12 +92,14 @@ const useEdit: <T>(
     virtualSettings: VirtualSettings,
     pinningModule?: PinningModuleResult<T>,
     batchEditStagedRowsRef?: RefObject<Map<string | number, StagedRowData<T>>>,
-    undoRedoModule?: UseUndoRedoResult
+    undoRedoModule?: UseUndoRedoResult,
+    treeModuleRef?: RefObject<ITreeDataResult | undefined>
 ) => {
     // Use currentViewData (processed array) for display
     const viewData: (GroupedData<T> | T)[] = currentViewData;
 
     const dialogHook: UseConfirmDialogResult = useConfirmDialog(serviceLocator);
+    const changeHighlightHook: ReturnType<typeof useChangeHighlight<T>> = useChangeHighlight<T>();
     const localization: IL10n = serviceLocator?.getService<IL10n>('localization');
     const { confirmOnDelete } = dialogHook;
     const prevFocusedCell: RefObject<FocusedCellInfo> = useRef({} as FocusedCellInfo);
@@ -115,6 +122,33 @@ const useEdit: <T>(
         isShowAddNewRowDisabled: false,
         rowObject: {}
     });
+
+    // Mirrors the active cell edit identity.
+    //
+    // The `showAddNewRow` effect below must not clear the edit state while a cell
+    // editor is open, because a TreeGrid rebuilds the view during an edit and the
+    // effect re-runs on that render. The effect reads this ref instead of the
+    // state, so its dependency set stays unchanged and the effect does not run
+    // more often than before.
+    const activeCellEditRef: RefObject<EditState<T>['editCellIndex']> = useRef<EditState<T>['editCellIndex']>(undefined);
+    activeCellEditRef.current = editState.editCellIndex;
+
+    // Tracks whether a data action is waiting for the unsaved-changes confirmation
+    // dialog to be answered.
+    //
+    // The `showAddNewRow` effect below clears the ordinary edit state. A data
+    // action re-renders the grid while `checkUnsavedChanges` is still awaiting
+    // the dialog, so the effect runs and the edit form unmounts before the user
+    // answers. Cancelling the action then cannot restore the state that was
+    // already cleared.
+    //
+    // While this ref is set, the effect keeps the edit state intact. Cancel
+    // leaves the pending edit untouched; confirming runs the existing
+    // discard-and-continue cleanup.
+    //
+    // The ref is used instead of the state so the effect dependency set stays
+    // unchanged and the effect does not run more often than before.
+    const pendingUnsavedChangesRef: RefObject<boolean> = useRef<boolean>(false);
 
     // Selection delete dialog state
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState<boolean>(false);
@@ -516,6 +550,103 @@ const useEdit: <T>(
         selectionModule
     ]);
 
+    const changeHighlightColumns: ColumnProps<T>[] = useMemo(() => columns.filter(
+        (column: ColumnProps<T>) => !!column.field && (!!column.enableCellChangeHighlight || !!column.template)
+    ), [columns]);
+
+    /**
+     * Triggers change highlighting for changed cells in one edited row.
+     */
+    const triggerChangeHighlights: (
+        previousData: T | GroupedData<T>,
+        currentData: T,
+        rowKey: string | number,
+        rowIndex: number,
+        rowUid?: string
+    ) => void = useCallback((
+        previousData: T | GroupedData<T>,
+        currentData: T,
+        rowKey: string | number,
+        rowIndex: number,
+        rowUid?: string
+    ): void => {
+        const gridRef: GridRef<T> | null = _gridRef?.current;
+        if (!gridRef || !changeHighlightHook) {
+            return;
+        }
+
+        const changedColumns: ColumnProps<T>[] = [];
+        const gridId: string = gridRef.element?.id ?? '';
+
+        changeHighlightColumns.forEach((column: ColumnProps<T>) => {
+            const field: string | undefined = column.field;
+            if (!field) {
+                return;
+            }
+            const previousRecord: Record<string, unknown> | undefined = previousData && typeof previousData === 'object'
+                ? previousData as Record<string, unknown>
+                : undefined;
+            const currentRecord: Record<string, unknown> | undefined = currentData && typeof currentData === 'object'
+                ? currentData as Record<string, unknown>
+                : undefined;
+            // eslint-disable-next-line security/detect-object-injection
+            const previousValue: unknown = previousRecord?.[field];
+            // eslint-disable-next-line security/detect-object-injection
+            const currentValue: unknown = currentRecord?.[field];
+            if (!changeHighlightHook.detectValueChange(previousValue, currentValue)) {
+                return;
+            }
+
+            if (column.template && gridId) {
+                ChangeHighlightService.rememberTemplatePreviousValue(gridId, rowKey, field, previousValue);
+            }
+            if (column.enableCellChangeHighlight && column.uid) {
+                changedColumns.push(column);
+            }
+        });
+
+        if (changedColumns.length === 0) {
+            return;
+        }
+
+        requestAnimationFrame(() => {
+            const currentGrid: GridRef<T> | null = _gridRef?.current;
+            const rowElement: Element | null | undefined = (rowUid
+                ? currentGrid?.element?.querySelector(`[data-uid="${rowUid}"]`)
+                : null) ?? currentGrid?.getRowByIndex(rowIndex);
+            if (!currentGrid || !rowElement) {
+                return;
+            }
+
+            changedColumns.forEach((column: ColumnProps<T>) => {
+                const field: string | undefined = column.field;
+                if (!field) {
+                    return;
+                }
+                const cellElement: Element | null = rowElement.querySelector(
+                    `[data-mappinguid="${column.uid}"]`
+                );
+                if (!(cellElement instanceof HTMLElement)) {
+                    return;
+                }
+
+                changeHighlightHook.scheduleHighlight(
+                    rowKey,
+                    field,
+                    // eslint-disable-next-line security/detect-object-injection
+                    previousData && typeof previousData === 'object' ? (previousData as Record<string, unknown>)?.[field] : undefined,
+                    // eslint-disable-next-line security/detect-object-injection
+                    currentData && typeof currentData === 'object' ? (currentData as Record<string, unknown>)?.[field] : undefined,
+                    currentData,
+                    currentGrid.changeHighlightSettings,
+                    currentGrid.onCellChangeHighlightStart,
+                    currentGrid.onCellChangeHighlightComplete,
+                    cellElement
+                );
+            });
+        });
+    }, [changeHighlightColumns, _gridRef, changeHighlightHook]);
+
     /**
      * Ends editing and saves changes using DataManager operations
      */
@@ -525,6 +656,7 @@ const useEdit: <T>(
         useCallback(async (isValidationRequired: boolean = true, insertIndex: number, endAction?: EditEndAction,
                            commandID?: string, preserveInsertIndex: boolean = false)
         : Promise<boolean> => {
+            pendingUnsavedChangesRef.current = false;
             const isCommandEdit: boolean = commandColumnModule?.commandEdit.current && commandID ? true : false;
             const isCommandAdd: boolean = isCommandEdit && isNullOrUndefined(commandColumnModule?.commandEditRef.current[`${commandID}`]) ? true : false;
             const rowObj: IRow<ColumnProps<T>> = isCommandEdit && !isCommandAdd ? _gridRef?.current.getRowObjectFromUID(commandID) : {};
@@ -630,26 +762,98 @@ const useEdit: <T>(
                         }
                     }
 
-                    await dataOperations.getData(customBinding ? { ...actionBeginArgs, ...startArgs, index: insertIndex } : {
-                        requestType: 'save',
-                        data: startArgs.data,
-                        index: insertIndex
-                    });
+                    // Tree-mode routing. When a tree module is available, the record is
+                    // inserted through the tree module, so the hierarchical source
+                    // collection and the rendered tree stay in sync.
+                    const treeModule: ITreeDataResult | undefined = treeModuleRef?.current;
+                    if (treeModule) {
+                        // Resolve the insertion position. The `Above`, `Below` and `Child`
+                        // positions need an anchor, which is taken from the current
+                        // selection when the caller did not supply one.
+                        let position: ITreeAddOptions['position'] = 'Top';
+                        const configuredPosition: string = defaultEditSettings.newRowPosition as string;
+                        if (configuredPosition === 'Top' || configuredPosition === 'Bottom' ||
+                            configuredPosition === 'Above' || configuredPosition === 'Below' || configuredPosition === 'Child') {
+                            position = configuredPosition as ITreeAddOptions['position'];
+                        }
+                        // A programmatic call may override the position and the anchor.
+                        // eslint-disable-next-line security/detect-object-injection
+                        const overridePosition: unknown = (startArgs.data as Record<string, unknown>)['__treePosition'];
+                        if (typeof overridePosition === 'string' &&
+                            (overridePosition === 'Top' || overridePosition === 'Bottom' || overridePosition === 'Above' ||
+                             overridePosition === 'Below' || overridePosition === 'Child')) {
+                            position = overridePosition as ITreeAddOptions['position'];
+                        }
+                        // eslint-disable-next-line security/detect-object-injection
+                        const overrideAnchor: unknown = (startArgs.data as Record<string, unknown>)['__treeAnchorKey'];
+                        let anchorKey: string | null | undefined = typeof overrideAnchor === 'string' ? overrideAnchor : undefined;
+                        if (anchorKey === undefined && (position === 'Above' || position === 'Below' || position === 'Child')) {
+                            const selectedIndexes: number[] = selectionModule?.getSelectedRowIndexes() || [];
+                            if (selectedIndexes.length > 0) {
+                                const selectedRow: T = viewData[selectedIndexes[0]] as T;
+                                if (selectedRow) {
+                                    // eslint-disable-next-line security/detect-object-injection
+                                    anchorKey = (selectedRow as Record<string, unknown>)['treeKey'] as string;
+                                }
+                            }
+                        }
+                        // The tree module owns the source collection, so the record is
+                        // copied before it is inserted and the caller's object is left
+                        // untouched.
+                        const newRecord: Record<string, unknown> = { ...(startArgs.data as Record<string, unknown>) };
+                        // eslint-disable-next-line security/detect-object-injection
+                        delete newRecord['__treePosition'];
+                        // eslint-disable-next-line security/detect-object-injection
+                        delete newRecord['__treeAnchorKey'];
+                        const addResult: { treeKey: string; record: Record<string, unknown> } | null =
+                            treeModule.addTreeRecord(newRecord, { position, anchorKey });
+                        if (addResult) {
+                            // eslint-disable-next-line security/detect-object-injection
+                            startArgs.data['treeKey'] = addResult.treeKey as unknown as T extends Record<string, unknown> ? keyof T : never;
+                        }
+                    } else {
+                        await dataOperations.getData(customBinding ? { ...actionBeginArgs, ...startArgs, index: insertIndex } : {
+                            requestType: 'save',
+                            data: startArgs.data,
+                            index: insertIndex
+                        });
 
-                    const  { scrollMode } = _gridRef.current?.virtualizationSettings;
-                    if (scrollMode === ScrollMode.Virtual || scrollMode === ScrollMode.Infinite) {
-                        _gridRef.current.scrollModule.isDataOperationPreventVirtualCache.current = true;
-                    }
-                    if (!customBinding) {
-                        _gridRef.current?.refresh(); // initiate getData with requestType as 'Refresh'
+                        const  { scrollMode } = _gridRef.current?.virtualizationSettings;
+                        if (scrollMode === ScrollMode.Virtual || scrollMode === ScrollMode.Infinite) {
+                            _gridRef.current.scrollModule.isDataOperationPreventVirtualCache.current = true;
+                        }
+                        if (!customBinding) {
+                            _gridRef.current?.refresh(); // initiate getData with requestType as 'Refresh'
+                        }
                     }
                 } else {
                     // For edit operations, use update operation
-                    await dataOperations.getData(customBinding ? { ...actionBeginArgs, ...startArgs } : {
-                        requestType: 'update',
-                        data: startArgs.data
-                    });
+                    const treeModule: ITreeDataResult | undefined = treeModuleRef?.current;
+                    if (treeModule) {
+                        // Tree-mode routing. The tree module updates the record inside the
+                        // hierarchical source collection and keeps the tree metadata of
+                        // the edited record intact.
+                        const updatedData: Record<string, unknown> = { ...(startArgs.data as Record<string, unknown>) };
+                        treeModule.updateTreeRecord(updatedData);
+                    } else {
+                        await dataOperations.getData(customBinding ? { ...actionBeginArgs, ...startArgs } : {
+                            requestType: 'update',
+                            data: startArgs.data
+                        });
+                    }
                     const savedRowObject: IRow<ColumnProps<T>> = editState.rowObject as IRow<ColumnProps<T>>;
+                    const primaryKeyField: string = getPrimaryKeyField();
+                    // eslint-disable-next-line security/detect-object-injection
+                    const rowKey: unknown = startArgs.data?.[primaryKeyField];
+                    if (primaryKeyField && (typeof rowKey === 'string' || typeof rowKey === 'number')) {
+                        triggerChangeHighlights(
+                            startArgs.previousData,
+                            startArgs.data,
+                            rowKey,
+                            startArgs.rowIndex,
+                            savedRowObject?.uid
+                        );
+                    }
                     if (savedRowObject?.isPinned) {
                         pinningModule?.updatePinnedRowObjectsData(savedRowObject, startArgs);
                     } else {
@@ -666,6 +870,7 @@ const useEdit: <T>(
                                 data: startArgs.data
                             }));
                     }
+
                     const { groupSettings } = _gridRef.current;
                     if (groupSettings?.enabled && groupSettings?.columns?.length && groupSettings?.autoRefreshOnEdit) {
                         const isGroupedFieldValuesChanged: boolean = !!groupSettings?.columns?.find((field: string) =>
@@ -687,7 +892,7 @@ const useEdit: <T>(
                             currentViewData = _gridRef.current?.getCurrentViewRecords();
                         } else {
                             currentViewData = ((dataOperations.dataManager as DataManager).dataSource.json.length ?
-                                (isFiltered ? (await (_gridRef.current?.getData(true, true) as Promise<ReturnType>)).result as T[] :
+                                (isFiltered ? (await (_gridRef.current?.getData(true, true) as Promise<DataReturnType>)).result as T[] :
                                     (dataOperations.dataManager as DataManager).dataSource.json as T[])
                                 : _gridRef.current?.getCurrentViewRecords());
                         }
@@ -790,7 +995,11 @@ const useEdit: <T>(
 
             _gridRef.current.element?.addEventListener('actionComplete', addDeleteActionComplete);
             if ((!isAddOperation && !customBindingEdit) || (customBindingEdit && (defaultEditSettings.mode === 'Popup' || defaultEditSettings.mode === 'PopupTemplate'))
-                || (isAddOperation && customBinding)) {
+                || (isAddOperation && customBinding)
+                // A tree-mode save commits the record through the tree module, so
+                // the action lifecycle needs the same completion signal the other
+                // save paths raise.
+                || (treeModuleRef?.current !== undefined)) {
                 _gridRef.current.element?.dispatchEvent(new CustomEvent('actionComplete'));
             }
 
@@ -972,6 +1181,7 @@ const useEdit: <T>(
      */
     const cancelDataChanges: (endAction?: EditEndAction, commandID?: string) => Promise<void> =
     useCallback(async (endAction?: EditEndAction, commandID?: string) => {
+        pendingUnsavedChangesRef.current = false;
         if (isRowBatchEdit) {
             editDataRef.current = null;
             setEditState((prev: EditState<T>) => ({
@@ -1140,8 +1350,8 @@ const useEdit: <T>(
     /**
      * Adds a new record to the grid
      */
-    const addRecordInternal: (data?: T, index?: number, preserveInsertIndex?: boolean) => Promise<void> =
-        useCallback(async (data?: T, index?: number, preserveInsertIndex: boolean = false) => {
+    const addRecordInternal: (data?: T, index?: number, preserveInsertIndex?: boolean, options?: ITreeAddOptions) => Promise<void> =
+        useCallback(async (data?: T, index?: number, preserveInsertIndex: boolean = false, options?: ITreeAddOptions) => {
             if (!defaultEditSettings.allowAdd || _gridRef.current?.addInlineRowFormRef?.current?.formRef?.current) {
                 return;
             }
@@ -1153,6 +1363,34 @@ const useEdit: <T>(
             // If no data provided, only initialize fields that have explicit defaultValue
             if (!data) {
                 setDefaultValueRecords(newRecord);
+            }
+
+            // Tree-mode options are carried on the record until the save runs, because
+            // the save is the point where the record enters the hierarchy. A position
+            // the caller wrote onto the record itself wins over the call options, so
+            // the save path and this assignment agree on the same precedence.
+            const recordPosition: unknown = (data as Record<string, unknown> | undefined)?.['__treePosition'];
+            const treeAddOptions: ITreeAddOptions | undefined = (typeof recordPosition === 'string' && recordPosition
+                ? { position: recordPosition as ITreeAddOptions['position'] }
+                : options)
+                ?? (defaultEditSettings.newRowPosition === 'Above' || defaultEditSettings.newRowPosition === 'Below' ||
+                    defaultEditSettings.newRowPosition === 'Child'
+                    ? { position: defaultEditSettings.newRowPosition as ITreeAddOptions['position'] }
+                    : undefined);
+            if (treeAddOptions && treeModuleRef?.current) {
+                // eslint-disable-next-line security/detect-object-injection
+                (newRecord as Record<string, unknown>)['__treePosition'] = treeAddOptions.position;
+                // An anchor the caller wrote onto the record wins over the call
+                // options, so the save path resolves the same anchor.
+                // eslint-disable-next-line security/detect-object-injection
+                const recordAnchor: unknown = (data as Record<string, unknown> | undefined)?.['__treeAnchorKey'];
+                const anchorKey: string | null | undefined = typeof recordAnchor === 'string'
+                    ? recordAnchor
+                    : treeAddOptions.anchorKey;
+                if (anchorKey !== undefined) {
+                    // eslint-disable-next-line security/detect-object-injection
+                    (newRecord as Record<string, unknown>)['__treeAnchorKey'] = anchorKey;
+                }
             }
 
             let insertIndex: number;
@@ -1285,8 +1523,9 @@ const useEdit: <T>(
             saveDataChanges
         ]);
 
-    const addRecord: (data?: T, index?: number) => void =
-        useCallback((data?: T, index?: number): Promise<void> => addRecordInternal(data, index), [addRecordInternal]);
+    const addRecord: (data?: T, index?: number, options?: ITreeAddOptions) => void =
+        useCallback((data?: T, index?: number, options?: ITreeAddOptions): Promise<void> =>
+            addRecordInternal(data, index, false, options), [addRecordInternal]);
 
     /**
      * Deletes a record from the grid
@@ -1529,7 +1768,31 @@ const useEdit: <T>(
             try {
                 const len: number = startArgs.data.length;
 
-                if (len === 1) {
+                // Tree-mode routing. When a tree module is available, the deletion runs
+                // through the tree module, so the hierarchical source collection, the
+                // normalized tree and the rendered view stay in sync.
+                const treeModule: ITreeDataResult | undefined = treeModuleRef?.current;
+                if (treeModule) {
+                    // The tree keys are positional, so a removal renumbers the
+                    // siblings and the keys captured before the delete go stale.
+                    // The records are therefore handed over as they are, and the
+                    // tree module resolves each one against the current hierarchy
+                    // through its stable identity. A record that a previous
+                    // removal already took is skipped, so nothing is removed twice.
+                    const batchResult: unknown = (treeModule as unknown as {
+                        deleteTreeRecordsBatch?: (
+                            targets: Array<string | Record<string, unknown>>
+                        ) => unknown;
+                    }).deleteTreeRecordsBatch?.(startArgs.data as Array<string | Record<string, unknown>>);
+                    if (batchResult === undefined) {
+                        // The tree module exposes no batch delete, so the records
+                        // are removed one at a time.
+                        for (let index: number = 0; index < (startArgs.data as T[]).length; index++) {
+                            const record: T = safeGet<T>((startArgs.data as T[]), index) as T;
+                            treeModule.deleteTreeRecord(record as Record<string, unknown>);
+                        }
+                    }
+                } else if (len === 1) {
                     await dataOperations.getData(customBinding ? actionBeginArgs : {
                         requestType: ActionType.Delete,
                         data: startArgs.data[0]
@@ -1562,7 +1825,9 @@ const useEdit: <T>(
                     (_gridRef.current?.pageSettings?.currentPage - 1) >= 1 && _gridRef.current?.pagerRef) {
                     setCurrentPage(_gridRef.current?.pageSettings?.currentPage - 1);
                     _gridRef.current?.pagerRef?.goToPage(_gridRef.current?.pageSettings?.currentPage - 1);
-                } else if (!customBinding) {
+                } else if (!customBinding && !treeModule) {
+                    // The tree module already republished the view, so the grid does
+                    // not need a refresh that would rebuild the hierarchy again.
                     _gridRef.current?.refresh(); // initiate getData with requestType as 'Refresh'
                 }
 
@@ -1619,6 +1884,10 @@ const useEdit: <T>(
                     _gridRef.current.element.removeEventListener('actionComplete', addDeleteActionComplete);
                 };
                 _gridRef.current.element?.addEventListener('actionComplete', addDeleteActionComplete);
+                // The completion event is dispatched here so the caller learns that
+                // the removal is committed. Without the dispatch the listener stays
+                // registered and the completion callback never runs.
+                _gridRef.current.element?.dispatchEvent(new CustomEvent('actionComplete'));
             } catch (error) {
                 // Trigger actionFailure event on error
                 // This provides consistent error handling similar to other grid operations
@@ -1626,7 +1895,7 @@ const useEdit: <T>(
                 return;
             }
         }, [_gridRef, dataOperations, viewData, setGridAction, setCurrentPage, pinningModule, undoRedoModule,
-            editSettings, getPrimaryKeyField]);
+            editSettings, getPrimaryKeyField, triggerChangeHighlights, treeModuleRef]);
 
     /**
      * Updates a specific row with new data
@@ -1667,15 +1936,42 @@ const useEdit: <T>(
 
             // Perform CRUD operation through DataManager
             try {
-                await dataOperations.getData({
-                    requestType: 'update',
-                    data: startArgs.data
-                });
+                // Tree-mode routing. The data manager only knows the flat source
+                // collection, so it cannot reach a record that lives inside a
+                // nested children array. The tree module owns the hierarchy, so
+                // the update runs through it and keeps the tree metadata of the
+                // edited record intact.
+                const treeModule: ITreeDataResult | undefined = treeModuleRef?.current;
+                if (treeModule) {
+                    const updatedData: Record<string, unknown> = { ...(startArgs.data as Record<string, unknown>) };
+                    // eslint-disable-next-line security/detect-object-injection
+                    const treeKey: unknown = updatedData['treeKey'];
+                    if (typeof treeKey !== 'string') {
+                        // The caller did not name the record, so the tree key of the
+                        // row the index points at is used.
+                        // eslint-disable-next-line security/detect-object-injection
+                        updatedData['treeKey'] = (previousData as Record<string, unknown>)['treeKey'];
+                    }
+                    treeModule.updateTreeRecord(updatedData);
+                } else {
+                    await dataOperations.getData({
+                        requestType: 'update',
+                        data: startArgs.data
+                    });
+                }
 
                 // Update local data source for immediate UI feedback
                 const selectedRow: IRow<ColumnProps<T>> = _gridRef.current?.getRowsObject()[startArgs.rowIndex];
                 const rowObjectData: T = { ...selectedRow.data, ...startArgs.data };
                 selectedRow.setRowObject({ ...selectedRow, data: rowObjectData });
+
+                // Trigger change highlighting for modified cells
+                const primaryKeyField: string = getPrimaryKeyField?.();
+                if (primaryKeyField) {
+                    // eslint-disable-next-line security/detect-object-injection
+                    const rowKey: string | number = (previousData)[primaryKeyField];
+                    triggerChangeHighlights(previousData, rowObjectData, rowKey, startArgs.rowIndex, selectedRow?.uid);
+                }
 
                 // Trigger actionComplete event AFTER successful operation
                 const actionCompleteArgs: Record<string, ValueType | Object | null> = {
@@ -1699,7 +1995,7 @@ const useEdit: <T>(
                 // This provides consistent error handling similar to other grid operations
                 gridRef?.onError?.(error as Error);
             }
-        }, [defaultEditSettings.allowEdit, viewData, _gridRef]);
+        }, [defaultEditSettings.allowEdit, viewData, _gridRef, getPrimaryKeyField, triggerChangeHighlights]);
 
     /**
      * Use a stable ref-based approach for edit data management
@@ -1805,7 +2101,11 @@ const useEdit: <T>(
         setResponseData,
         pinningModule,
         batchEditModule,
-        undoRedoModule
+        undoRedoModule,
+        // The TreeGrid supplies a commit strategy that writes the cell value into
+        // the authoritative hierarchical source. A flat grid passes `undefined`,
+        // so the flat commit path is used unchanged.
+        treeModuleRef?.current?.cellEditStrategy
     );
 
     // Extract cell edit methods from the module
@@ -2013,6 +2313,7 @@ const useEdit: <T>(
                     result: nextResult
                 };
             });
+            triggerChangeHighlights(editState.originalData as T, mergedRowData, rowKey, editState.editRowIndex);
         }
         editDataRef.current = null;
         setEditState((prev: EditState<T>) => ({
@@ -2029,7 +2330,7 @@ const useEdit: <T>(
         return true;
     }, [defaultEditSettings.allowBatchSave, defaultEditSettings.mode, editState.isEdit, editState.originalData,
         editState.editData, editState.editCellIndex, editState.rowObject, getPrimaryKeyField, batchEditModule, currentViewData,
-        setResponseData, _gridRef, getCurrentEditData, pinningModule]);
+        setResponseData, _gridRef, getCurrentEditData, pinningModule, triggerChangeHighlights]);
 
     const saveBatchChanges: () => Promise<boolean> = useCallback(async (): Promise<boolean> => {
         const stagedCurrentRow: boolean = await stageActiveRowBatchEdit();
@@ -2274,6 +2575,13 @@ const useEdit: <T>(
             // The editModule applies default values including editOnDoubleClick: true
             const editSettings: EditSettings = defaultEditSettings;
 
+            const isFormulaCellEditing: boolean = defaultEditSettings.mode === 'Cell' && editState.isEdit &&
+                editState.editCellIndex !== undefined && columns.some((column: ColumnProps<T>) =>
+                column.field === editState.editCellIndex?.field && column.allowFormula);
+            if (isFormulaCellEditing) {
+                return;
+            }
+
             // Only handle double-click for editing if editing is enabled
             // Check editOnDoubleClick with proper default value (true)
             const editOnDoubleClick: boolean = editSettings.editOnDoubleClick !== false; // Default to true
@@ -2414,15 +2722,39 @@ const useEdit: <T>(
             });
             gridElement?.dispatchEvent(toolbarStateEvent);
         } else {
-            // Reset showAddNewRow state when disabled
+            // Do not tear down an Add that is already in progress. A toolbar/programmatic Add also has
+            // originalData === null, so resetting on every run (this effect re-runs whenever `columns` changes
+            // identity through initialAddRowData) would cancel an in-progress Add dialog right after it opens.
+            if (!isNullOrUndefined(editState.originalData) || (editState.isEdit && !editState.isShowAddNewRowActive)) {
+                return;
+            }
+            // Reset showAddNewRow state when disabled.
+            //
+            // The `isEdit` flag is only cleared when no cell edit is active. A
+            // TreeGrid rebuilds the view while a cell edit is open, and this
+            // effect re-runs on that render, so clearing the flag unconditionally
+            // cancelled the edit the user had just started.
+            //
+            // A flat grid evaluates `prev.editCellIndex` to `undefined` in this
+            // branch, so the expression resolves to exactly `false` as before.
+            // The edit state is also kept when a data action is waiting for the
+            // unsaved-changes confirmation to be answered. The data action
+            // re-renders the grid while the dialog is open, and clearing the
+            // state here would unmount the edit form before the user answers.
+            // Cancelling the action then could not restore the pending edit.
+            const isPendingConfirmation: boolean = pendingUnsavedChangesRef.current;
             setEditState((prev: EditState<T>) => ({
                 ...prev,
                 showAddNewRowData: null,
                 isShowAddNewRowActive: false,
                 isShowAddNewRowDisabled: false,
-                isEdit: false // Reset edit state when showAddNewRow is disabled
+                isEdit: (activeCellEditRef.current || isPendingConfirmation) ? prev.isEdit : false
             }));
-            editDataRef.current = null;
+            // The edit data ref is only cleared when no cell edit is active, so an
+            // open cell editor keeps its current value across a tree rebuild.
+            if (!activeCellEditRef.current && !isPendingConfirmation) {
+                editDataRef.current = null;
+            }
 
             // Update toolbar state when showAddNewRow is disabled
             const gridElement: HTMLDivElement | null | undefined = _gridRef?.current?.element;
@@ -2438,6 +2770,47 @@ const useEdit: <T>(
     }, [defaultEditSettings.showAddNewRow, defaultEditSettings.allowAdd, _gridRef, initialAddRowData]);
 
     /**
+     * Commits an active regular Cell Edit through the existing `saveCellChanges`
+     * path, so a data operation runs against a clean edit state.
+     *
+     * The staged value is validated by that path. A validation failure returns
+     * `false`, keeps the cell editor open, and prevents the data operation.
+     *
+     * This is separate from `checkUnsavedChanges` because a data operation can
+     * skip the unsaved-changes confirmation, for example filtering in virtual
+     * scroll mode or grouping in virtual and infinite modes. Those paths still
+     * have to close an active Cell Edit, while their existing Normal Edit
+     * confirmation behaviour is unchanged.
+     *
+     * @private
+     * @returns { Promise<boolean> } - true when the operation may proceed
+     */
+    const hasActiveCellEdit: boolean = defaultEditSettings.mode === 'Cell' &&
+        !defaultEditSettings.allowBatchSave && editState.isEdit &&
+        editState.editCellIndex !== undefined;
+
+    const closeActiveCellEdit: () => Promise<boolean> = useCallback(async (): Promise<boolean> => {
+        if (!hasActiveCellEdit) {
+            return true;
+        }
+        // Capture the authoritative value directly from the active editor component
+        // before the form unmounts, syncing it into editDataRef so saveCellChanges
+        // commits the latest typed value even if a React state flush is pending.
+        const liveEditorValue: unknown =
+            _gridRef.current?.editCellFormRef?.current?.editCellRef?.current?.getValue?.();
+        if (liveEditorValue !== undefined && editState.editCellIndex?.field) {
+            const field: string = editState.editCellIndex.field;
+            const updatedEditData: T = { ...(editDataRef.current ?? {}), [field]: liveEditorValue } as T;
+            editDataRef.current = updatedEditData;
+            setEditState((prev: EditState<T>) => ({ ...prev, editData: updatedEditData }));
+        }
+        const isSaved: boolean = await saveCellChanges();
+        // A validation failure keeps the cell editor open and prevents the
+        // data operation.
+        return isSaved;
+    }, [hasActiveCellEdit, saveCellChanges, editState.editCellIndex, setEditState]);
+
+    /**
      * Checks if there are unsaved changes and shows confirmation dialog if needed
      *
      * @private
@@ -2446,6 +2819,27 @@ const useEdit: <T>(
     const checkUnsavedChanges: () => Promise<boolean> = useCallback(async (): Promise<boolean> => {
         if (defaultEditSettings.allowBatchSave && batchEditModule.hasPendingValidationErrors()) {
             return false;
+        }
+
+        // An active Cell Edit is closed by committing it through the existing
+        // `saveCellChanges` path, so the data operation runs against a clean
+        // edit state. The staged value is validated by that path, and a
+        // validation failure prevents the data operation.
+        //
+        // A regular Cell Edit is not part of the confirmation flow, because the
+        // cell editor holds a single value that is committed rather than
+        // discarded.
+        const hasActiveCellEdit: boolean = defaultEditSettings.mode === 'Cell' &&
+            !defaultEditSettings.allowBatchSave && editState.isEdit &&
+            editState.editCellIndex !== undefined;
+        if (hasActiveCellEdit) {
+            const isSaved: boolean = await closeActiveCellEdit();
+            if (!isSaved) {
+                // Validation failed, so the cell editor stays open and the data
+                // operation is prevented.
+                return false;
+            }
+            return true;
         }
 
         const commandEditChanges: boolean = commandColumnModule?.commandEdit.current &&
@@ -2459,19 +2853,36 @@ const useEdit: <T>(
             // Show confirmation dialog for unsaved changes
             const message: string = localization.getConstant('unsavedChangesConfirmation');
             focusModule?.clearIndicator?.();
-            const confirmResult: boolean = await dialogHook.confirmOnEdit({
-                title: '',
-                message: message,
-                confirmText: localization.getConstant('okButtonLabel'),
-                cancelText: localization.getConstant('cancelButtonLabel'),
-                type: 'Warning'
-            });
+            // The data action re-renders the grid while the dialog is open. The
+            // pending flag keeps the edit state intact for that window, so the
+            // edit form stays open until the user answers.
+            pendingUnsavedChangesRef.current = true;
+            let confirmResult: boolean = false;
+            try {
+                confirmResult = await dialogHook.confirmOnEdit({
+                    title: '',
+                    message: message,
+                    confirmText: localization.getConstant('okButtonLabel'),
+                    cancelText: localization.getConstant('cancelButtonLabel'),
+                    type: 'Warning'
+                });
+            } catch (error) {
+                // Ensure the flag is reset even if the dialog throws.
+                pendingUnsavedChangesRef.current = false;
+                throw error;
+            }
 
             focusModule?.addFocus?.(focusModule?.getFocusedCell?.());
             if (!confirmResult) {
-                // User cancelled, prevent the data operation
+                // User cancelled, prevent the data operation. The pending edit
+                // state was kept, so the edit form and its value are preserved.
+                // The flag stays set so the effect preserves the edit state; it
+                // is reset when the user explicitly saves or cancels the edit.
                 return false;
             }
+
+            // User confirmed, reset the flag and proceed with clearing edit state
+            pendingUnsavedChangesRef.current = false;
         }
         // User confirmed to proceed with losing changes
         // Force close edit state without saving
@@ -2503,7 +2914,9 @@ const useEdit: <T>(
         });
         // No unsaved changes, operation can proceed
         return true;
-    }, [_gridRef.current, editState.isEdit, editState.originalData, editState.editData, localization, dialogHook, batchEditModule]);
+    }, [_gridRef.current, editState.isEdit, editState.originalData, editState.editData, editState.editCellIndex,
+        defaultEditSettings.mode, defaultEditSettings.allowBatchSave, localization, dialogHook, batchEditModule,
+        closeActiveCellEdit]);
 
     const confirmUndoRedoClear: () => Promise<boolean> = useCallback(async (): Promise<boolean> => {
         if (!undoRedoModule?.getUndoActionsCount?.() && !undoRedoModule?.getRedoActionsCount?.()) {
@@ -2548,14 +2961,14 @@ const useEdit: <T>(
      * @param {number} [index] - Optional. The index at which to insert the new record.
      * @returns {Promise<void>} Resolves after the add operation completes.
      */
-    const addRecordAsync: (data?: T, index?: number) => Promise<void> =
-        useCallback((data?: T, index?: number): Promise<void> =>
-            executeGridAsyncAction(_gridRef, ActionType.Add, () => addRecord(data, index)),
+    const addRecordAsync: (data?: T, index?: number, options?: ITreeAddOptions) => Promise<void> =
+        useCallback((data?: T, index?: number, options?: ITreeAddOptions): Promise<void> =>
+            executeGridAsyncAction(_gridRef, ActionType.Add, () => addRecord(data, index, options)),
                     [_gridRef, addRecord]);
 
-    const addRecordAtIndexAsync: (data?: T, index?: number) => Promise<void> =
-        useCallback((data?: T, index?: number): Promise<void> =>
-            executeGridAsyncAction(_gridRef, ActionType.Add, () => addRecordInternal(data, index, true)),
+    const addRecordAtIndexAsync: (data?: T, index?: number, options?: ITreeAddOptions) => Promise<void> =
+        useCallback((data?: T, index?: number, options?: ITreeAddOptions): Promise<void> =>
+            executeGridAsyncAction(_gridRef, ActionType.Add, () => addRecordInternal(data, index, true, options)),
                     [_gridRef, addRecordInternal]);
 
     /**
@@ -2645,6 +3058,8 @@ const useEdit: <T>(
 
         // Batch save lost changes confirmation
         checkUnsavedChanges,
+        closeActiveCellEdit,
+        hasActiveCellEdit,
         confirmUndoRedoClear,
         saveBatchChanges,
         cancelBatchChanges,

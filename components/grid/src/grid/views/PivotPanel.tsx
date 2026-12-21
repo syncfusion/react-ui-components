@@ -64,7 +64,7 @@ export function PivotPanel<T>(props: PivotPanelProps<T>): ReactElement {
     const [sections, setSections] = useState<string[]>(axes);
     const [menu, setMenu] = useState<{action: FieldAction; anchor: HTMLElement}>();
     const [drop, setDrop] = useState<DropTarget>();
-    const [filterField, setFilterField] = useState<{field: string; anchor: HTMLElement}>();
+    const [filterField, setFilterField] = useState<{field: string; anchor: HTMLElement; target?: HTMLElement}>();
     const memberData: { allKeys: string[]; options: PivotMemberOption[]; error?: string; } = useMemo(() => filterField &&
         getMemberData?.(filterField.field, draft), [filterField, getMemberData, draft]);
     useEffect(() => { setFilterField(undefined); }, [settings, collapsed, draft.enabled]);
@@ -192,7 +192,9 @@ export function PivotPanel<T>(props: PivotPanelProps<T>): ReactElement {
                     {id: 'clearSort', text: text('pivotClearSort'), disabled: !canSort || !direction, run: () =>
                         execute({type: 'sort', field})},
                     {id: 'filterMembers', text: text('pivotFilterMembers'), disabled: !canFilter || !getMemberData,
-                        run: () => setFilterField({field, anchor: menu.anchor})},
+                        run: () => setFilterField({field, anchor: menu.anchor,
+                            target: menu.anchor.closest<HTMLElement>('.sf-pivot-view') ||
+                                panel.current?.closest<HTMLElement>('.sf-pivot-view') || undefined})},
                     {id: 'clearFilter', text: text('pivotClearMemberFilter'), disabled: !canFilter ||
                         !draft.memberFilters?.some((item: PivotMemberFilterType<T>) => item.field === field), run: () =>
                         execute({type: 'filter', field})}
@@ -310,12 +312,12 @@ export function PivotPanel<T>(props: PivotPanelProps<T>): ReactElement {
         {menu && <PivotColumnMenu targetRef={{current: menu.anchor}} onClose={() => setMenu(undefined)} items={menuItems()}/>}
         {filterField && memberData && (memberData.error ? <div role="alert">{memberData.error}<Button onClick={() =>
             setFilterField(undefined)}>{text('pivotCancel')}</Button></div> :
-            <PivotMemberFilter caption={caption(filterField.field)} {...memberData} anchor={filterField.anchor} locale=
-                {locale} enableRtl={enableRtl}
-            selectedKeys={draft.memberFilters?.find((item: PivotMemberFilterType<T>) =>
-                item.field === filterField.field)?.memberKeys}
-            onClose={() => setFilterField(undefined)} onApply={(memberKeys: string[]) => execute({type: 'filter',
-                field: filterField.field, memberKeys})}/>)}
+            <PivotMemberFilter caption={caption(filterField.field)} {...memberData} anchor={filterField.anchor}
+                target={filterField.target} locale={locale} enableRtl={enableRtl}
+                selectedKeys={draft.memberFilters?.find((item: PivotMemberFilterType<T>) =>
+                    item.field === filterField.field)?.memberKeys}
+                onClose={() => setFilterField(undefined)} onApply={(memberKeys: string[]) => execute({type: 'filter',
+                    field: filterField.field, memberKeys})}/>)}
         <span className="sf-pivot-visually-hidden" aria-live="polite">{drop ? drop.valid ?
             text('pivotDropPosition').replace('{0}', axisLabel(drop.axis)).replace('{1}', String(drop.index + 1)) :
             text('pivotInvalidDrop') :

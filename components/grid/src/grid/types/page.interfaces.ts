@@ -98,6 +98,38 @@ export interface PageSettings {
      * @default null
      */
     template?: string | ReactElement | Function;
+
+    /**
+     * Enables in-memory caching of paged data responses for custom data binding.
+     * When true, the Grid caches page records and total count keyed by the
+     * paging request (skip, take) and the query context (sorts, groups, searches,
+     * and filter predicates).
+     *
+     * On repeat navigation to the same page with the same filters/sorts, the
+     * cached response is returned without raising the `onDataRequest` callback.
+     *
+     * The cache is cleared whenever the query context changes (mirrors the
+     * existing DataManager `enableCache` behavior). There is no TTL, no size
+     * limit, and no LRU eviction; the cache lives in memory, bound to the Grid
+     * instance. Failed `onDataRequest` responses are not cached.
+     *
+     * This property applies to both paging modes: grid-managed paging (internal
+     * `currentPage` state) and externally-supplied `currentPage` prop updates.
+     *
+     * Note: This cache is independent of `VirtualizationSettings.enableCache`,
+     * which handles virtualized-content caching during scrolling.
+     *
+     * @example
+     * ```tsx
+     * <Grid
+     *     dataSource={pagedResult}
+     *     onDataRequest={fetchPage}
+     *     pageSettings={{ enabled: true, pageSize: 12, enableCache: true }}
+     * />
+     * ```
+     * @default false
+     */
+    enableCache?: boolean;
 }
 
 /**

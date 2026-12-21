@@ -1,5 +1,5 @@
 
-import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChartSeriesProps, ChartDataLabelProps, ChartMarkerProps, SeriesAccessibility, ChartErrorBarProps, ChartIndicatorProps, ChartLocationProps, ChartSeriesLabelProps, ChartLastValueLabelProps, ChartRangeColorProps, CornerRadius } from '../../base/interfaces';
 import { areDataSourcesEqual, checkTabindex, firstToLowerCase, calculateVisiblePoints, resolveRectPointFromId, isRangeColorEnabled, extractRangeColorSignature, indexFinder } from '../../utils/helper';
 import {
@@ -17,7 +17,7 @@ import {
 import { GradientDefSpec, GradientDefs } from './GradientDefs';
 import ColumnSeries from './ColumnSeriesRenderer';
 import * as React from 'react';
-import { useLayout } from '../../layout/LayoutContext';
+import { useLayout, useAnimationProgress, useChartIdGetter } from '../../layout/LayoutContext';
 import { useAxesRendereVersion, useRegisterLegendShapeRender, useSeriesRenderVersion } from '../../hooks/useClipRect';
 import {
     animatePath,
@@ -89,6 +89,8 @@ import { extractIndicatorSignature, renderIndicatorsJSX } from '../IndicatorsRen
 import { ChartContext } from '../../layout/ChartProvider';
 import StackingStepAreaSeriesRenderer from './StackingStepAreaSeriesRenderer';
 import { accessibilityLabel, seriesGroupAriaLabel, shouldHideSeriesPathFromAccessibility } from './ariaLabelHelper';
+import { useSameItemsArray } from '../../../common/use-same-items-array';
+import { runWithTextMeasureCache, TextMeasureCache } from '../../../common/text-measure-cache';
 // Create a global chart instance for storing options
 export const chart: Chart = {} as Chart;
 // Add our custom properties to the chart object
@@ -134,6 +136,54 @@ const trendlineDataLabelOptionsByChartId: { [chartId: string]: { [sourceIndex: n
 export const gradientDefsByChartId: { [chartId: string]: GradientDefSpec[] } = {};
 
 /**
+ * Removes the series render data stored for a chart that has been removed from the page.
+ *
+ * @param {string} chartId - The id of the removed chart element.
+ * @returns {void}
+ * @private
+ */
+export function releaseSeriesRenderCaches(chartId: string): void {
+    delete seriesOptionsByChartId[chartId as string];
+    delete markersOptionsByChartId[chartId as string];
+    delete dataLabelOptionsByChartId[chartId as string];
+    delete trendSeriesOptionsByChartId[chartId as string];
+    delete indicatorsSeriesOptionsByChartId[chartId as string];
+    delete trendlineMarkersOptionsByChartId[chartId as string];
+    delete trendlineDataLabelOptionsByChartId[chartId as string];
+    delete gradientDefsByChartId[chartId as string];
+    previousMarkerPositions.delete(chartId);
+    previousDataLabelPositions.delete(chartId);
+    // The marker elements are stored under `<chart id>_<series index>`.
+    const markerKeyPrefix: string = `${chartId}_`;
+    MarkerRenderer.markerElementsMap.forEach((_elements: Element[], key: string) => {
+        if (key.indexOf(markerKeyPrefix) === 0 && /^\d+$/.test(key.slice(markerKeyPrefix.length))) {
+            MarkerRenderer.markerElementsMap.delete(key);
+        }
+    });
+}
+
+/**
+ * Returns whether the chart has data labels to compute or to clear: either data labels are enabled in the
+ * series configuration, or data label results are still stored for the chart.
+ *
+ * @param {Chart | undefined} chartInstance - The chart instance.
+ * @param {boolean} isDataLabelEnabled - Whether data labels are enabled in the series configuration.
+ * @returns {boolean} `true` when data labels need to be processed.
+ * @private
+ */
+function hasDataLabelState(chartInstance: Chart | undefined, isDataLabelEnabled: boolean): boolean {
+    if (isDataLabelEnabled || !chartInstance) {
+        return true;
+    }
+    const chartId: string = chartInstance.element?.id;
+    return (chartInstance.dataLabelCollections?.length ?? 0) > 0 ||
+        (dataLabelOptionsByChartId[chartId as string]?.length ?? 0) > 0 ||
+        Object.keys(trendlineDataLabelOptionsByChartId[chartId as string] ?? {}).length > 0 ||
+        !!chartInstance.visibleSeries?.some((series: SeriesProperties) =>
+            !!series.marker?.dataLabel?.visible || !!series.paretoOptions?.marker?.dataLabel?.visible);
+}
+
+/**
  * Applies and registers a series gradient.
  *
  * @param {RenderOptions[] | MarkerOptionsList} options - Render options.
@@ -142,7 +192,7 @@ export const gradientDefsByChartId: { [chartId: string]: GradientDefSpec[] } = {
  * @returns {void} This function does not return a value.
  * @private
  */
-const applySeriesGradient: (
+export const applySeriesGradient: (
     options: RenderOptions[] | MarkerOptionsList,
     chartId: string,
     series: SeriesProperties
@@ -251,7 +301,7 @@ const registerGradientDefs: (
  * @returns {void} This function does not return a value.
  * @private
  */
-const applyAreaBorderGradient: (
+export const applyAreaBorderGradient: (
     options: RenderOptions[],
     series: SeriesProperties
 ) => void = (
@@ -477,7 +527,7 @@ export function getGradientDefsForChart(chartId: string): GradientDefSpec[] {
  * @returns {GradientTarget | null} Gradient target or `null`.
  * @private
  */
-function mapSeriesTypeToGradientTarget(
+export function mapSeriesTypeToGradientTarget(
     seriesType: string | undefined
 ): GradientTarget | null {
     if (!seriesType) { return null; }
@@ -665,8 +715,20 @@ export const SeriesRenderer: React.ForwardRefExoticComponent<ChartSeriesProps[] 
         const [_seriesLabelVersion, setSeriesLabelVersion] = useState(0);
         const [_lastValueLabelVersion, setLastValueLabelVersion] = useState(0);
         const { layoutRef, reportMeasured, setDisableAnimation, phase, triggerRemeasure
-            , animationProgress, setAnimationProgress } = useLayout();
+            , setAnimationProgress } = useLayout();
+        const animationProgress: number = useAnimationProgress();
         const animationFrameRef: React.RefObject<number> = useRef<number>(0);
+        // Set while the chart is unmounted. The series animations run in animation frames and timers; those that were
+        // scheduled before the chart was removed stop at their next step instead of updating the removed chart.
+        const isUnmountedRef: React.RefObject<boolean> = useRef<boolean>(false);
+        const isAnimationCancelled: () => boolean = useCallback((): boolean => isUnmountedRef.current, []);
+        useLayoutEffect(() => {
+            isUnmountedRef.current = false;
+            return () => {
+                isUnmountedRef.current = true;
+                cancelAnimationFrame(animationFrameRef.current);
+            };
+        }, []);
         const previousPathLengthRef: React.RefObject<number[]> = useRef<number[]>([]);
         const previousSeriesOptionsRef: React.RefObject<RenderOptions[][]> = useRef<RenderOptions[][]>([]);
         const isInitialRenderRef: React.RefObject<boolean[]> = useRef<boolean[]>([]);
@@ -717,7 +779,8 @@ export const SeriesRenderer: React.ForwardRefExoticComponent<ChartSeriesProps[] 
                             internalDataUpdateRef,
                             setAnimationProgress,
                             animationFrameRef,
-                            updateSeries
+                            updateSeries,
+                            isAnimationCancelled
                         );
                     }
                 } else if (newDataSource.length < prevDataSource.length && (prevDataSource.length - newDataSource.length) === 1) {
@@ -734,7 +797,8 @@ export const SeriesRenderer: React.ForwardRefExoticComponent<ChartSeriesProps[] 
                             internalDataUpdateRef,
                             setAnimationProgress,
                             animationFrameRef,
-                            updateSeries
+                            updateSeries,
+                            isAnimationCancelled
                         );
                         if (previousSeriesOptionsRef &&
                             previousSeriesOptionsRef.current &&
@@ -743,7 +807,7 @@ export const SeriesRenderer: React.ForwardRefExoticComponent<ChartSeriesProps[] 
                             previousSeriesOptionsRef.current[series.index].splice(removedIndex, 1);
                         }
                     }
-                } else {
+                } else if (newDataSource.length === prevDataSource.length) {
                     let hasUpdate: boolean = false;
                     const updatedData: Object[] = Array.isArray(prevDataSource)
                         ? prevDataSource.map((prevPoint: DataPoint, idx: number) => {
@@ -783,7 +847,8 @@ export const SeriesRenderer: React.ForwardRefExoticComponent<ChartSeriesProps[] 
                             internalDataUpdateRef,
                             setAnimationProgress,
                             animationFrameRef,
-                            updateSeries
+                            updateSeries,
+                            isAnimationCancelled
                         );
                     }
                 }
@@ -1118,15 +1183,40 @@ export const SeriesRenderer: React.ForwardRefExoticComponent<ChartSeriesProps[] 
             useStableLastValueLabelProps(Object.values(props) as SeriesProperties[])
         ]);
 
+        const stableDataLabelProps: ReturnType<typeof useStableDataLabelProps> = useStableDataLabelProps(Object.values(props));
+        const previousDataLabelPropsRef: React.MutableRefObject<ReturnType<typeof useStableDataLabelProps> | null> =
+            useRef<ReturnType<typeof useStableDataLabelProps> | null>(null);
+        // Text sizes measured during the animation frames (see `runWithTextMeasureCache`).
+        const dataLabelTextMeasureCacheRef: React.MutableRefObject<TextMeasureCache> = useRef<TextMeasureCache>(new Map());
+
         /**
          * Effect that handles updates to data label configurations.
          * Manages data label rendering and appearance based on series configuration.
          */
         useEffect(() => {
+            const dataLabelPropsChanged: boolean = previousDataLabelPropsRef.current !== stableDataLabelProps;
+            previousDataLabelPropsRef.current = stableDataLabelProps;
             if (phase !== 'measuring') {
                 // Skip entire effect during legend update to prevent infinite loop
                 if (isLegendUpdateRef.current) {
                     return;
+                }
+
+                // This effect also runs on every animation frame. When no data label is configured or rendered, it
+                // would only clear empty collections and re-render the series once more per frame, which doubled the
+                // per-frame cost of the animation. Skip that case for the intermediate frames; data label property
+                // changes and the final frame (which settles the rendered paths) are still handled as before.
+                if (!dataLabelPropsChanged && animationProgress < 1 &&
+                    !hasDataLabelState(layoutRef.current.chart as Chart, isDataLabelEnabled)) {
+                    return;
+                }
+
+                // The animation frames re-measure the same label texts, so they reuse the sizes measured on the earlier
+                // frames. The final frame, data label property changes and updates outside an animation measure again.
+                const textMeasureCache: TextMeasureCache = dataLabelTextMeasureCacheRef.current;
+                const useTextMeasureCache: boolean = animationProgress > 0 && animationProgress < 1 && !dataLabelPropsChanged;
+                if (!useTextMeasureCache) {
+                    textMeasureCache.clear();
                 }
 
                 if (layoutRef.current.chart as Chart) {
@@ -1150,10 +1240,11 @@ export const SeriesRenderer: React.ForwardRefExoticComponent<ChartSeriesProps[] 
                         if (!series.visible || (!series.marker?.dataLabel?.visible)) {
                             return;
                         }
-                        const dataLabel: DataLabelRendererResult[] = DataLabelRenderer.render(
-                            series,
-                            series.marker?.dataLabel as ChartDataLabelProps
-                        ) as DataLabelRendererResult[];
+                        const renderSeriesDataLabels: () => DataLabelRendererResult[] = (): DataLabelRendererResult[] =>
+                            DataLabelRenderer.render(series, series.marker?.dataLabel as ChartDataLabelProps) as DataLabelRendererResult[];
+                        const dataLabel: DataLabelRendererResult[] = useTextMeasureCache
+                            ? runWithTextMeasureCache(textMeasureCache, renderSeriesDataLabels)
+                            : renderSeriesDataLabels();
 
                         if (series.visible && dataLabel) {
                             const isTrendLine: boolean = series.category === 'TrendLine';
@@ -1180,7 +1271,7 @@ export const SeriesRenderer: React.ForwardRefExoticComponent<ChartSeriesProps[] 
             }
         }, [
         // This dependency array ensures the effect watches ALL essential style changes in dataLabelOptions
-            useStableDataLabelProps(Object.values(props)),
+            stableDataLabelProps,
             animationProgress
         ]);
 
@@ -1323,6 +1414,9 @@ export const SeriesRenderer: React.ForwardRefExoticComponent<ChartSeriesProps[] 
                  * @returns {void}
                  */
                 const startAnimation: (startTime: DOMHighResTimeStamp) => void = (startTime: DOMHighResTimeStamp) => {
+                    if (isUnmountedRef.current) {
+                        return;
+                    }
                     seriesOptionsByChartId[chartId as string] = seriesOptionsByChartId[chartId as string] ?? [];
                     if (isIndicator) {
                         indicatorsSeriesOptionsByChartId[chartId as string] = indicatorsSeriesOptionsByChartId[chartId as string] ?? {};
@@ -1450,6 +1544,9 @@ export const SeriesRenderer: React.ForwardRefExoticComponent<ChartSeriesProps[] 
                          * @returns {void}
                          */
                         const rectAnimateFrame: (now: number) => void = (now: number): void => {
+                            if (isUnmountedRef.current) {
+                                return;
+                            }
                             const elapsed: number = now - startTime;
                             const progress: number = Math.min(1, elapsed / duration) || 0;
                             setAnimationProgress(progress);
@@ -1459,7 +1556,8 @@ export const SeriesRenderer: React.ForwardRefExoticComponent<ChartSeriesProps[] 
                         };
                         requestAnimationFrame(rectAnimateFrame);
                     } else {
-                        animatePath(startTime, series.animation?.duration as number, setAnimationProgress, animationFrameRef, startTime);
+                        animatePath(startTime, series.animation?.duration as number, setAnimationProgress, animationFrameRef, startTime,
+                                    isAnimationCancelled);
                     }
                 };
 
@@ -1815,6 +1913,20 @@ export const SeriesRenderer: React.ForwardRefExoticComponent<ChartSeriesProps[] 
             }
         }, [serializedSeriesData, rangeColorSignature, seriesGradientSignature]);
 
+        /**
+         * Serialized data sources, used to detect data changes.
+         * Serializing every data point is costly, so it is only done when the series collection provides new series
+         * objects, which is how every data update reaches this component. The series renderer also re-renders on every
+         * animation frame and zoom/pan step with the same series objects, and serializing the whole data source on
+         * each of those renders made animation and zooming slow, especially with many charts on the same page.
+         */
+        const stableSeriesList: ChartSeriesProps[] = useSameItemsArray(seriesList);
+        const dataSourceSignature: string = useMemo(() => JSON.stringify(
+            stableSeriesList.map((series: ChartSeriesProps) => ({
+                dataSource: series?.dataSource
+            }))
+        ), [stableSeriesList]);
+
         useEffect(() => {
             if (internalDataUpdateRef.current) {
                 internalDataUpdateRef.current = false;
@@ -1831,20 +1943,15 @@ export const SeriesRenderer: React.ForwardRefExoticComponent<ChartSeriesProps[] 
                 setDisableAnimation?.(true);
             }
 
-        }, [
-            JSON.stringify(
-                seriesList.map((series: ChartSeriesProps) => ({
-                    dataSource: series?.dataSource
-                }))
-            )
-        ]);
+        }, [dataSourceSignature]);
 
         // Use the correct type annotation for the version info objects
-        const legendClickedInfo: { version: number; id: string } = useSeriesRenderVersion();
-        const axesChanged: { version: number; id: string } = useAxesRendereVersion();
+        const getChartId: () => string | undefined = useChartIdGetter();
+        const legendClickedInfo: { version: number; id: string } = useSeriesRenderVersion(getChartId);
+        const axesChanged: { version: number; id: string } = useAxesRendereVersion(getChartId);
 
         useEffect(() => {
-            if (phase === 'measuring') { return; }
+            if (phase === 'measuring' || !layoutRef.current?.chart) { return; }
             if (((legendClickedInfo && legendClickedInfo.id === (layoutRef.current.chart as Chart)?.element.id) ||
                 (axesChanged && axesChanged.id === (layoutRef.current.chart as Chart)?.element.id))) {
                 // Set flag to prevent setDataLabelVersion from being called during legend click
@@ -1882,17 +1989,20 @@ export const SeriesRenderer: React.ForwardRefExoticComponent<ChartSeriesProps[] 
                                 }
                             }
                         }
-                        if ((layoutRef.current.chart as Chart).visibleSeries
+                        if ((layoutRef.current.chart as Chart)?.visibleSeries
                             && series.index === (layoutRef.current.chart as Chart).visibleSeries.length - 1) {
                             (layoutRef.current.chart as Chart).zoomRedraw = false;
                         }
-                        if (!(layoutRef.current.chart as Chart)?.zoomSettings.enableScrollbar) {
+                        if (!(layoutRef.current.chart as Chart)?.zoomSettings?.enableScrollbar) {
                             series.chart.isGestureZooming = false;
                             setSeriesVersion((prev: number) => prev + 1);
                         }
                     }
                     else {
                         requestAnimationFrame(() => {
+                            if (isUnmountedRef.current) {
+                                return;
+                            }
                             if (!series.chart && series.category !== 'TrendLine') {
                                 series.chart = layoutRef.current.chart as Chart;
                             }
@@ -1915,7 +2025,7 @@ export const SeriesRenderer: React.ForwardRefExoticComponent<ChartSeriesProps[] 
                             }
 
                             updateSeries(true, true, series, true);
-                            if (series.visible && !(series.category === 'TrendLine' && !((layoutRef.current.chart as Chart).visibleSeries[series.sourceIndex].visible))) {
+                            if (series.visible && !(series.category === 'TrendLine' && !((layoutRef.current.chart as Chart)?.visibleSeries?.[series.sourceIndex]?.visible))) {
                                 if (legendClickedInfo?.version !== 0) {
                                     series.isLegendClicked = true;
                                 }
@@ -1948,15 +2058,16 @@ export const SeriesRenderer: React.ForwardRefExoticComponent<ChartSeriesProps[] 
                             }
                             animatePath(startTimestamp, (series && series.type
                                 && series.type?.indexOf('Stacking') > -1) ? DEFAULT_ANIMATION_DURATION
-                                : LEGEND_ANIMATION_DURATION, setAnimationProgress, animationFrameRef, startTimestamp);
-                            if ((layoutRef.current.chart as Chart).visibleSeries
+                                : LEGEND_ANIMATION_DURATION, setAnimationProgress, animationFrameRef, startTimestamp,
+                                        isAnimationCancelled);
+                            if ((layoutRef.current.chart as Chart)?.visibleSeries
                                 && series.index === (layoutRef.current.chart as Chart).visibleSeries.length - 1) {
                                 (layoutRef.current.chart as Chart).zoomRedraw = false;
                             }
                         });
                     }
                 });
-                if ((layoutRef.current.chart as Chart)?.zoomSettings.enableScrollbar && chartInstance.pendingGestureEnd) {
+                if ((layoutRef.current.chart as Chart)?.zoomSettings?.enableScrollbar && chartInstance.pendingGestureEnd) {
                     setSeriesVersion((prev: number) => prev + 1);
                     chartInstance.isGestureZooming = false;
                     chartInstance.zoomRedraw = false;

@@ -1,10 +1,12 @@
 
-import { useState, useCallback, useEffect, forwardRef, useImperativeHandle, useRef, useMemo, ReactNode, InputHTMLAttributes,
-    ForwardRefExoticComponent, RefAttributes, ForwardedRef, RefObject, type ChangeEvent, type FocusEvent
+import { useState, useCallback, useEffect, forwardRef, useImperativeHandle, useMemo, ReactNode, InputHTMLAttributes,
+    ForwardRefExoticComponent, RefAttributes, ForwardedRef, RefObject, type ChangeEvent, type FocusEvent, type SyntheticEvent
 } from 'react';
 import { preRender, useProviderContext, Variant, Size, useStableId } from '@syncfusion/react-base';
 import { CLASS_NAMES, LabelMode, InputBase, renderClearButton, renderFloatLabelElement, inputBaseProps, renderAdornmentElement } from '../common/inputbase';
 import { HelperText } from '../common/helper-text';
+import { useMask, MASK_CLASSES } from '../common/mask';
+import type { UseMaskChangeEvent, UseMaskResult } from '../common/mask';
 export { LabelMode, Variant, Size };
 
 export interface TextBoxChangeEvent {
@@ -17,6 +19,22 @@ export interface TextBoxChangeEvent {
      * Specifies the current value of the TextBox.
      */
     value?: string;
+
+    /**
+     * Specifies the raw value with literals and prompt characters stripped.
+     * Populated only in mask mode.
+     *
+     * @default -
+     */
+    unmaskedValue?: string;
+
+    /**
+     * Specifies whether every required mask slot is filled.
+     * Populated only in mask mode.
+     *
+     * @default -
+     */
+    completed?: boolean;
 }
 
 /**
@@ -86,6 +104,36 @@ export interface TextBoxProps extends inputBaseProps {
      */
     color?: Color;
 
+    /**
+     * Specifies the mask pattern that restricts and formats user input.
+     * When set to a non-empty string, the TextBox operates in mask mode.
+     *
+     * @default -
+     */
+    mask?: string;
+
+    /**
+     * Specifies the character shown at each unfilled editable position while in mask mode.
+     *
+     * @default '_'
+     */
+    promptChar?: string;
+
+    /**
+     * Specifies custom mask token characters, mapping a token to a RegExp
+     * or a string of accepted characters. Pass a stable reference.
+     *
+     * @default -
+     */
+    customCharacters?: Record<string, RegExp | string>;
+
+    /**
+     * Specifies whether an incomplete value is cleared to the empty mask
+     * template when the TextBox loses focus. Applies only in mask mode.
+     *
+     * @default false
+     */
+    autoClear?: boolean;
 }
 
 export interface ITextBox extends TextBoxProps {
@@ -138,6 +186,10 @@ forwardRef<ITextBox, ITextBoxProps>((props: ITextBoxProps, ref: ForwardedRef<ITe
         helperText,
         helperTextOnFocus = false,
         helperTextDirection = 'Left',
+        mask,
+        promptChar,
+        customCharacters,
+        autoClear = false,
         ...rest
     } = props;
     const reactId: string = useStableId('sf-textbox');
@@ -148,8 +200,20 @@ forwardRef<ITextBox, ITextBoxProps>((props: ITextBoxProps, ref: ForwardedRef<ITe
     );
 
     const [isFocused, setIsFocused] = useState(false);
-    const inputRef: RefObject<HTMLInputElement | null> = useRef<HTMLInputElement>(null);
     const { locale, dir } = useProviderContext();
+    const isMasked: boolean = typeof mask === 'string' && mask.length > 0;
+    const maskChange: (maskEvent: UseMaskChangeEvent) => void = useCallback((maskEvent: UseMaskChangeEvent) => {
+        if (onChange) {
+            onChange({
+                event: maskEvent.event, value: maskEvent.value, unmaskedValue: maskEvent.unmaskedValue, completed: maskEvent.completed
+            });
+        }
+    }, [onChange]);
+    const maskApi: UseMaskResult = useMask({
+        mask, value, defaultValue, promptChar, customCharacters, autoClear, disabled, readOnly,
+        required: rest.required, locale, onChange: maskChange
+    });
+    const inputRef: RefObject<HTMLInputElement | null> = maskApi.inputRef;
     const publicAPI: Partial<ITextBoxProps> = {
         clearButton,
         labelMode,
@@ -177,24 +241,26 @@ forwardRef<ITextBox, ITextBoxProps>((props: ITextBoxProps, ref: ForwardedRef<ITe
         disabled ? CLASS_NAMES.DISABLE : '',
         readOnly ? CLASS_NAMES.READONLY : '',
         isFocused ? CLASS_NAMES.TEXTBOX_FOCUS : '',
-        ((inputValue) !== '') ? CLASS_NAMES.VALIDINPUT : '',
+        (isMasked ? maskApi.hasValue : (inputValue) !== '') ? CLASS_NAMES.VALIDINPUT : '',
+        isMasked ? MASK_CLASSES.MASKED : '',
         variant && variant.toLowerCase() !== 'standard' ? variant.toLowerCase() === 'outlined' ? 'sf-outline' : `sf-${variant.toLowerCase()}` : '',
         size && size.toLowerCase() !== 'small' ? `sf-${size.toLowerCase()}` : '',
         color ? `sf-${color.toLowerCase()}` : '',
         prefix ? 'sf-has-prefix' : '',
         suffix ? 'sf-has-suffix' : '',
         'sf-control'
-    ), [labelMode, className, dir, disabled, readOnly, isFocused, inputValue, variant, size, color, prefix, suffix]);
+    ), [labelMode, className, dir, disabled, readOnly, isFocused, inputValue, variant, size, color, prefix, suffix,
+        isMasked, maskApi.hasValue]);
 
     useEffect(() => {
         preRender('textbox');
     }, []);
 
     useEffect(() => {
-        if (isControlled) {
+        if (isControlled && !isMasked) {
             setValue(value || '');
         }
-    }, [value, isControlled]);
+    }, [value, isControlled, isMasked]);
 
     useImperativeHandle(ref, () => ({
         ...publicAPI as ITextBox,
@@ -248,6 +314,36 @@ forwardRef<ITextBox, ITextBoxProps>((props: ITextBoxProps, ref: ForwardedRef<ITe
 
     const displayValue: string | undefined = isControlled ? value : inputValue;
 
+    const maskProps: ReturnType<UseMaskResult['getInputProps']> = maskApi.getInputProps();
+    const chain: <EventType extends SyntheticEvent>(first: (event: EventType) => void, second?: (event: EventType) => void) =>
+    (event: EventType) => void = <EventType extends SyntheticEvent>(
+        first: (event: EventType) => void, second?: (event: EventType) => void
+    ): ((event: EventType) => void) => (event: EventType): void => {
+        first(event);
+        if (second) { second(event); }
+    };
+    const maskedInputProps: Record<string, unknown> | null = isMasked ? {
+        value: maskProps.value,
+        defaultValue: undefined,
+        onChange: maskProps.onChange,
+        onKeyDown: chain(maskProps.onKeyDown, rest.onKeyDown),
+        onPaste: chain(maskProps.onPaste, rest.onPaste),
+        onMouseDown: chain(maskProps.onMouseDown, rest.onMouseDown),
+        onMouseUp: chain(maskProps.onMouseUp, rest.onMouseUp),
+        onCompositionStart: chain(maskProps.onCompositionStart, rest.onCompositionStart),
+        onCompositionEnd: chain(maskProps.onCompositionEnd, rest.onCompositionEnd),
+        onFocus: chain((event: FocusEvent<HTMLInputElement>) => { setIsFocused(true); maskProps.onFocus(event); }, onFocus),
+        onBlur: chain((event: FocusEvent<HTMLInputElement>) => { setIsFocused(false); maskProps.onBlur(event); }, onBlur),
+        type: 'text',
+        maxLength: undefined,
+        placeholder: undefined,
+        'aria-readonly': readOnly || undefined,
+        'aria-required': rest.required || undefined,
+        'aria-invalid': (color === Color.Error ||
+            (rest.required && !maskApi.completed && maskApi.touched && !isFocused)) || undefined
+    } : null;
+    const labelHasValue: boolean = isMasked || displayValue !== '';
+
     return (
         <>
             <div
@@ -267,18 +363,20 @@ forwardRef<ITextBox, ITextBoxProps>((props: ITextBoxProps, ref: ForwardedRef<ITe
                     placeholder={labelMode === 'Never' ? placeholder : undefined}
                     className={'sf-textbox sf-lib sf-ellipsis'}
                     onChange={changeHandler}
-                    aria-label={labelMode === 'Never' ? 'textbox' : undefined}
                     onFocus={handleFocus}
                     onBlur={handleBlur}
+                    {...maskedInputProps}
                 />
                 {renderFloatLabelElement(
                     labelMode || 'Never',
-                    isFocused || (displayValue) !== '',
-                    (displayValue as string),
+                    isFocused || labelHasValue,
+                    (isMasked ? (maskApi.hasValue ? maskApi.maskedValue : '') : displayValue as string),
                     placeholder,
                     textboxId
                 )}
-                {clearButton && renderClearButton((isFocused ? displayValue as string : ''), clearInput, clearButton, 'textbox', locale)}
+                {clearButton && !(isMasked && readOnly) && renderClearButton(
+                    isFocused ? (isMasked ? (maskApi.hasValue ? maskApi.maskedValue : '') : displayValue as string) : '',
+                    isMasked ? maskApi.clear : clearInput, clearButton, 'textbox', locale)}
                 {renderAdornmentElement(suffix)}
             </div>
             <HelperText

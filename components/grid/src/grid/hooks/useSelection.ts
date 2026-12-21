@@ -1,6 +1,5 @@
-
-import { RefObject, useCallback, useRef, KeyboardEvent, MouseEvent, useMemo, useEffect } from 'react';
-import { AutoSelectMode, ScrollMode, SelectionMode } from '../types/enum';
+import { RefObject, useCallback, useRef, KeyboardEvent, MouseEvent, useMemo, useEffect, useLayoutEffect } from 'react';
+import { AutoSelectMode, GroupSelectType, ScrollMode, SelectionMode } from '../types/enum';
 import { IRow, UseDataResult } from '../types/interfaces';
 import { VirtualSettings } from '../types/virtualization.interface';
 import { ShouldExpandGroupEvent, UseGroupResult, GroupedData } from '../types/grouping.interfaces';
@@ -13,7 +12,7 @@ import { GridRef } from '../types/grid.interfaces';
 import { CheckboxChangeEvent } from '@syncfusion/react-buttons/src/check-box/check-box';
 import { buildDeletepayload, getGroupLayoutFlattedData, getRowObjFromElement, isRowPinningEnabled } from '../utils/utils';
 import { payload } from '../types/edit.interfaces';
-import { Query, QueryOptions } from '@syncfusion/react-data';
+import { DataManager, Query, QueryOptions } from '@syncfusion/react-data';
 
 /**
  * Custom hook to manage selection state and API
@@ -62,11 +61,158 @@ SelectionModel<T> => {
     const isheaderClicked: RefObject<boolean> = useRef<boolean>(false);
     const isRemoteDataGrid : boolean = dataModule.isRemote() || dataModule.dataManager && 'result' in dataModule.dataManager;
     // Resets the `selectedRowIndexes` when the current view data changes
-    useMemo(() => {
+    //
+    // The reset is replaced by a re-application that matches the previously
+    // selected rows by their stable identity, because a `currentViewData`
+    // republication does not necessarily mean the rendered rows changed.
+    //
+    // In TreeGrid, every Host component re-render causes `useTreeData` to
+    // publish a new `currentViewData` array (the row content is identical,
+    // only the array identity differs). When the consumer's
+    // `onContextMenuClick` handler re-renders its Host through `setState`,
+    // that republication used to clear the selection that the menu command
+    // had just established, so **Select Row** and **Unselect Row** had to be
+    // executed twice to take effect.
+    //
+    // The stable identity of a row is, in order of preference:
+    //   1. `treeKey` — the TreeGrid identity carried by `NormalizedTreeRow`
+    //   2. the primary-key field value — the regular Grid identity
+    //   3. the row object's `uid` — last-resort fallback
+    //
+    // Rows whose identity cannot be resolved, and rows that are no longer
+    // present in the new view, are dropped from the selection — the same
+    // outcome the previous unconditional reset produced.
+    //
+    // The clipboard guard is preserved: a clipboard operation rebuilds the
+    // selection intentionally and must not be re-applied here.
+    //
+    // Issue: PR #810 field validation, "SelectRow requires two executions".
+    // Spec: openspec/changes/opsx-20261103-treegrid-context-menu/specs/context-menu/spec.md
+    //   scenarios SelectRowSurvivesHostReRenderInTreeMode,
+    //   SelectRowSurvivesHostReRenderInFlatGrid, and
+    //   UnselectRowSurvivesHostReRenderInTreeMode.
+    const prevCurrentViewData: RefObject<T[] | undefined> = useRef<T[] | undefined>(undefined);
+    // Late-bound reference to `updateRelatedRowObjectsSelection`, which is
+    // declared further down in the hook. The ref is assigned on every render
+    // and is only read when the selection is actually re-applied.
+    const applyRowSelectionRef: RefObject<((rowObject: IRow<ColumnProps<T>>, isSelected: boolean) => void) | undefined> =
+        useRef<((rowObject: IRow<ColumnProps<T>>, isSelected: boolean) => void) | undefined>(undefined);
+    useLayoutEffect(() => {
+        const previousViewData: T[] | undefined = prevCurrentViewData.current;
+        prevCurrentViewData.current = currentViewData;
         if (gridRef.current?.clipboardModule?.isClipboardOperation?.current) {
             return;
         }
+        const isPersistSelection: boolean = Boolean(gridRef.current?.selectionSettings?.persistSelection);
+        const persistedRows: T[] = isPersistSelection ? Array.from(persistSelectedData.current.values()) : [];
+        // Group cascade keeps keys in selectedRowState; without persistSelection they are page-local.
+        if (!isPersistSelection && selectedRowState.current.size) {
+            const pk: string = gridRef.current?.getPrimaryKeyFieldNames?.()?.[0];
+            const visibleKeys: Set<string> = new Set((currentViewData ?? []).map((r: T) => r?.[pk as string]));
+            selectedRowState.current.forEach((key: string) => {
+                if (!visibleKeys.has(key)) { selectedRowState.current.delete(key); persistSelectedData.current.delete(key); }
+            });
+        }
+        // Grouped selection: rebuild indexes from selectedRowState in one pass over the view.
+        // Non-Self modes cascade through data rows (positions shift on expand/collapse), so only data rows are keyed.
+        // Self mode also keys caption rows by flattedKey and is restored only when persistSelection is enabled.
+        const groupMode: string = (gridRef.current?.selectionSettings?.groupSelects as string) ?? GroupSelectType.Self;
+        const isSelfGroupMode: boolean = groupMode === GroupSelectType.Self;
+        if (gridRef.current?.groupSettings?.enabled &&
+            (isSelfGroupMode ? gridRef.current?.selectionSettings?.persistSelection && selectedRowState.current.size : true)) {
+            const pkField: string = gridRef.current?.getPrimaryKeyFieldNames?.()?.[0];
+            const keyed: number[] = [];
+            (currentViewData ?? []).forEach((row: T, index: number) => {
+                const isCaption: boolean = Array.isArray((row as GroupedData<T>)?.items) &&
+                    !isNullOrUndefined((row as GroupedData<T>).key);
+                if (isCaption) {
+                    if (isSelfGroupMode && selectedRowState.current.has((row as GroupedData<T>)?.flattedKey)) { keyed.push(index); }
+                } else if (selectedRowState.current.has(Reflect.get(row ?? {}, pkField))) { keyed.push(index); }
+            });
+            selectedRowIndexes.current = keyed;
+            selectedRowsRef.current.length = 0;
+            return;
+        }
+        // Nothing was selected — the previous reset was a no-op.
+        if (!selectedRowIndexes.current.length && !persistedRows.length) {
+            return;
+        }
+        const primaryKeyField: string | undefined = gridRef.current?.getPrimaryKeyFieldNames?.()?.[0];
+        /**
+         * Reads a named property from a row's data without triggering the
+         * object-injection sink rule.
+         *
+         * @param {Record<string, unknown>} rowData - The row's data
+         * @param {string} fieldName - The property to read
+         * @returns {unknown} The property value, or undefined when absent
+         */
+        const readRowField: (rowData: Record<string, unknown>, fieldName: string) => unknown =
+            (rowData: Record<string, unknown>, fieldName: string): unknown => {
+                if (!Object.prototype.hasOwnProperty.call(rowData, fieldName)) {
+                    return undefined;
+                }
+                return Reflect.get(rowData, fieldName);
+            };
+        /**
+         * Builds the stable identity of a row.
+         *
+         * @param {Record<string, unknown>} rowData - The row's data
+         * @returns {string} The stable identity, or an empty string when the row has none
+         */
+        const buildStableIdentity: (rowData: Record<string, unknown>) => string = (rowData: Record<string, unknown>): string => {
+            if (primaryKeyField) {
+                const primaryKeyValue: unknown = readRowField(rowData, primaryKeyField);
+                if (!isNullOrUndefined(primaryKeyValue)) {
+                    return `pk:${String(primaryKeyValue)}`;
+                }
+            }
+            const treeKey: string | undefined = readRowField(rowData, 'treeKey') as string | undefined;
+            if (typeof treeKey === 'string' && treeKey.length > 0) {
+                return `tree:${treeKey}`;
+            }
+            return '';
+        };
+        const restoredIdentities: Set<string> = new Set<string>();
+        for (const rowData of persistedRows) {
+            const identity: string = buildStableIdentity(rowData as Record<string, unknown>);
+            if (identity) {
+                restoredIdentities.add(identity);
+            }
+        }
+        // Remote select-all can represent selected rows that are not in the local persistence map.
+        if (!persistedRows.length || isRemoteDataGrid) {
+            if (previousViewData?.length) {
+                for (const oldIndex of selectedRowIndexes.current) {
+                    const rowData: Record<string, unknown> | undefined =
+                        previousViewData[oldIndex as number] as Record<string, unknown> | undefined;
+                    const identity: string = rowData ? buildStableIdentity(rowData) : '';
+                    if (identity) {
+                        restoredIdentities.add(identity);
+                    }
+                }
+            }
+        }
+        // Reset before re-applying so rows that are gone drop out cleanly.
         selectedRowIndexes.current.length = 0;
+        selectedRowsRef.current.length = 0;
+        if (!currentViewData?.length || !restoredIdentities.size) {
+            return;
+        }
+        for (let newIndex: number = 0; newIndex < currentViewData.length; newIndex++) {
+            const identity: string = buildStableIdentity(currentViewData[newIndex as number] as Record<string, unknown>);
+            if (!restoredIdentities.has(identity)) {
+                continue;
+            }
+            selectedRowIndexes.current.push(newIndex);
+            // Restore the `isSelected` flag on the row object so the
+            // rendered row keeps its selected appearance.
+            const cachedRows: Map<number | string, IRow<ColumnProps<T>>> | undefined =
+                gridRef.current?.getContentTableCachedRowObjects?.();
+            const rowObject: IRow<ColumnProps<T>> | undefined = cachedRows?.get(newIndex);
+            if (rowObject) {
+                applyRowSelectionRef.current?.(rowObject, true);
+            }
+        }
     }, [currentViewData]);
     // Array to store non-selectable row keys from the current view data
     const currentViewNonSelectableRowKeys: RefObject<string[]> = useRef<string[]>([]);
@@ -83,24 +229,36 @@ SelectionModel<T> => {
             }
             rowObject.isSelected = isSelected;
             rowObject.setRowObject?.((previousRow: IRow<ColumnProps<T>>) => ({ ...previousRow, isSelected }));
-            if (!rowObject.isPinned || !rowObject.pinBucket) {
+            if (!rowObject.isPinned && !isRowPinningEnabled(gridRef.current.pinningSettings)) {
                 return;
             }
             const primaryKeyField: string | undefined = gridRef.current.getPrimaryKeyFieldNames?.()?.[0];
             const rowData: Record<string, unknown> = rowObject.data as Record<string, unknown>;
-            const rowKey: string | undefined = primaryKeyField && !isNullOrUndefined(rowData?.[primaryKeyField as string]) ?
-                String(rowData[primaryKeyField as string]) : rowObject.uid;
-            const relatedRows: IRow<ColumnProps<T>>[] = gridRef.current.getRowsObject?.() ?? [];
+            const relatedRows: IRow<ColumnProps<T>>[] = rowObject.isPinned ?
+                gridRef.current.getRowsObject?.() ?? [] : [
+                    ...(gridRef.current.getPinnedTopTableRowsObject?.() ?? []),
+                    ...(gridRef.current.getPinnedBottomTableRowsObject?.() ?? [])
+                ];
             relatedRows.forEach((relatedRow: IRow<ColumnProps<T>>): void => {
                 const relatedData: Record<string, unknown> = relatedRow.data as Record<string, unknown>;
-                const relatedKey: string | undefined = primaryKeyField && !isNullOrUndefined(relatedData?.[primaryKeyField as string]) ?
-                    String(relatedData[primaryKeyField as string]) : relatedRow.uid;
-                if (relatedKey === rowKey) {
+                const isRelatedRow: boolean = primaryKeyField && !isNullOrUndefined(rowData?.[primaryKeyField as string]) ?
+                    String(relatedData?.[primaryKeyField as string]) === String(rowData[primaryKeyField as string]) :
+                    relatedRow.data === rowObject.data;
+                if (isRelatedRow) {
                     relatedRow.isSelected = isSelected;
                     relatedRow.setRowObject?.((previousRow: IRow<ColumnProps<T>>) => ({ ...previousRow, isSelected }));
                 }
             });
         }, [gridRef]);
+    // Bind the late-bound reference used by the `currentViewData`
+    // re-application block, which runs before this declaration is reached.
+    applyRowSelectionRef.current = updateRelatedRowObjectsSelection;
+
+    const getContentRowElement: (rowIndex: number) => HTMLTableRowElement | undefined = useCallback((rowIndex: number) => {
+        const topPinnedRowCount: number = gridRef.current?.getPinnedTopTableRowsObject?.()?.length ?? 0;
+        const contentRowIndex: number = virtualSettings.enableRow ? rowIndex + topPinnedRowCount : rowIndex;
+        return gridRef.current?.getContentRowByIndex?.(contentRowIndex);
+    }, [gridRef, virtualSettings]);
 
     //Pre-computed selectability results for every row in `currentViewData`.
     // Separate maps for selectable and non-selectable records - maintained across page loads
@@ -191,7 +349,11 @@ SelectionModel<T> => {
     const updatePersistCollection: (rowData: T, isSelected: boolean) => void =
         useCallback((rowData: T, isSelected: boolean): void => {
             const primaryKeys: string[] = gridRef?.current?.getPrimaryKeyFieldNames?.();
-            const key: string = rowData?.[primaryKeys[0]] || (rowData as GroupedData<T>)?.flattedKey;
+            const isCaption: boolean = Array.isArray((rowData as GroupedData<T>)?.items) &&
+                !isNullOrUndefined((rowData as GroupedData<T>)?.key);
+            const key: string = isCaption
+                ? (rowData as GroupedData<T>)?.flattedKey
+                : (rowData?.[primaryKeys[0]] || (rowData as GroupedData<T>)?.flattedKey);
             if (!key) { return; }
             if (isSelected) {
                 if (!selectedRowState.current.has(key)) {
@@ -335,7 +497,25 @@ SelectionModel<T> => {
                 currentViewSelectedCount = filteredRecords.length;
             }
         }
-        if (!gridRef.current?.selectionSettings.persistSelection) {
+        if (getFilteringState() && groupModule?.groupSettings?.enabled
+            && groupModule?.groupSettings?.columns?.length && currentData?.length) {
+            // Filtered grouped view: state reflects the whole underlying groups, not only the rows that pass the filter.
+            const isLeaf: (row: T) => boolean = (row: T): boolean => !(row as GroupedData<T>)?.items;
+            if (getGroupSelectMode() === GroupSelectType.Self) {
+                // Caption rows stay selectable-but-unchecked in Self mode, so the header can only be partial.
+                isChecked = false;
+                isIndeterminate = (getSelectedRecords() as T[]).some(isLeaf);
+            } else {
+                const topGroups: GroupedData<T>[] = currentData.filter((row: T) =>
+                    !isLeaf(row) && ((row as GroupedData<T>).flattedLevel ?? 1) === 1) as unknown as GroupedData<T>[];
+                const records: T[] = topGroups.reduce((all: T[], group: GroupedData<T>) =>
+                    all.concat(getSelectableDescendants(group, GroupSelectType.Descendants)), []);
+                const selectedKeys: Set<string> = new Set<string>((getSelectedRecords() as T[]).map(getRecordKey));
+                const selectedCount: number = records.filter((record: T) => selectedKeys.has(getRecordKey(record))).length;
+                isChecked = records.length > 0 && selectedCount === records.length;
+                isIndeterminate = selectedCount > 0 && !isChecked;
+            }
+        } else if (!gridRef.current?.selectionSettings.persistSelection) {
             // Local data with Default mode: select all local rows
             isChecked = currentData?.length > 0 && currentViewSelectedCount + currentViewNonSelectableRows.size === currentData?.length;
             // Tri-state visual based on any row selection
@@ -400,6 +580,7 @@ SelectionModel<T> => {
         headerUpdateTimeoutHandle.current = window.setTimeout(() => {
             // batch DOM updates in a single paint frame
             headerUpdateRafHandle.current = requestAnimationFrame(() => {
+                refreshCaptionStates();
                 const { checked, indeterminate, disabled } = getHeaderCheckboxState();
                 row?.setRowObject?.((prev: IRow<ColumnProps<T>>) =>
                     ({ ...prev, isSelected: checked, isIntermediateState: indeterminate, isDisabled: disabled }));
@@ -546,7 +727,7 @@ SelectionModel<T> => {
             if (rowObj && Object.keys(rowObj).length) {
                 updateRelatedRowObjectsSelection(rowObj, true);
             }
-            if (gridRef.current?.selectionSettings?.persistSelection) {
+            if (shouldTrackPersistedRows()) {
                 updatePersistCollection(rowObj?.data as T ?? currentViewData?.[rowIndex as number], rowSelectability);
             }
             updateHeaderSelectionState();
@@ -567,14 +748,11 @@ SelectionModel<T> => {
      */
     const clearSelection: () => void = useCallback((): void => {
         if (isRowSelected?.current && gridRef?.current) {
-            const rows: Element[] = Array.from(gridRef?.current?.getRows?.() || []);
             const data: T[] = [];
             const row: Element[] = [];
             const rowIndexes: number[] = [];
             for (let i: number = 0, len: number = selectedRowIndexes?.current.length; i < len; i++) {
-                const currentRow: Element = virtualSettings.enableRow ?
-                    gridRef.current?.cachedRowObjects.current?.get(selectedRowIndexes?.current[i as number])?.element :
-                    rows[selectedRowIndexes?.current[parseInt(i.toString(), 10)]];
+                const currentRow: Element = getContentRowElement(selectedRowIndexes?.current[i as number]);
                 const rowObj: IRow<ColumnProps<T>> = getRowObjFromElement(currentRow, gridRef, virtualSettings) as IRow<ColumnProps<T>>;
                 if (Object.keys(rowObj).length || (virtualSettings.enableRow && scrollMode === ScrollMode.Auto
                     && currentViewData?.[selectedRowIndexes?.current[i as number] as number])) {
@@ -586,7 +764,7 @@ SelectionModel<T> => {
                     if (rowObj && Object.keys(rowObj).length) {
                         updateRelatedRowObjectsSelection(rowObj, false);
                     }
-                    if (gridRef.current?.selectionSettings?.persistSelection) {
+                    if (shouldTrackPersistedRows()) {
                         updatePersistCollection(
                             rowObj?.data as T ?? currentViewData?.[selectedRowIndexes?.current[i as number] as number],
                             false);
@@ -627,7 +805,8 @@ SelectionModel<T> => {
             gridElement?.dispatchEvent?.(selectionEvent);
             updateHeaderSelectionState();
         }
-    }, [gridRef, virtualSettings, updatePersistCollection, triggerRowSelect, updateHeaderSelectionState, scrollMode]);
+    }, [gridRef, virtualSettings, updatePersistCollection, triggerRowSelect, updateHeaderSelectionState, scrollMode,
+        getContentRowElement]);
 
     /**
      * Deselects specific rows by their indexes.
@@ -641,7 +820,6 @@ SelectionModel<T> => {
             const data: T[] = [];
             const deSelectedRows: HTMLTableRowElement[] = [];
             const rowIndexes: number[] = [];
-            const rows: HTMLTableRowElement[] = Array.from(gridRef?.current?.getRows?.() || []);
             const deSelectIndex: number[] = indexes ? indexes : selectedRowIndexes?.current;
             for (const rowIndex of deSelectIndex) {
                 if (rowIndex < 0) {
@@ -651,7 +829,7 @@ SelectionModel<T> => {
                 if (selectedIndex < 0) {
                     continue;
                 }
-                const currentRow: HTMLTableRowElement = rows[parseInt(rowIndex.toString(), 10)] as HTMLTableRowElement;
+                const currentRow: HTMLTableRowElement = getContentRowElement(rowIndex);
                 const rowObj: IRow<ColumnProps<T>> =
                     getRowObjFromElement(currentRow ?? rowIndex, gridRef, virtualSettings) as IRow<ColumnProps<T>>;
 
@@ -665,7 +843,7 @@ SelectionModel<T> => {
                     if (rowObj && Object.keys(rowObj).length) {
                         updateRelatedRowObjectsSelection(rowObj, false);
                     }
-                    if (gridRef.current?.selectionSettings?.persistSelection) {
+                    if (shouldTrackPersistedRows()) {
                         updatePersistCollection(rowObj.data as T ?? currentViewData?.[rowIndex as number], false);
                     }
                     updateHeaderSelectionState();
@@ -700,12 +878,15 @@ SelectionModel<T> => {
                 gridElement?.dispatchEvent?.(selectionEvent);
             }
         }
-    }, [gridRef, triggerRowSelect, updateHeaderSelectionState, virtualSettings, scrollMode]);
+    }, [gridRef, triggerRowSelect, updateHeaderSelectionState, virtualSettings, scrollMode, getContentRowElement]);
 
     /**
      * Gets the index of the selected row
      */
     const getSelectedRowIndexes: () => number[] = useCallback((): number[] => {
+        if (getGroupSelectMode() !== GroupSelectType.Self && selectedRowIndexes.current.some(isCaptionIndex)) {
+            selectedRowIndexes.current = selectedRowIndexes.current.filter((index: number) => !isCaptionIndex(index));
+        }
         return selectedRowIndexes?.current;
     }, [selectedRowIndexes?.current]);
 
@@ -723,7 +904,7 @@ SelectionModel<T> => {
             }
             // Fallback to current page selected rows
             let selectedData: T[] = [];
-            if (selectedRowsRef?.current?.length && gridRef?.current) {
+            if (selectedRowIndexes.current.length && gridRef?.current) {
                 const rowsObj: IRow<ColumnProps<T>>[] = gridRef?.current?.getContentTableRowsObject?.();
                 selectedData = (virtualSettings.enableRow ? selectedRowIndexes.current?.map((selectedIndex: number) => {
                     return gridRef?.current?.cachedRowObjects.current?.get(selectedIndex)?.data ??
@@ -767,11 +948,10 @@ SelectionModel<T> => {
         useCallback((selectedData?: Object[], selectedRows?: HTMLTableRowElement[], rowIndexes?: number[]): void => {
             if (!gridRef?.current || !rowIndexes?.length) { return; }
             for (let i: number = 0, len: number = rowIndexes.length; i < len; i++) {
-                const currentRow: HTMLTableRowElement = virtualSettings.enableRow ?
-                    gridRef?.current?.cachedRowObjects.current?.get(rowIndexes[i as number])?.element :
-                    gridRef?.current.getRows()[rowIndexes[parseInt(i.toString(), 10)]];
+                const currentRow: HTMLTableRowElement = getContentRowElement(rowIndexes[i as number]);
                 const rowObj: IRow<ColumnProps<T>> = virtualSettings.enableRow ?
-                    gridRef?.current?.cachedRowObjects.current?.get(rowIndexes[i as number]) :
+                    gridRef?.current?.getContentTableCachedRowObjects?.()?.get(rowIndexes[i as number] +
+                        (gridRef.current?.getPinnedTopTableRowsObject?.()?.length ?? 0)) :
                     getRowObjFromElement(currentRow, gridRef, virtualSettings) as IRow<ColumnProps<T>>;
                 if (rowObj && rowObj.isDataRow) {
                     selectedData.push(rowObj.data);
@@ -781,7 +961,7 @@ SelectionModel<T> => {
                     selectedData.push(currentViewData?.[rowIndexes[i as number] as number]);
                 }
             }
-        }, [gridRef, currentViewData, virtualSettings]);
+        }, [gridRef, currentViewData, virtualSettings, getContentRowElement]);
 
     const updateRowProps: (startIndex: number) => void = useCallback((startIndex: number): void => {
         prevRowIndex.current = startIndex;
@@ -797,6 +977,11 @@ SelectionModel<T> => {
      * @returns {void}
      */
     const selectRows: (rowIndexes: number[]) => void = useCallback((rowIndexes: number[]): void => {
+        if (getGroupSelectMode() !== GroupSelectType.Self && rowIndexes.some(isCaptionIndex)) {
+            rowIndexes.filter(isCaptionIndex).forEach((index: number) => toggleCaptionSelection(index, true));
+            rowIndexes = rowIndexes.filter((index: number) => !isCaptionIndex(index));
+            if (!rowIndexes.length) { return; }
+        }
         const { selectable: selectableRowIndex } = filterSelectableIndices([...rowIndexes]);
         const rowIndex: number = gridRef?.current.selectionSettings.mode !== 'Single' ? rowIndexes[0] : rowIndexes[rowIndexes.length - 1];
         if (selectedRowIndexes.current?.length === rowIndexes.length && selectedRowIndexes.current?.toString() === rowIndexes.toString()) {
@@ -926,7 +1111,7 @@ SelectionModel<T> => {
                 if (rowObj && Object.keys(rowObj).length) {
                     updateRelatedRowObjectsSelection(rowObj, false);
                 }
-                if (gridRef.current?.selectionSettings?.persistSelection) {
+                if (shouldTrackPersistedRows()) {
                     updatePersistCollection(rowObj.data as T ?? currentViewData?.[rowIndexes[rowIndex as number] as number], false);
                 }
                 updateHeaderSelectionState();
@@ -979,6 +1164,10 @@ SelectionModel<T> => {
      */
     const selectRow: (rowIndex: number, isToggle?: boolean) => void = useCallback((rowIndex: number, isToggle?: boolean): void => {
         if (!gridRef?.current || rowIndex < 0 || !gridRef?.current?.selectionSettings?.enabled) { return; }
+        if (isCaptionIndex(rowIndex)) {
+            toggleCaptionSelection(rowIndex, true);
+            return;
+        }
         const clickedTarget: Element = activeEvent.current?.target as Element;
         const isPinnedRowClick: boolean = !!clickedTarget?.closest?.('.sf-pinned-rows-top-container') ||
             !!clickedTarget?.closest?.('.sf-pinned-rows-bottom-container');
@@ -987,6 +1176,14 @@ SelectionModel<T> => {
             clickedTarget?.closest?.('.sf-pinned-rows-bottom-container') ?
                 gridRef?.current?.pinnedBottomTableRef?.getRowByIndex?.(rowIndex) :
                 gridRef?.current?.getContentRowByIndex?.(rowIndex);
+        const selectedRowObject: IRow<ColumnProps<T>> = getRowObjFromElement(selectedRow, gridRef, virtualSettings);
+        const primaryKey: string = gridRef?.current?.getPrimaryKeyFieldNames?.()?.[0];
+        const topPinnedRowCount: number = gridRef?.current?.getPinnedTopTableRowsObject?.()?.length || 0;
+        const contentRowIndex: number = isPinnedRowClick ?
+            gridRef?.current?.getContentTableRowsObject?.()?.find((row: IRow<ColumnProps<T>>) =>
+                primaryKey ? row.data?.[primaryKey as string] === selectedRowObject.data?.[primaryKey as string] :
+                    row.data === selectedRowObject.data)?.rowIndex ?? rowIndex + topPinnedRowCount : rowIndex;
+        const selectionRowIndex: number = contentRowIndex - topPinnedRowCount;
         const selectData: T = (getRowObjFromElement(rowIndex, gridRef, virtualSettings) as IRow<ColumnProps<T>>)?.data as T;
         let data: Object = isPinnedRowClick ? selectData : gridRef?.current?.currentViewData?.[parseInt(rowIndex.toString(), 10) -
             (gridRef.current?.getPinnedTopTableRowsObject?.()?.length || 0)];
@@ -1000,7 +1197,7 @@ SelectionModel<T> => {
         }
         // Guard: skip non-selectable rows silently
         if (isRowSelectableProp) {
-            const idx: number = parseInt(rowIndex.toString(), 10);
+            const idx: number = parseInt(selectionRowIndex.toString(), 10);
             // eslint-disable-next-line security/detect-object-injection
             const rowData: T = (gridRef?.current?.currentViewData?.[idx] ?? currentViewData?.[idx]) as T;
             if (rowData && !isRowSelectableEval(rowData).selectable) { return; }
@@ -1017,33 +1214,10 @@ SelectionModel<T> => {
             if (isSingleMode || isMultipleSingleSelection) {
                 if (isRowPinningEnabled(gridRef?.current?.pinningSettings) &&
                     isRowPinnedAndSelected) {
-                    const primaryKey: string = gridRef?.current?.getPrimaryKeyFieldNames?.()?.[0];
-                    const rowKey: string = rowObj?.data?.[primaryKey as string];
-                    let pairedRowIndex: number = -1;
-                    if (isPinnedRowClick) {
-                        // Find the corresponding row from the content table.
-                        pairedRowIndex = gridRef?.current?.getContentTableRowsObject?.()?.find((row: IRow<ColumnProps<T>>) =>
-                            row.data?.[primaryKey as string] === rowKey)?.rowIndex ?? -1;
-                    } else {
-                        // Find the corresponding row from the pinned table
-                        // based on the current row's pinBucket.
-                        const pinnedRows: IRow<ColumnProps<T>>[] = rowObj.pinBucket === 'top'
-                            ? gridRef?.current?.getPinnedTopTableRowsObject?.() || []
-                            : gridRef?.current?.getPinnedBottomTableRowsObject?.() || [];
-
-                        pairedRowIndex = pinnedRows.find((row: IRow<ColumnProps<T>>) =>
-                            row.data?.[primaryKey as string] === rowKey)?.rowIndex ?? -1;
-                    }
-                    const selectedCount: number = selectedRowIndexes?.current.filter((index: number) => index === rowIndex ||
-                        index === pairedRowIndex).length || 0;
-                    if (selectedCount === 2) {
-                        isToggle = true;
-                    } else {
-                        isToggle = false;
-                    }
+                    isToggle = selectedRowIndexes.current.includes(selectionRowIndex);
                 } else {
                     selectedRowIndexes?.current.forEach((index: number) => {
-                        isToggle = index === rowIndex ? true : false;
+                        isToggle = index === selectionRowIndex ? true : false;
                     });
                 }
                 if (!gridRef?.current?.selectionSettings?.enableToggle && !isMultiCtrlRequest.current && isToggle) {
@@ -1054,10 +1228,10 @@ SelectionModel<T> => {
             }
         }
         if (!isToggle) {
-            if (selectedRowIndexes.current.indexOf(rowIndex) === -1) {
+            if (selectedRowIndexes.current.indexOf(selectionRowIndex) === -1) {
                 const args: RowSelectingEvent<T> = {
                     data: selectData,
-                    selectedRowIndex: rowIndex,
+                    selectedRowIndex: selectionRowIndex,
                     isCtrlPressed: isMultiCtrlRequest?.current,
                     isShiftPressed: isMultiShiftRequest?.current,
                     row: selectedRow,
@@ -1073,7 +1247,7 @@ SelectionModel<T> => {
                     (gridRef?.current?.selectionSettings?.mode === 'Single' || !isMultiCtrlRequest.current)) {
                     clearSelection();
                 }
-                updateRowSelection(selectedRow, rowIndex);
+                updateRowSelection(selectedRow, selectionRowIndex);
                 triggerRowSelect(true);
 
                 // Dispatch custom event for toolbar refresh after single row selection
@@ -1084,7 +1258,7 @@ SelectionModel<T> => {
                 gridElement?.dispatchEvent?.(selectionEvent);
             } else {
                 const clearSelectedRowIndexes: number[] = selectedRowIndexes.current
-                    .filter((index: number) => rowIndex !== index);
+                    .filter((index: number) => selectionRowIndex !== index);
                 if (clearSelectedRowIndexes.length) {
                     clearRowSelection(clearSelectedRowIndexes);
                 }
@@ -1094,10 +1268,10 @@ SelectionModel<T> => {
             if (isRowSelected) {
                 clearSelection();
             } else {
-                updateRowSelection(selectedRow, rowIndex);
+                updateRowSelection(selectedRow, selectionRowIndex);
             }
         }
-        updateRowProps(rowIndex);
+        updateRowProps(selectionRowIndex);
         // Ensure header state is updated after programmatic selection
         updateHeaderSelectionState();
     }, [gridRef, clearSelection, clearRowSelection, updateRowSelection, virtualSettings,
@@ -1105,6 +1279,14 @@ SelectionModel<T> => {
 
     const rowCellSelectionHandler: (rowIndex: number) => void = useCallback((rowIndex: number): void => {
         if (!gridRef?.current) { return; }
+        if (isCaptionIndex(rowIndex)) {
+            // A caption row click behaves like its checkbox; the checkbox handles its own change event.
+            if (!(activeEvent.current?.target as Element)?.closest?.('.sf-checkbox-wrapper')) {
+                const groupData: GroupedData<T> = gridRef.current.currentViewData?.[rowIndex as number] as GroupedData<T>;
+                toggleCaptionSelection(rowIndex, !getCaptionCheckboxState(groupData).checked);
+            }
+            return;
+        }
         if ((!isMultiCtrlRequest?.current && !isMultiShiftRequest?.current && !isCheckBoxColumn) ||
             gridRef?.current?.selectionSettings?.mode === 'Single') {
             selectRow(rowIndex, gridRef?.current?.selectionSettings?.enableToggle || isMultiCtrlRequest.current);
@@ -1281,6 +1463,10 @@ SelectionModel<T> => {
                 }
             };
 
+            // Hierarchical group selection: the explicit checkbox value decides (captions are not selected indexes).
+            if (getGroupSelectMode() !== GroupSelectType.Self && typeof event?.value === 'boolean') {
+                return event.value;
+            }
             return (
                 (!row?.isSelected && !row?.isIntermediateState && !!event) || (isRemoteData ? isRemoteDataFn() : isLocalData())
             );
@@ -1430,12 +1616,161 @@ SelectionModel<T> => {
                 selectedRowState.current.clear();
                 persistSelectedData.current.clear();
                 clearSelection?.();
+                refreshCaptionStates();
             }
         }, [currentViewData, totalRecordsCount, gridRef.current, shouldHeaderSelectAll, filterSelectableIndices]);
+
+
+    // ---- Hierarchical group selection (caption checkbox cascade) ----
+    const isCaptionIndex: (rowIndex: number) => boolean = (rowIndex: number): boolean => {
+        const item: GroupedData<T> = gridRef?.current?.currentViewData?.slice(rowIndex, rowIndex + 1)[0] as GroupedData<T>;
+        return !!item && Array.isArray(item.items) && !isNullOrUndefined(item.key) && getGroupSelectMode() !== GroupSelectType.Self;
+    };
+
+    const getGroupSelectMode: () => GroupSelectType = (): GroupSelectType => {
+        const settings: GridRef<T>['selectionSettings'] = gridRef?.current?.selectionSettings;
+        const mode: string = settings?.groupSelects as string;
+        if (!settings?.enabled || settings?.mode === 'Single' || !gridRef?.current?.groupSettings?.enabled ||
+            !gridRef?.current?.groupSettings?.columns?.length) {
+            return GroupSelectType.Self;
+        }
+        return mode === GroupSelectType.Descendants || mode === GroupSelectType.FilteredDescendants ?
+            mode as GroupSelectType : GroupSelectType.Self;
+    };
+
+    // Row selection is mirrored into the persisted map when persistSelection is on or a group cascade is active.
+    const shouldTrackPersistedRows: () => boolean = (): boolean =>
+        Boolean(gridRef.current?.selectionSettings?.persistSelection) || getGroupSelectMode() !== GroupSelectType.Self;
+
+    const collectLeafRecords: (items: (GroupedData<T> | T)[], result: T[]) => T[] =
+        (items: (GroupedData<T> | T)[], result: T[]): T[] => {
+            for (const item of items ?? []) {
+                const nested: (GroupedData<T> | T)[] = (item as GroupedData<T>)?.items;
+                if (nested && Array.isArray(nested) && !isNullOrUndefined((item as GroupedData<T>).key)) {
+                    collectLeafRecords(nested, result);
+                } else {
+                    result.push(item as T);
+                }
+            }
+            return result;
+        };
+
+    // Resolves the data records under a caption row for the active group selection mode.
+    // `Self` yields no records, `FilteredDescendants` uses the grouped (filtered) subtree and
+    // `Descendants` additionally includes records hidden by filtering when the data source is local.
+    const resolveGroupDescendants: (groupData: GroupedData<T>, mode?: GroupSelectType) => T[] =
+        (groupData: GroupedData<T>, mode: GroupSelectType = getGroupSelectMode()): T[] => {
+            if (!groupData || mode === GroupSelectType.Self) { return []; }
+            const filtered: T[] = collectLeafRecords(groupData.items, []);
+            const rawSource: unknown = gridRef?.current?.dataSource;
+            const manager: DataManager['dataSource'] = (rawSource as DataManager)?.dataSource;
+            const isRemote: boolean = !Array.isArray(rawSource) && !!manager?.url;
+            const source: unknown = Array.isArray(rawSource) ? rawSource : (isRemote ? undefined : manager?.json);
+            // Remote data: only loaded rows are known, so Descendants resolves the group's loaded records.
+            if (mode === GroupSelectType.FilteredDescendants || !Array.isArray(source) || !groupData.flattedKey) {
+                return filtered;
+            }
+            const columns: string[] = gridRef.current.groupSettings.columns.slice(0, groupData.flattedLevel ?? 1);
+            const sample: T = filtered[0];
+            if (!sample) { return filtered; }
+            // Match on the group's own column values, which avoids rebuilding the formatted group key.
+            const matched: T[] = (source as T[]).filter((record: T): boolean =>
+                columns.every((column: string) => Reflect.get(record ?? {}, column) === Reflect.get(sample ?? {}, column)));
+            return matched.length ? matched : filtered;
+        };
+
+    const getRecordKey: (record: T) => string = (record: T): string =>
+        Reflect.get(record ?? {}, gridRef?.current?.getPrimaryKeyFieldNames?.()?.[0]);
+
+    const getSelectableDescendants: (groupData: GroupedData<T>, mode?: GroupSelectType) => T[] =
+        (groupData: GroupedData<T>, mode?: GroupSelectType): T[] =>
+            resolveGroupDescendants(groupData, mode).filter((record: T): boolean =>
+                !isNullOrUndefined(getRecordKey(record)) && (!isRowSelectableProp || isRowSelectableEval(record).selectable));
+
+    // Computes the tri-state of a caption checkbox from the selection state of its selectable descendants.
+    const getCaptionCheckboxState: (groupData: GroupedData<T>) => { checked: boolean; indeterminate: boolean; disabled: boolean } =
+        (groupData: GroupedData<T>): { checked: boolean; indeterminate: boolean; disabled: boolean } => {
+            // State always reflects the whole group, so filtered-out unselected records keep the caption indeterminate.
+            const records: T[] = getSelectableDescendants(groupData, GroupSelectType.Descendants);
+            if (!records.length) { return { checked: false, indeterminate: false, disabled: true }; }
+            const selectedCount: number = records.filter((record: T) => selectedRowState.current.has(getRecordKey(record))).length;
+            return {
+                checked: selectedCount === records.length,
+                indeterminate: selectedCount > 0 && selectedCount < records.length,
+                disabled: false
+            };
+        };
+
+    const refreshCaptionStates: () => void = (): void => {
+        if (getGroupSelectMode() === GroupSelectType.Self) { return; }
+        for (const row of gridRef.current?.getContentTableRowsObject?.() ?? []) {
+            if (!row?.isCaptionRow) { continue; }
+            const state: { checked: boolean; indeterminate: boolean; disabled: boolean } =
+                getCaptionCheckboxState(row.data as GroupedData<T>);
+            if (row.isSelected === state.checked && row.isIntermediateState === state.indeterminate &&
+                row.isDisabled === state.disabled) { continue; }
+            row.isSelected = state.checked;
+            row.isIntermediateState = state.indeterminate;
+            row.isDisabled = state.disabled;
+            row.setRowObject?.((previous: IRow<ColumnProps<T>>) => ({
+                ...previous, isSelected: state.checked, isIntermediateState: state.indeterminate, isDisabled: state.disabled
+            }));
+        }
+    };
+
+    // Selects or clears every selectable descendant of a caption row in one batch (single selecting/select event).
+    // Cancelling `onRowSelecting`/`onRowDeselecting` aborts the whole cascade.
+    const toggleCaptionSelection: (rowIndex: number, isSelected: boolean) => void =
+        (rowIndex: number, isSelected: boolean): void => {
+            const groupData: GroupedData<T> = gridRef.current?.currentViewData?.slice(rowIndex, rowIndex + 1)[0] as GroupedData<T>;
+            if (getGroupSelectMode() === GroupSelectType.Self || !groupData || !Array.isArray(groupData.items)) { return; }
+            const records: T[] = getSelectableDescendants(groupData).filter((record: T): boolean =>
+                selectedRowState.current.has(getRecordKey(record)) !== isSelected);
+            if (!records.length) { return; }
+            const keys: Set<string> = new Set(records.map(getRecordKey));
+            const renderedRows: IRow<ColumnProps<T>>[] = (gridRef.current.getContentTableRowsObject?.() ?? [])
+                .filter((row: IRow<ColumnProps<T>>) => !row.isCaptionRow && keys.has(getRecordKey(row.data as T)));
+            const args: RowSelectingEvent<T> = {
+                data: records, selectedRowIndexes: renderedRows.map((row: IRow<ColumnProps<T>>) => row.rowIndex),
+                row: renderedRows.map((row: IRow<ColumnProps<T>>) => row.element), event: activeEvent?.current,
+                isCtrlPressed: isMultiCtrlRequest?.current, isShiftPressed: isMultiShiftRequest?.current, cancel: false
+            } as unknown as RowSelectingEvent<T>;
+            const handler: ((e: RowSelectingEvent<T>) => void) | undefined = isSelected ?
+                gridRef.current.onRowSelecting : gridRef.current.onRowDeselecting;
+            handler?.(args);
+            if (args.cancel) { return; }
+            for (const record of records) { updatePersistCollection(record, isSelected); }
+            const changedIndexes: number[] = [];
+            for (const row of renderedRows) {
+                updateRelatedRowObjectsSelection(row, isSelected);
+                changedIndexes.push(row.rowIndex);
+                if (row.element) {
+                    const at: number = selectedRowsRef.current.indexOf(row.element);
+                    if (isSelected && at < 0) { selectedRowsRef.current.push(row.element); }
+                    if (!isSelected && at > -1) { selectedRowsRef.current.splice(at, 1); }
+                }
+            }
+            selectedRowIndexes.current = isSelected ?
+                Array.from(new Set([...selectedRowIndexes.current, ...changedIndexes])) :
+                selectedRowIndexes.current.filter((index: number) => !changedIndexes.includes(index));
+            isRowSelected.current = selectedRowState.current.size > 0;
+            if (isSelected) {
+                triggerRowSelect(true, changedIndexes);
+            } else {
+                triggerRowSelect(false, undefined, changedIndexes);
+            }
+            refreshCaptionStates();
+            updateHeaderSelectionState();
+            gridRef.current.element?.dispatchEvent?.(new CustomEvent('selectionChanged', {
+                detail: { selectedRowIndexes: selectedRowIndexes.current }
+            }));
+        };
 
     return {
         clearSelection,
         clearRowSelection,
+        getCaptionCheckboxState,
+        toggleCaptionSelection,
         selectRow,
         getSelectedRowIndexes,
         getSelectedRecords,

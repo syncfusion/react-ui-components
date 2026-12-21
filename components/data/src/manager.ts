@@ -195,14 +195,14 @@ export class DataManager {
                             if (predicateObj.predicates && predicateObj.predicates instanceof Array) {
                                 // Process nested predicate array
                                 const nestedPredicates: Predicate[] = predicateObj.predicates.map((nestedPredicate: Predicate) => {
-                                    const { field, operator, value, ignoreCase, ignoreAccent, matchCase } = nestedPredicate;
-                                    return new Predicate(field, operator, value, ignoreCase, ignoreAccent, matchCase);
+                                    const { field, operator, value, ignoreCase, ignoreAccent, matchCase, filterComparer } = nestedPredicate;
+                                    return new Predicate(field, operator, value, ignoreCase, ignoreAccent, matchCase, false, filterComparer);
                                 });
                                 return predicateObj.condition === 'and' ? Predicate.and(nestedPredicates) : Predicate.or(nestedPredicates);
                             } else {
                                 // Process individual predicate
-                                const { field, operator, value, ignoreCase, ignoreAccent, matchCase } = predicateObj;
-                                return new Predicate(field, operator, value, ignoreCase, ignoreAccent, matchCase);
+                                const { field, operator, value, ignoreCase, ignoreAccent, matchCase, filterComparer } = predicateObj;
+                                return new Predicate(field, operator, value, ignoreCase, ignoreAccent, matchCase, false, filterComparer);
                             }
                         });
                         query.e = new Predicate(allPredicates[0], e.condition, allPredicates.slice(1));

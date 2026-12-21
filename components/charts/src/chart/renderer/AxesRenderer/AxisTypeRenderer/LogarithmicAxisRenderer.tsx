@@ -108,7 +108,7 @@ function calculateVisibleRange(axis: AxisModel, size: ChartSizeProps): void {
         minimum: axis.actualRange.minimum, delta: axis.actualRange.delta
     };
     //const isLazyLoad: boolean = isNullOrUndefined(axis.zoomingScrollBar) ? false : AxisModel.zoomingScrollBar.isLazyLoad;
-    if ((axis.zoomFactor as number) < 1 || (axis.zoomPosition as number) > 0) {
+    if (!axis.isLazyLoad && ((axis.zoomFactor as number) < 1 || (axis.zoomPosition as number) > 0)) {
         calculateVisibleRangeOnZooming(axis);
         axis.visibleRange.interval = calculateLogNiceInterval(axis.doubleRange.delta, size, axis);
         axis.visibleRange.interval = Math.floor(axis.visibleRange.interval) === 0 ? 1 : Math.floor(axis.visibleRange.interval);
@@ -178,7 +178,7 @@ function calculateVisibleLabels(axis: AxisModel, chart: Chart): void {
 
     const option: NumberFormatOptions = {
         locale: axis.chart.locale,
-        useGrouping: false,
+        useGrouping: axis.chart.useGroupingSeparator || false,
         format: isCustomFormat ? '' : axisFormat,
         maximumFractionDigits: startValue < 1 ? 20 : 3
     };

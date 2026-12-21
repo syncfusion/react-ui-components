@@ -1,14 +1,19 @@
 import { useState, useEffect, ReactNode, useCallback, useMemo, useRef, RefObject } from 'react';
-import { SchedulerProps, ViewSpecificProps, SchedulerViewChangeEvent, SchedulerDateChangeEvent } from '../types/scheduler-types';
+import { SchedulerProps, ViewSpecificProps, TimelineViewProps, TimelineYearViewProps, YearViewProps, SchedulerViewChangeEvent,
+    SchedulerDateChangeEvent, DragCreateProps } from '../types/scheduler-types';
 import { ViewsInfo, ActiveViewProps } from '../types/internal-interface';
 import { defaultSchedulerProps, defaultAgendaViewProps } from '../utils/default-props';
 import { mergeSchedulerProps } from '../utils/merge-utils';
 import { useProviderContext, initializeTelemetryFeature } from '@syncfusion/react-base';
 import { ViewService } from '../services/ViewService';
+import { EventService } from '../services/EventService';
 import { DateService } from '../services/DateService';
 import { NavigationService, NavigationOptions  } from '../services/NavigationService';
+import { TimelineYearService } from '../services/TimelineYearService';
+import { YearService } from '../services/YearService';
 import { CalendarView, CalendarChangeEvent } from '@syncfusion/react-calendars';
 import { CSS_CLASSES } from '../common/constants';
+import { getResolvedTarget } from '../utils/dom-utils';
 
 /**
  * Props interface for useScheduler hook
@@ -67,6 +72,15 @@ interface UseSchedulerResult {
     calendarView?: CalendarView;
 
     /**
+     * Publishes the rendered date array back into the existing
+     * `SchedulerRenderDatesContext`. Normal navigation already drives
+     * this same setter when selectedDate / view / props change; the
+     * Agenda view's virtual-scroll hook uses the same channel so the
+     * sliding window flows through one source of truth.
+     */
+    setRenderDates: (dates: Date[]) => void;
+
+    /**
      * Handle selected date change
      */
     handleSelectedDateChange: (date: Date) => void;
@@ -115,6 +129,16 @@ interface UseSchedulerResult {
      * Render the current view component
      */
     renderCurrentView: () => ReactNode;
+
+    /**
+     * Whether navigating to the previous period is blocked by `minDate`
+     */
+    isPreviousDisabled: boolean;
+
+    /**
+     * Whether navigating to the next period is blocked by `maxDate`
+     */
+    isNextDisabled: boolean;
 }
 
 /**
@@ -136,14 +160,21 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
         defaultView
     } = props;
 
+    // Normalise once: key on the timestamps so an inline `new Date(...)` prop does not change identity on every render.
+    const minTime: number | undefined = props.minDate?.getTime();
+    const maxTime: number | undefined = props.maxDate?.getTime();
+    const minDate: Date | undefined = useMemo(() => minTime === undefined ? undefined : new Date(minTime), [minTime]);
+    const maxDate: Date | undefined = useMemo(() => maxTime === undefined ? undefined : new Date(maxTime), [maxTime]);
+    const dateRange: { min: Date; max: Date } = useMemo(() => DateService.getDateRange(minDate, maxDate), [minDate, maxDate]);
+
     const isSelectedDateControlled: boolean = props.selectedDate !== undefined;
     const isViewControlled: boolean = props.view !== undefined;
 
     const validatedSelectedDate: Date = useMemo(() => {
         const base: Date = isSelectedDateControlled ? propSelectedDate : defaultSelectedDate;
         const date: Date = base ? new Date(base) : new Date();
-        return isNaN(date.getTime()) ? new Date() : date;
-    }, [propSelectedDate, defaultSelectedDate, isSelectedDateControlled]);
+        return DateService.clampDate(isNaN(date.getTime()) ? new Date() : date, dateRange);
+    }, [propSelectedDate, defaultSelectedDate, isSelectedDateControlled, dateRange]);
 
     const validatedView: string = useMemo(() => {
         return isViewControlled ? propCurrentView : defaultView;
@@ -153,6 +184,8 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
     const [internalCurrentView, setInternalCurrentView] = useState<string>(validatedView);
     const prevPropCurrentViewRef: RefObject<string> = useRef<string>(validatedView);
     const [renderDates, setRenderDates] = useState<Date[]>([]);
+    /** Identity of the dates the virtualized Agenda window started from, so a parent re-render does not reset the window. */
+    const agendaWindowKeyRef: RefObject<string> = useRef<string>('');
     const [showCalendar, setShowCalendar] = useState<boolean>(false);
     const [calendarView, setCalendarView] = useState<CalendarView>(CalendarView.Month);
     let currentSelectedDate: Date;
@@ -179,6 +212,17 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
             setInternalCurrentView(validatedView);
         }
     }, [validatedView, isViewControlled]);
+
+    // Re-clamp the uncontrolled date when minDate/maxDate change. This is a display-only correction:
+    // `onSelectedDateChange` is raised only for user actions or Scheduler API operations, never from here.
+    // Controlled dates are already clamped for display via `validatedSelectedDate`.
+    useEffect(() => {
+        if (isSelectedDateControlled) { return; }
+        const clamped: Date = DateService.clampDate(internalSelectedDate, dateRange);
+        if (clamped !== internalSelectedDate) {
+            setInternalSelectedDate(clamped);
+        }
+    }, [dateRange, internalSelectedDate, isSelectedDateControlled]);
 
     const handleCurrentViewChange: (view: string) => void = useCallback((view: string): void => {
         if (!isViewControlled) {
@@ -220,7 +264,8 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
             internalCurrentView
         );
         if (viewComponent) {
-            const view: CalendarView = viewComponent.viewType === 'Month' ? CalendarView.Year : CalendarView.Month;
+            const view: CalendarView = ['Month', 'Year', 'TimelineYear'].includes(viewComponent.viewType)
+                ? CalendarView.Year : CalendarView.Month;
             setCalendarView(view);
         }
     }, [viewComponents, internalCurrentView]);
@@ -248,10 +293,14 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
                 locale
             );
         }
+        if (viewComponent.viewType === 'TimelineYear' || viewComponent.viewType === 'Year') {
+            return DateService.getYearRangeText(renderDates[0], renderDates[renderDates.length - 1], locale);
+        }
         return DateService.formatDateRange(locale, renderDates[0], renderDates[renderDates.length - 1]);
     }, [renderDates, viewComponents, internalCurrentView, internalSelectedDate, locale, props.dateFormat]);
 
     const handleSelectedDateChange: (date: Date) => void = (date: Date): void => {
+        date = DateService.clampDate(date, dateRange);
         if (!isSelectedDateControlled) {
             setInternalSelectedDate(date);
             currentSelectedDate = date;
@@ -289,6 +338,8 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
             height: props.height,
             width: props.width,
             selectedDate: internalSelectedDate,
+            minDate,
+            maxDate,
             view: internalCurrentView,
             eventSettings: props.eventSettings,
             resources: props.resources,
@@ -315,8 +366,13 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
             editor: props.editor,
             onEditorSubmit: props.onEditorSubmit,
             showQuickInfoPopup: props.showQuickInfoPopup,
+            inlineEditing: props.inlineEditing,
             header: props.header,
             keyboardNavigation: props.keyboardNavigation,
+            clipboard: props.clipboard,
+            onClipboardCopy: props.onClipboardCopy,
+            onClipboardCut: props.onClipboardCut,
+            onClipboardPaste: props.onClipboardPaste,
             onDataBind: props.onDataBind,
             onSelectedDateChange: (event: SchedulerDateChangeEvent) => handleSelectedDateChange(event.value),
             onViewChange: (event: SchedulerViewChangeEvent) => handleCurrentViewChange(event.value),
@@ -328,6 +384,10 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
             onDataChangeComplete: props.onDataChangeComplete,
             eventDrag: props.eventDrag,
             eventResize: props.eventResize,
+            dragToCreate: props.dragToCreate,
+            onDragCreateStart: props.onDragCreateStart,
+            onDragCreating: props.onDragCreating,
+            onDragCreateStop: props.onDragCreateStop,
             onResizeStart: props.onResizeStart,
             onResizing: props.onResizing,
             onResizeStop: props.onResizeStop,
@@ -341,7 +401,9 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
             timezone: props.timezone,
             timezoneDataSource: props.timezoneDataSource,
             headerRows: props.headerRows,
-            onResourceChange: props.onResourceChange
+            onResourceChange: props.onResourceChange,
+            onVirtualScrollStart: props.onVirtualScrollStart,
+            onVirtualScrollStop: props.onVirtualScrollStop
         };
     };
 
@@ -355,13 +417,15 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
             return {} as ActiveViewProps;
         }
 
-        const viewProps: ViewSpecificProps = viewComponent.component.props || {};
+        const viewProps: ViewSpecificProps & TimelineViewProps = viewComponent.component.props || {};
         const rootProps: SchedulerProps = mergeSchedulerProps(defaultSchedulerProps, getSchedulerProps()) as SchedulerProps;
         if (typeof rootProps.eventDrag === 'boolean') {
-            rootProps.eventDrag = { enable: rootProps.eventDrag, externalDragAndDrop: false };
+            rootProps.eventDrag = { enable: rootProps.eventDrag, externalDragAndDrop: false, timeMovable: true, resourceMovable: true };
         } else {
-            rootProps.eventDrag = { ...rootProps.eventDrag, enable: rootProps.eventDrag.enable,
-                externalDragAndDrop: rootProps.eventDrag.externalDragAndDrop ?? false };
+            rootProps.eventDrag = { ...rootProps.eventDrag, enable: rootProps.eventDrag.enable ?? true,
+                externalDragAndDrop: rootProps.eventDrag.externalDragAndDrop ?? false,
+                timeMovable: rootProps.eventDrag.timeMovable ?? true,
+                resourceMovable: rootProps.eventDrag.resourceMovable ?? true };
         }
         if (typeof rootProps.eventResize === 'boolean') {
             rootProps.eventResize = { enable: rootProps.eventResize, startResizable: true, endResizable: true };
@@ -370,24 +434,50 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
                 startResizable: rootProps.eventResize.startResizable ?? true, endResizable: rootProps.eventResize.endResizable ?? true };
         }
 
+        const dragToCreateSetting: boolean | DragCreateProps = viewProps.dragToCreate ?? rootProps.dragToCreate ?? true;
+        const dragToCreate: DragCreateProps = typeof dragToCreateSetting === 'boolean'
+            ? { enable: dragToCreateSetting } : { ...dragToCreateSetting, enable: dragToCreateSetting.enable ?? true };
+
+        const isTimelineYear: boolean = viewComponent.viewType === 'TimelineYear';
+        // Compact grouping keeps the not-grouped day grid (E-8), so only the engine layout gets the timeline lane default.
+        const isTimelineYearGrouped: boolean = !!(viewProps.group ?? rootProps.group)?.resources?.length &&
+            !(viewProps.group ?? rootProps.group)?.enableCompactView;
+        const timelineYearProps: TimelineYearViewProps = viewProps as TimelineYearViewProps;
+        const isYear: boolean = viewComponent.viewType === 'Year';
+        const yearProps: YearViewProps = viewProps as YearViewProps;
         const mergedProps: ActiveViewProps = {
             height: rootProps.height,
             width: rootProps.width,
             selectedDate: DateService.setValidDate(rootProps.selectedDate),
+            minDate: rootProps.minDate,
+            maxDate: rootProps.maxDate,
+            dateRange,
             view: rootProps.view,
             viewType: viewComponent.viewType,
-            isTimelineView: viewComponent.viewType?.startsWith('Timeline'),
+            isTimelineView: viewComponent.viewType?.startsWith('Timeline') &&
+                (viewComponent.viewType !== 'TimelineYear' || isTimelineYearGrouped),
+            isTimelineYearView: isTimelineYear,
+            isYearView: isYear,
+            monthsCount: isYear ? YearService.normalizeMonthsCount(yearProps.monthsCount) : isTimelineYear
+                ? TimelineYearService.normalizeMonthsCount(timelineYearProps.monthsCount) : undefined,
+            firstMonthOfYear: isYear ? YearService.normalizeFirstMonth(yearProps.firstMonthOfYear) : isTimelineYear
+                ? TimelineYearService.normalizeFirstMonth(timelineYearProps.firstMonthOfYear) : undefined,
+            monthHeader: isYear ? yearProps.monthHeader : isTimelineYear ? timelineYearProps.monthHeader : undefined,
             isMonthView: viewComponent.viewType === 'Month' || viewComponent.viewType === 'TimelineMonth',
             eventSettings: rootProps.eventSettings,
             resources: rootProps.resources,
             group: viewProps.group ?? rootProps.group,
+            groupedResourceFields: EventService.getGroupedResourceFields(
+                rootProps.resources, viewProps.group ?? rootProps.group),
             workHours: rootProps.workHours,
             showTimeIndicator: rootProps.showTimeIndicator,
             rowAutoHeight: rootProps.rowAutoHeight,
             eventTemplate: viewProps.eventTemplate,
             readOnly: viewProps.readOnly ?? rootProps.readOnly,
             header: rootProps.header,
-            showQuickInfoPopup: rootProps.showQuickInfoPopup,
+            showQuickInfoPopup: !!(rootProps.showQuickInfoPopup && !rootProps.inlineEditing),
+            quickInfoPopupEnabled: !!rootProps.showQuickInfoPopup,
+            inlineEditing: rootProps.inlineEditing,
             displayDate: viewProps.displayDate ? DateService.setValidDate(viewProps.displayDate) : undefined,
             useDisplayDate: viewProps.displayDate && internalSelectedDate.getTime() === validatedSelectedDate.getTime(),
             numberOfWeeks: viewProps.numberOfWeeks,
@@ -401,9 +491,10 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
             resourceHeader: viewProps.resourceHeader ?? rootProps.resourceHeader,
             headerIndent: viewProps.headerIndent ?? rootProps.headerIndent,
             cell: viewProps.cell ?? rootProps.cell,
-            timeScale: viewProps.timeScale ?? rootProps.timeScale,
-            startHour: viewProps.startHour ?? (viewComponent.viewType === 'TimelineMonth' ? '00:00' : rootProps.startHour),
-            endHour: viewProps.endHour ?? (viewComponent.viewType === 'TimelineMonth' ? '24:00' : rootProps.endHour),
+            timeScale: isTimelineYear
+                ? { ...rootProps.timeScale, enable: false } : (viewProps.timeScale ?? rootProps.timeScale),
+            startHour: viewProps.startHour ?? (viewComponent.viewType === 'TimelineMonth' || isTimelineYear ? '00:00' : rootProps.startHour),
+            endHour: viewProps.endHour ?? (viewComponent.viewType === 'TimelineMonth' || isTimelineYear ? '24:00' : rootProps.endHour),
             showWeekend: viewProps.showWeekend ?? rootProps.showWeekend,
             firstDayOfWeek: DateService.setValidFirstDayOfWeek(viewProps.firstDayOfWeek, rootProps.firstDayOfWeek),
             workDays: viewProps.workDays ?? rootProps.workDays,
@@ -413,6 +504,7 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
             eventOverlap: viewProps.eventOverlap ?? rootProps.eventOverlap,
             hideEmptyAgendaDays: viewProps.hideEmptyAgendaDays ?? defaultAgendaViewProps.hideEmptyAgendaDays,
             agendaDaysCount: viewProps.agendaDaysCount ?? defaultAgendaViewProps.agendaDaysCount,
+            allowVirtualScrolling: viewProps.allowVirtualScrolling ?? defaultAgendaViewProps.allowVirtualScrolling,
             noEventsTemplate: viewProps.noEventsTemplate,
             quickInfo: viewProps.quickInfo ?? rootProps.quickInfo,
             editor: viewProps.editor ?? rootProps.editor,
@@ -427,8 +519,22 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
             onDataChangeStart: rootProps.onDataChangeStart,
             onDataChangeComplete: rootProps.onDataChangeComplete,
             keyboardNavigation: rootProps.keyboardNavigation,
-            eventDrag: rootProps.eventDrag,
+            clipboard: rootProps.clipboard,
+            onClipboardCopy: rootProps.onClipboardCopy,
+            onClipboardCut: rootProps.onClipboardCut,
+            onClipboardPaste: rootProps.onClipboardPaste,
+            // External drag-and-drop into or out of Timeline year is out of scope (T-032); in-view drag and resize follow the props.
+            eventDrag: isTimelineYear ? { ...rootProps.eventDrag, externalDragAndDrop: false } : rootProps.eventDrag,
             eventResize: rootProps.eventResize,
+            dragToCreate: dragToCreate,
+            onDragCreateStart: rootProps.onDragCreateStart,
+            onDragCreating: rootProps.onDragCreating,
+            onDragCreateStop: rootProps.onDragCreateStop,
+            overscanCount: viewProps.overscanCount,
+            enableLazyLoading: viewProps.enableLazyLoading,
+            lazyLoadingPageSize: viewProps.lazyLoadingPageSize,
+            onVirtualScrollStart: rootProps.onVirtualScrollStart,
+            onVirtualScrollStop: rootProps.onVirtualScrollStop,
             onResizeStart: rootProps.onResizeStart,
             onResizing: rootProps.onResizing,
             onResizeStop: rootProps.onResizeStop,
@@ -462,6 +568,13 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
         );
 
         if (viewComponent) {
+            // A virtualized Agenda moves its own window through `setRenderDates`. A parent re-render only rebuilds `viewComponents`,
+            // so the window is kept unless the date, the view or a prop that shapes the Agenda dates changed.
+            const windowKey: string = viewComponent.viewType === 'Agenda' && (activeViewProps.allowVirtualScrolling || activeViewProps.enableLazyLoading)
+                ? [internalSelectedDate.getTime(), internalCurrentView, activeViewProps.agendaDaysCount, activeViewProps.interval,
+                    activeViewProps.showWeekend, activeViewProps.workDays?.join(',')].join('|') : '';
+            if (windowKey !== '' && windowKey === agendaWindowKeyRef.current) { return; }
+            agendaWindowKeyRef.current = windowKey;
             const dates: Date[] = DateService.getRenderDates(
                 viewComponent.viewType,
                 internalSelectedDate,
@@ -500,31 +613,53 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
         return viewComponent.component;
     };
 
-    const handleNavigation: (flow: 'next' | 'previous') => void = (flow: 'next' | 'previous'): void => {
-        const viewComponent: ViewsInfo | undefined = ViewService.findViewByNameOrType(
-            viewComponents,
-            internalCurrentView
-        );
+    const getNavigationTarget: (flow: 'next' | 'previous', isInteractive?: boolean) => Date | null =
+        (flow: 'next' | 'previous', isInteractive: boolean = true): Date | null => {
+            const viewComponent: ViewsInfo | undefined = ViewService.findViewByNameOrType(
+                viewComponents,
+                internalCurrentView
+            );
 
-        if (!viewComponent) { return; }
+            if (!viewComponent || !renderDates?.length) { return null; }
 
-        const navOptions: NavigationOptions  = {
-            currentDate: currentSelectedDate || internalSelectedDate,
-            viewType: viewComponent.viewType,
-            interval: viewComponent.interval,
-            showWeekend: activeViewProps.showWeekend,
-            workDays: activeViewProps.workDays,
-            agendaDaysCount: activeViewProps.agendaDaysCount,
-            numberOfWeeks: activeViewProps.numberOfWeeks,
-            firstDayOfWeek: activeViewProps.firstDayOfWeek,
-            displayDate: activeViewProps.displayDate,
-            renderDates: renderDates
+            const navOptions: NavigationOptions  = {
+                currentDate: currentSelectedDate || internalSelectedDate,
+                viewType: viewComponent.viewType,
+                interval: viewComponent.interval,
+                showWeekend: activeViewProps.showWeekend,
+                workDays: activeViewProps.workDays,
+                agendaDaysCount: activeViewProps.agendaDaysCount,
+                numberOfWeeks: activeViewProps.numberOfWeeks,
+                firstDayOfWeek: activeViewProps.firstDayOfWeek,
+                displayDate: activeViewProps.displayDate,
+                renderDates: renderDates,
+                monthsCount: activeViewProps.monthsCount
+            };
+            const direction: 1 | -1 = flow === 'next' ? 1 : -1;
+            const newDate: Date = !isInteractive
+                ? NavigationService.navigate(direction, navOptions)
+                : flow === 'next'
+                    ? NavigationService.navigateToNext(navOptions)
+                    : NavigationService.navigateToPrevious(navOptions);
+            const bounds: { first: Date; last: Date } | null = DateService.getRenderBounds(
+                viewComponent.viewType,
+                newDate,
+                { ...activeViewProps, useDisplayDate: false }
+            );
+            if (!bounds || !DateService.isPeriodWithinRange(bounds.first, bounds.last, dateRange)) {
+                return null;
+            }
+            return newDate;
         };
-        const newDate: Date = flow === 'next'
-            ? NavigationService.navigateToNext(navOptions)
-            : NavigationService.navigateToPrevious(navOptions);
 
-        handleSelectedDateChange(newDate);
+    const isPreviousDisabled: boolean = renderDates.length > 0 && getNavigationTarget('previous', false) === null;
+    const isNextDisabled: boolean = renderDates.length > 0 && getNavigationTarget('next', false) === null;
+
+    const handleNavigation: (flow: 'next' | 'previous') => void = (flow: 'next' | 'previous'): void => {
+        const newDate: Date | null = getNavigationTarget(flow);
+        if (newDate) {
+            handleSelectedDateChange(newDate);
+        }
     };
 
     const handleNextClick: () => void = useCallback((): void => {
@@ -537,18 +672,20 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
 
     const handleTodayClick: () => void = (): void => {
         const today: Date = NavigationService.navigateToToday(activeViewProps.timezone);
+        if (!DateService.isDateWithinRange(today, dateRange)) { return; }
         handleSelectedDateChange(today);
     };
 
     const handleCalendarChange: (args: CalendarChangeEvent) => void = useCallback((args: CalendarChangeEvent): void => {
         if (args.value) {
             const calendarSelectedDate: Date = Array.isArray(args.value) ? args.value[0] : args.value;
+            if (!DateService.isDateWithinRange(calendarSelectedDate, dateRange)) { return; }
             if (handleSelectedDateChange) {
                 handleSelectedDateChange(calendarSelectedDate);
             }
             setShowCalendar(false);
         }
-    }, [handleSelectedDateChange]);
+    }, [handleSelectedDateChange, dateRange]);
 
     // Handle date dropdown click
     const handleDateDropdownClick: () => void = (): void => {
@@ -584,6 +721,7 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
         dateRangeText,
         showCalendar,
         calendarView,
+        setRenderDates,
         handleSelectedDateChange,
         handleCurrentViewChange,
         getAvailableViews,
@@ -593,7 +731,9 @@ export const useScheduler: (props: UseSchedulerProps) => UseSchedulerResult = (p
         handleTodayClick,
         handleDateDropdownClick,
         handleCalendarChange,
-        renderCurrentView
+        renderCurrentView,
+        isPreviousDisabled,
+        isNextDisabled
     };
 };
 
@@ -618,8 +758,14 @@ export const useOutsideClick: (
 ): void => {
     useEffect(() => {
         const handleOutsideClick: (e: MouseEvent) => void = (e: MouseEvent): void => {
-            if (isOpen && elementRef.current && !elementRef.current.contains(e.target as Node) &&
-                !(e.target as HTMLElement)?.closest(`.${CSS_CLASSES.POPUP}`)) {
+            const refEl: HTMLElement | null = elementRef.current;
+            if (!isOpen || !refEl) { return; }
+
+            const resolvedTarget: HTMLElement | null = getResolvedTarget(e);
+
+            const clickedInside: boolean = !!resolvedTarget && refEl.contains(resolvedTarget);
+            const inPopup: boolean = !!resolvedTarget?.closest(`.${CSS_CLASSES.POPUP}`);
+            if (!clickedInside && !inPopup) {
                 onOutsideClick();
             }
         };
@@ -627,5 +773,5 @@ export const useOutsideClick: (
         return () => {
             document.removeEventListener('mousedown', handleOutsideClick);
         };
-    }, [isOpen, elementRef]);
+    }, [isOpen, elementRef, onOutsideClick]);
 };

@@ -10,8 +10,10 @@ import { IGridBase } from '../types/grid.interfaces';
 import { VirtualDomType } from '../types/virtualization.interface';
 import { ColumnProps, IColumnBase, PinDirectionInput } from '../types/column.interfaces';
 import { FormulaDefinition, FormulaProjection } from '../types/formula.interfaces';
-import { AggregateColumnProps, AggregateData } from '../types/aggregate.interfaces';
+import { AggregateColumnProps } from '../types/aggregate.interfaces';
+import type { AggregateData } from '../types/aggregate.interfaces';
 import { useGridComputedProvider, useGridMutableProvider } from '../contexts/GridProviders';
+import { ShowChangeTemplate, SlideChangeTemplate } from '../components/ChangeHighlight';
 import { setStringFormatter, getObject, getUid, headerValueAccessor as defaultHeaderValueAccessor,
     valueAccessor as defaultValueAccessor, isDateOrNumber, parseUnit,
     updateUIColumnType, isColumnsChild} from '../utils/utils';
@@ -177,7 +179,7 @@ export const useColumn: <T>(props: Partial<IColumnBase<T>>) => {
         ...rest
     } = column;
     const { serviceLocator, virtualizationSettings, loadingIndicatorSettings, getPrimaryKeyFieldNames, editSettings, groupSettings,
-        getVisibleColumns } = useGridComputedProvider();
+        getVisibleColumns, id, element, changeHighlightSettings } = useGridComputedProvider();
     const { aggregateSelection, formulaModule } = useGridMutableProvider<T>();
     const isFormulaCellMode: boolean = editSettings?.mode === 'Cell';
     const { indicatorType, params } = loadingIndicatorSettings;
@@ -345,12 +347,15 @@ export const useColumn: <T>(props: Partial<IColumnBase<T>>) => {
     /**
      * Retrieves the aggregate value from the data based on column information
      *
-     * @param {Object} data - The data object containing the column values
+     * @param {Object | undefined} data - The data object containing the column values
      * @param {AggregateColumnProps} column - The column model with aggregation details
      * @returns {Object} - The aggregated value for the specified column, or an empty string if not found
      */
-    const getAggregateValue: (data: Object, column: AggregateColumnProps<T>) => Object =
-        (data: Object, column: AggregateColumnProps<T>): Object => {
+    const getAggregateValue: (data: Object | undefined, column: AggregateColumnProps<T>) => Object =
+        (data: Object | undefined, column: AggregateColumnProps<T>): Object => {
+            if (!data) {
+                return '';
+            }
             let key: string = !isNullOrUndefined(column.type) ?
                 column.field + ' - ' + (typeof column.type === 'string' ? column.type.toLowerCase() : '') : column.columnName;
             if (column.format && !isNullOrUndefined(column.type) && typeof column.type === 'string') {
@@ -383,7 +388,43 @@ export const useColumn: <T>(props: Partial<IColumnBase<T>>) => {
         } else if (cellType === CellTypes.Summary) {
             const footerTemplate: ComponentType<AggregateData<T>> | ReactElement | string = aggregateColumn.footerTemplate;
             if (isNullOrUndefined(footerTemplate)) {
-                return getAggregateValue(row.data, aggregateColumn);
+                const aggregateValue: Object = getAggregateValue(row.data, aggregateColumn);
+                if ((template === ShowChangeTemplate || template === SlideChangeTemplate) && field) {
+                    const aggregateType: AggregateType | undefined = aggregateSelection?.getAggregate(
+                        row.rowIndex, aggregateColumn.field
+                    ) ?? (typeof aggregateColumn.type === 'string' ? aggregateColumn.type as AggregateType : undefined);
+                    const previousAggregateCell: Object | undefined = getObject(
+                        aggregateColumn.columnName, row.previousSummaryData
+                    ) as Object | undefined;
+                    const currentAggregateCell: Object | undefined = getObject(
+                        aggregateColumn.columnName, row.data
+                    ) as Object | undefined;
+                    const aggregateValueKey: string | undefined = aggregateType
+                        ? `${aggregateColumn.field} - ${aggregateType.toLowerCase()}` : undefined;
+                    const aggregateChange: {
+                        previousValue: unknown; currentValue: unknown; previousDisplayValue: unknown; currentDisplayValue: unknown;
+                    } | undefined = currentAggregateCell && aggregateValueKey ? {
+                        previousValue: previousAggregateCell
+                            ? getObject(aggregateValueKey, previousAggregateCell) : getObject(aggregateValueKey, currentAggregateCell),
+                        currentValue: getObject(aggregateValueKey, currentAggregateCell),
+                        previousDisplayValue: previousAggregateCell
+                            ? row.previousSummaryData ? getAggregateValue(row.previousSummaryData, aggregateColumn)
+                                : aggregateValue : aggregateValue,
+                        currentDisplayValue: aggregateValue
+                    } : undefined;
+                    return createElement(template, {
+                        column,
+                        data: row.data as T,
+                        rowIndex: row.rowIndex,
+                        changeHighlightContext: {
+                            gridId: id ?? element?.id ?? '',
+                            rowKey: `aggregate:${row.rowIndex}:${aggregateColumn.columnName}`,
+                            fadeDuration: changeHighlightSettings?.fadeDuration ?? 3000,
+                            aggregateChange
+                        }
+                    });
+                }
+                return aggregateValue;
             } else if (typeof footerTemplate === 'string' || isValidElement(footerTemplate)) {
                 return footerTemplate;
             } else {
@@ -408,7 +449,20 @@ export const useColumn: <T>(props: Partial<IColumnBase<T>>) => {
             } else if (typeof template === 'string' || isValidElement(template)) {
                 return template;
             } else {
-                return createElement(template, { column: column, data: row.data as T, rowIndex: row.rowIndex });
+                const primaryKeyField: string | undefined = getPrimaryKeyFieldNames?.()[0];
+                const rowKeyValue: unknown = primaryKeyField ? getObject(primaryKeyField, row.data) : undefined;
+                const rowKey: string | number | undefined = typeof rowKeyValue === 'string' || typeof rowKeyValue === 'number' ?
+                    rowKeyValue : undefined;
+                return createElement(template, {
+                    column: column,
+                    data: row.data as T,
+                    rowIndex: row.rowIndex,
+                    changeHighlightContext: {
+                        gridId: id ?? element?.id ?? '',
+                        rowKey,
+                        fadeDuration: changeHighlightSettings?.fadeDuration ?? 3000
+                    }
+                });
             }
         }
         // Apply type-specific formatting for values
@@ -434,6 +488,7 @@ export const useColumn: <T>(props: Partial<IColumnBase<T>>) => {
         value,
         field,
         row,
+        aggregateSelection,
         cellType,
         template,
         headerTemplate,
@@ -443,6 +498,9 @@ export const useColumn: <T>(props: Partial<IColumnBase<T>>) => {
         type,
         valueAccessor,
         headerValueAccessor,
+        getPrimaryKeyFieldNames,
+        id,
+        changeHighlightSettings?.fadeDuration,
         formatValue
     ]);
     /**

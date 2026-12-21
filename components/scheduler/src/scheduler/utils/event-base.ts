@@ -1,11 +1,10 @@
 import { getRecurrenceDates } from '../../../recurrence-editor';
-import { extend, isNullOrUndefined } from '@syncfusion/react-base';
+import { extend } from '@syncfusion/react-base';
 import { EventModel, EventFields } from '../types/scheduler-types';
 import { AlertAction, AlertType, CrudAction } from '../types/enums';
 import { DateService, MS_PER_DAY } from '../services/DateService';
 import { EventService } from '../services/EventService';
-import { IScheduler } from '../index';
-import { AlertDialog } from '../types/internal-interface';
+import { AlertDialog, ProcessedEventData } from '../types/internal-interface';
 import { makeExternalRecord } from './record-mapper';
 
 /**
@@ -33,6 +32,38 @@ export function expandRecurringEvents(events: EventModel[], dateRange: Date[], f
         }
     }
     return expandedEvents;
+}
+
+/**
+ * Converts raw data source records into the processed and render-ready event collections.
+ * Maps the records using the field configuration, applies the scheduler timezone, expands recurring events
+ * within the render range, and filters overlapping events when `eventOverlap` is disabled.
+ *
+ * @param {Record<string, any>[]} records - The raw records returned by the data source
+ * @param {EventFields} fields - The event field mapping
+ * @param {Date[]} renderDates - The dates currently being rendered
+ * @param {string} timezone - The scheduler timezone
+ * @param {number} firstDayOfWeek - First day of week
+ * @param {boolean} eventOverlap - Whether overlapping events are allowed
+ * @param {string[]} resourceFields - Event field names of the grouped resources; overlaps only apply within the same resource
+ * @private
+ * @returns {ProcessedEventData} - Events before and after recurrence expansion
+ */
+export function processEventData(
+    records: Record<string, any>[],
+    fields: EventFields,
+    renderDates: Date[],
+    timezone?: string,
+    firstDayOfWeek?: number,
+    eventOverlap?: boolean,
+    resourceFields?: string[]
+): ProcessedEventData {
+    const processed: EventModel[] = EventService.processTimeZone(EventService.mapEventData(records, fields), timezone);
+    let expanded: EventModel[] = expandRecurringEvents(processed, renderDates, firstDayOfWeek);
+    if (eventOverlap === false && renderDates && renderDates.length > 0) {
+        expanded = EventService.filterNonOverlappingEvents(expanded, renderDates, resourceFields);
+    }
+    return { processed, expanded };
 }
 
 /**
@@ -173,31 +204,11 @@ export function getRecurrenceParent(
 }
 
 /**
- * Validates whether a recurring event can be dragged to a new start time
- *
- * @param {EventModel[]} eventsData - The processed events array
- * @private
- * @returns {EventModel} - Returns parent event
- */
-export function getRecurrenceMaxId(eventsData: EventModel[]): number {
-    if (!eventsData || eventsData.length === 0) { return 0; }
-    return eventsData.reduce((max: number, event: EventModel) => {
-        if (!event) { return max; }
-        const idValue: unknown = event.id;
-        if (isNullOrUndefined(idValue)) { return max; }
-        const eventId: number = Number(idValue);
-        if (isNaN(eventId)) { return max; }
-        return Math.max(max, eventId);
-    }, 0);
-}
-
-/**
  * Updates the datasource with a modified event, handling recurrence rules
  *
  * @param {EventModel} original - The original event
  * @param {Date} newStartTime - The new start time
  * @param {Date} newEndTime - The new end time
- * @param {IScheduler} schedulerRef - Reference to the scheduler
  * @param {EventFields} fields - The event field mapping
  * @param {EventModel[]} eventsData - The events data array
  * @param {string} timezone - The timezone of the scheduler.
@@ -209,7 +220,6 @@ export function updateDatasource(
     original: EventModel,
     newStartTime: Date,
     newEndTime: Date,
-    schedulerRef: React.RefObject<IScheduler>,
     fields: EventFields,
     eventsData: EventModel[],
     timezone?: string,
@@ -229,9 +239,6 @@ export function updateDatasource(
         }
         if (resourceFields && Object.keys(resourceFields).length > 0) {
             Object.assign(updatedEvent, resourceFields);
-        }
-        if (schedulerRef?.current?.saveEvent) {
-            schedulerRef.current.saveEvent(updatedEvent, original.recurrenceID ? 'EditOccurrence' : 'Edit');
         }
     }
     return updatedEvent;

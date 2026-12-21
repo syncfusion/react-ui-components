@@ -1,5 +1,6 @@
 import { JSX } from 'react';
-import { AggregateRowProps, AggregateColumnProps, AggregatesComponent } from '../types/aggregate.interfaces';
+import { AggregateRowProps, AggregateColumnProps } from '../types/aggregate.interfaces';
+import type { AggregatesComponent } from '../types/aggregate.interfaces';
 import { AggregateModule } from '../hooks/useAggregate';
 
 /**

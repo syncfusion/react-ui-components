@@ -1,5 +1,5 @@
 import { ReactNode, SyntheticEvent } from 'react';
-import { TreeNodeId } from './types';
+import { TreeNodeId, TreeViewDragDropPosition } from './types';
 
 /**
  * Specifies the normalized internal representation of a single node.
@@ -106,6 +106,10 @@ export type TreeViewAction =
     | { type: 'LOAD_CHILDREN_START'; id: TreeNodeId }
     | { type: 'LOAD_CHILDREN_SUCCESS'; id: TreeNodeId; rows: unknown[] }
     | { type: 'LOAD_CHILDREN_FAILURE'; id: TreeNodeId; error: Error }
+    | { type: 'BEGIN_DRAG'; ids: TreeNodeId[] }
+    | { type: 'UPDATE_DROP_TARGET'; target: { id: TreeNodeId; position: TreeViewDragDropPosition } | null }
+    | { type: 'END_DRAG' }
+    | { type: 'MOVE_NODES'; ids: TreeNodeId[]; targetId: TreeNodeId; position: TreeViewDragDropPosition };
 
 /**
  * Specifies the dispatch contract exposed by useTreeReducer.
@@ -144,6 +148,15 @@ export interface TreeViewState {
      * Specifies the persistent range-anchor id for shift-selection in `Multiple` mode.
      */
     rangeAnchorId: TreeNodeId | null;
+    /**
+     * Specifies the ids of the rows currently being dragged. Empty when no
+     * drag is in flight.
+     */
+    draggingIds: Set<TreeNodeId>;
+    /**
+     * Specifies the id of the row under the pointer and the position.
+     */
+    dropTarget: { id: TreeNodeId; position: TreeViewDragDropPosition } | null;
 }
 
 /**

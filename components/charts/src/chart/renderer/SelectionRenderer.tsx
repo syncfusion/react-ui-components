@@ -1,4 +1,4 @@
-import { forwardRef, JSX, RefObject, useContext, useEffect, useLayoutEffect } from 'react';
+import { forwardRef, JSX, RefObject, useContext, useEffect, useLayoutEffect, useRef } from 'react';
 import { BaseSelection, ChartSelectionProps, ChartIndexesProps } from '../base/interfaces';
 import { useLayout } from '../layout/LayoutContext';
 import { registerChartEventHandler } from '../hooks/useClipRect';
@@ -9,6 +9,7 @@ import { SelectionMode, SelectionPattern } from '../base/enum';
 import { ChartContext } from '../layout/ChartProvider';
 import * as React from 'react';
 import { applySeriesLabelBlurEffect } from './SeriesRenderer/SeriesLabelRenderer';
+import { getTemplateLegendOverlayId } from './LegendRenderer/LegendLabelTemplateHelper';
 
 /**
  * The SelectionRenderer component is responsible for handling the selection interactions on the chart.
@@ -26,6 +27,17 @@ ChartSelectionProps>((props: ChartSelectionProps, ref: React.ForwardedRef<SVGPat
     const { chartLegend } = useContext(ChartContext);
     let chartSelection: BaseSelection = layoutRef.current?.chartSelection as BaseSelection;
     let chart: Chart = layoutRef.current?.chart as Chart;
+
+    // The initial selection is applied in a timer; it is cancelled when the chart is removed.
+    const initialSelectionTimerRef: React.RefObject<number> = useRef<number>(0);
+    const isUnmountedRef: React.RefObject<boolean> = useRef<boolean>(false);
+    useLayoutEffect(() => {
+        isUnmountedRef.current = false;
+        return () => {
+            isUnmountedRef.current = true;
+            clearTimeout(initialSelectionTimerRef.current);
+        };
+    }, []);
 
     useLayoutEffect(() => {
         if (phase === 'measuring') {
@@ -45,7 +57,10 @@ ChartSelectionProps>((props: ChartSelectionProps, ref: React.ForwardedRef<SVGPat
                 chartSelection.selectedDataIndexes &&
                 chartSelection.selectedDataIndexes.length > 0
             ) {
-                setTimeout(() => {
+                initialSelectionTimerRef.current = +setTimeout(() => {
+                    if (isUnmountedRef.current) {
+                        return;
+                    }
                     for (let i: number = 0; i < chartSelection.selectedDataIndexes!.length; i++) {
                         let selectionElement: HTMLElement | undefined = undefined;
                         const index: ChartIndexesProps = chartSelection.selectedDataIndexes?.[i as number] as ChartIndexesProps;
@@ -676,17 +691,40 @@ export const blurEffect: (chart: Chart, visibleSeries: SeriesProperties[],
 
         const legendTranslateGroup: Element = (legendRef?.current as SVGGElement)?.children[0];
         if (chart.legendSettings.mode !== 'Gradient' && legendTranslateGroup) {
-            for (const node of Array.from(legendTranslateGroup.children)) {
+            const legendChildNodes: Element[] = Array.from(legendTranslateGroup.children);
+            const templateLegendBaseId: string = `${chart.element.id}_chart_legend`;
+            for (let i: number = 0; i < legendChildNodes.length; i++) {
+                const node: Element = legendChildNodes[i as number];
                 const legendShape: HTMLElement = node?.children.item(0) as HTMLElement;
                 const isSelected: boolean = legendShape?.getAttribute('data-selected') === 'true' || legendShape?.getAttribute(attributes) === 'true';
                 const isActive: boolean = isSelected || !(chartSelection.mode === 'Series' || chartSelection.isLegendHighlight || (chartSelection.isLegendSelection)) || (chartSelection.isAdd && !((chartSelection.allowMultiSelection || chartSelection.mode === 'Point') && (chartSelection.chartSelectedDataIndexes?.length as number > 0))) as boolean;
                 const notActive: boolean = legendShape.getAttribute('fill') === '#D3D3D3' || (legendShape.getAttribute('fill') === 'transparent' && legendShape.getAttribute('stroke') === '#D3D3D3');
                 if (legendShape) {
-                    if (isActive) {
+                    const isHiddenByTemplate: boolean =
+                        legendShape.getAttribute('opacity') === '0';
+
+                    if (isHiddenByTemplate) {
+                        legendShape.style.opacity = '0';
+                    }
+                    else if (isActive) {
                         legendShape.style.opacity = '';
                     }
                     else if (!isSelected && !notActive) {
                         legendShape.style.opacity = '0.3';
+                    }
+                }
+
+                // Mirror the dim/undim state onto the template HTML legend overlay
+                // (rendered as a sibling div in the chart's secondary element) so the
+                // custom template label also reacts when a series is highlighted.
+                const templateOverlay: HTMLElement | null =
+                    document.getElementById(getTemplateLegendOverlayId(templateLegendBaseId, i));
+                if (templateOverlay) {
+                    if (isActive) {
+                        const baseOpacity: string = templateOverlay.dataset.baseOpacity || '1';
+                        templateOverlay.style.opacity = baseOpacity;
+                    } else if (!isSelected && !notActive) {
+                        templateOverlay.style.opacity = '0.3';
                     }
                 }
                 const legendMarker: HTMLElement | undefined = Array.from(node.children).find((markerElement: Element) =>

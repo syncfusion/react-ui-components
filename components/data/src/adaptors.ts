@@ -321,7 +321,13 @@ export class JsonAdaptor extends Adaptor {
 
         return ds.filter((obj: Object): boolean => {
             for (let j: number = 0; j < e.fieldNames.length; j++) {
-                if ((<Function>e.comparer).call(obj, DataUtil.getObject(e.fieldNames[j], obj), e.searchKey, e.ignoreCase, e.ignoreAccent)) {
+                let actualValue;
+                if (typeof (<Function>e.filterComparer) === "function") {
+                    actualValue = (<Function>e.filterComparer)(e.fieldNames[j], obj);
+                } else {
+                    actualValue = DataUtil.getObject(e.fieldNames[j], obj);
+                }
+                if ((<Function>e.comparer).call(obj, actualValue, e.searchKey, e.ignoreCase, e.ignoreAccent)) {
                     return true;
                 }
             }

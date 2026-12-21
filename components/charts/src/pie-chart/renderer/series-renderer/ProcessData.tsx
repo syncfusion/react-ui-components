@@ -1,11 +1,12 @@
 import { DataManager, Query, ODataV4Adaptor, UrlAdaptor } from '@syncfusion/react-data';
-import { Chart, Points, SeriesProperties } from '../../base/internal-interfaces';
+import { BaseLegend, Chart, Points, SeriesProperties } from '../../base/internal-interfaces';
 import { stringToNumber } from '../../utils/helper';
 import { getSeriesColor } from '../../utils/theme';
 import { extend, getValue, isNullOrUndefined } from '@syncfusion/react-base';
 import { useRegisterChartRender } from '../../hooks/events';
-import { applyPointRenderCallback } from './series-helper';
+import { applyPointRenderCallback, getPointGradientFill } from './series-helper';
 import { PieSelectionPattern } from '../../base/enum';
+import { PieChartGradientColorStopProps, PieChartPointLinearGradientProps, PieChartPointRadialGradientProps, PieChartPointRenderProps } from '../../base/interfaces';
 
 /**
  * Processes and manages chart series data.
@@ -168,6 +169,7 @@ export function getPoints(data: Object[], series: SeriesProperties): void {
         return;
     }
     const chart: Chart = series.chart;
+    const hiddenLegendValues: Set<string> = getHiddenGroupedLegendValues(series);
     let result: Object[] = data;
     if (series.emptyPointSettings?.mode !== 'Average' && series.emptyPointSettings?.mode !== 'Zero') {
         const newData: Object[] = [];
@@ -190,6 +192,9 @@ export function getPoints(data: Object[], series: SeriesProperties): void {
     for (let i: number = 0; i < length; i++) {
         point = setPoints(result, i, series);
         point.visible = true;
+        if (isHiddenByGroupedLegend(point, chart, hiddenLegendValues)) {
+            point.visible = false;
+        }
         if (!isClub(point, clubValue, i, series)) {
             if (isNullOrUndefined(point.y)) {
                 point.visible = false;
@@ -254,6 +259,7 @@ function findSumOfPoints(result: Object[], series: SeriesProperties): void {
  */
 function setPoints(data: Object[], i: number, series: SeriesProperties): Points {
     const point: Points = {} as Points;
+    point.data = data[i as number];
     point.x = getValue(series.xField as string, data[i as number]);
     point.y = getValue(series.yField as string, data[i as number]);
     point.color = getValue(series.colorField as string, data[i as number]);
@@ -265,6 +271,53 @@ function setPoints(data: Object[], i: number, series: SeriesProperties): Points 
     //setVisibility(point, i);
     setAccEmptyPoint(point, i, data, series);
     return point;
+}
+
+/**
+ * Preserves hidden grouped-legend state when source data rebuilds point objects.
+ *
+ * @param {Points} point - The point being initialized.
+ * @param {Chart} chart - The chart containing the previous grouped legend state.
+ * @param {Set<string>} hiddenLegendValues - Mapping values hidden by the shared legend.
+ * @returns {boolean} Whether the point belongs to a hidden grouped legend item.
+ * @private
+ */
+function isHiddenByGroupedLegend(point: Points, chart: Chart, hiddenLegendValues: Set<string>): boolean {
+    const chartLegend: BaseLegend | undefined = chart.chartLegend;
+    const keyField: string | undefined = chartLegend?.keyField;
+    if (!keyField || hiddenLegendValues.size === 0 || !point.data) {
+        return false;
+    }
+
+    const mappedValue: Object = getValue(keyField, point.data);
+    const value: Object = isNullOrUndefined(mappedValue) ? point.x : mappedValue;
+    if (isNullOrUndefined(value)) {
+        return false;
+    }
+
+    return hiddenLegendValues.has(`${typeof value}:${String(value)}`);
+}
+
+/**
+ * Collects hidden values from the previous shared legend collection.
+ *
+ * @param {SeriesProperties} series - The series being initialized.
+ * @returns {Set<string>} The mapping values that should remain hidden.
+ * @private
+ */
+function getHiddenGroupedLegendValues(series: SeriesProperties): Set<string> {
+    const chartLegend: BaseLegend | undefined = series.chart.chartLegend;
+    if (!chartLegend || !chartLegend.keyField || series.chart.visibleSeries.length < 2) {
+        return new Set<string>();
+    }
+
+    const hiddenValues: Set<string> = new Set<string>();
+    for (const legendItem of chartLegend.legendCollections || []) {
+        if (!legendItem.visible && !isNullOrUndefined(legendItem.mappingKeyValue)) {
+            hiddenValues.add(`${typeof legendItem.mappingKeyValue}:${String(legendItem.mappingKeyValue)}`);
+        }
+    }
+    return hiddenValues;
 }
 
 
@@ -341,19 +394,211 @@ function isClub(point: Points, clubValue: number, index: number, series: SeriesP
  */
 export function pushPoints(point: Points, colors: string[], series: SeriesProperties): void {
     point.index = series.points.length;
-    point.isExplode = series.explodeAll || (point.index === series.explodeIndex);
+    point.isExplode = !!series.explodeAll || (!!series.explode && point.index === series.explodeIndex);
     point.color = point.color || colors[point.index % colors.length];
+    // Invoke pointRender after resolving the point color so callback gradients
+    // remain available on the same event object.
+    const pointRenderArgs: PieChartPointRenderProps = {
+        xValue: point.x as number | Date | string | null, yValue: point.y,
+        pointIndex: point.index, color: point.color,
+        pattern: point.pattern as PieSelectionPattern,
+        linearGradient: undefined,
+        radialGradient: undefined
+    };
     const { color: renderedColor, pattern: renderedPattern }: {color: string, pattern: PieSelectionPattern} =
-        applyPointRenderCallback(
-            {
-                xValue: point.x as number | Date | string | null, yValue: point.y,
-                pointIndex: point.index, color: point.color,
-                pattern: point.pattern as PieSelectionPattern
-            }
-            , series.chart);
+        applyPointRenderCallback(pointRenderArgs, series.chart);
     point.color = renderedColor;
     point.pattern = renderedPattern;
+    resolvePointGradient(point, pointRenderArgs);
+    point.gradientFill = getPointGradientFill(series.chart?.element?.id, series, point);
     series.points.push(point);
+}
+
+/**
+ * Normalizes and stores the point-level gradient (if any) selected through
+ * `pointRender`'s `linearGradient` / `radialGradient` output, following a
+ * `linearGradient` → `radialGradient` precedence when both are supplied.
+ *
+ * A gradient is only stored when it resolves to two or more usable color
+ * stops; otherwise the point's gradient fields are left `undefined` so that
+ * rendering safely falls back to the series gradient or the resolved solid
+ * color (`point.color`).
+ *
+ * @param {Points} point - The point whose normalized gradient state is updated.
+ * @param {PieChartPointRenderProps} event - The (possibly mutated) `pointRender` event.
+ * @returns {void} This function does not return a value.
+ * @private
+ */
+function resolvePointGradient(point: Points, event: PieChartPointRenderProps): void {
+    point.gradientProps = undefined;
+    point.gradientStops = undefined;
+    point.gradientKind = undefined;
+
+    const linear: PieChartPointLinearGradientProps | undefined = event.linearGradient;
+    if (linear && Array.isArray(linear.gradientColorStop)) {
+        const stops: PieChartGradientColorStopProps[] = normalizeGradientColorStops(linear.gradientColorStop);
+        if (stops.length >= 2) {
+            point.gradientProps = {
+                x1: coerceGradientCoordinate(linear.x1, 0),
+                y1: coerceGradientCoordinate(linear.y1, 0),
+                x2: coerceGradientCoordinate(linear.x2, 1),
+                y2: coerceGradientCoordinate(linear.y2, 0)
+            };
+            point.gradientStops = stops;
+            point.gradientKind = 'linear';
+            return;
+        }
+    }
+
+    const radial: PieChartPointRadialGradientProps | undefined = event.radialGradient;
+    if (radial && Array.isArray(radial.gradientColorStop)) {
+        const stops: PieChartGradientColorStopProps[] = normalizeGradientColorStops(radial.gradientColorStop);
+        if (stops.length >= 2) {
+            const cx: number = coerceGradientCoordinate(radial.cx, 0.5);
+            const cy: number = coerceGradientCoordinate(radial.cy, 0.5);
+            point.gradientProps = {
+                cx,
+                cy,
+                r: coerceGradientCoordinate(radial.r, 0.5),
+                fx: coerceGradientCoordinate(radial.fx, cx),
+                fy: coerceGradientCoordinate(radial.fy, cy)
+            };
+            point.gradientStops = stops;
+            point.gradientKind = 'radial';
+            return;
+        }
+    }
+    // No valid point-level gradient: `point.gradientKind` stays `undefined`,
+    // so the renderer falls back to the series gradient or `point.color`.
+}
+
+/**
+ * Coerces a gradient coordinate to a finite number, following the same
+ * contract documented by `PieChartLinearGradientProps` and
+ * `PieChartRadialGradientProps`.
+ *
+ * Numeric values pass through unchanged, pure numeric strings are coerced,
+ * and percentage or otherwise unit-bearing strings fall back to the
+ * specified default value.
+ *
+ * @param {number | string | undefined} value - The raw coordinate value.
+ * @param {number} fallback - The default used when the value is missing or invalid.
+ * @returns {number} The resolved finite coordinate value.
+ * @private
+ */
+function coerceGradientCoordinate(
+    value: number | string | undefined,
+    fallback: number
+): number {
+    if (typeof value === 'number') {
+        return Number.isFinite(value) ? value : fallback;
+    }
+
+    if (typeof value === 'string') {
+        const trimmed: string = value.trim();
+        if (!trimmed || trimmed.includes('%') || trimmed.includes('px')) {
+            return fallback;
+        }
+        const parsed: number = Number(trimmed);
+        return Number.isFinite(parsed) ? parsed : fallback;
+    }
+    return fallback;
+}
+
+
+/**
+ * Normalizes a point-level gradient's `gradientColorStop` collection:
+ * out-of-range offsets are clamped to `0..100`, opacity to `0..1`, lighten to
+ * `0..1`, and brighten to `-1..1`; stops with an unsafe or empty color
+ * (`javascript:`, `data:`, `url(`, or empty) are dropped entirely; and
+ * duplicate offsets resolve using last-in-wins semantics before the result
+ * is sorted by ascending offset.
+ *
+ * @param {PieChartGradientColorStopProps[]} stops - The raw, author-supplied color stops.
+ * @returns {PieChartGradientColorStopProps[]} The normalized, sorted color stops.
+ * @private
+ */
+function normalizeGradientColorStops(stops: PieChartGradientColorStopProps[]): PieChartGradientColorStopProps[] {
+    if (!Array.isArray(stops) || stops.length === 0) { return []; }
+    const byOffset: Map<number, PieChartGradientColorStopProps> = new Map();
+    for (const raw of stops) {
+        const color: string = sanitizeGradientColor(raw?.color);
+        if (!color) { continue; }
+        const offset: number = clampGradientOffset(raw?.offset);
+        byOffset.set(offset, {
+            offset,
+            color,
+            opacity: clampToRange(raw?.opacity, 0, 1, 1),
+            lighten: clampToRange(raw?.lighten, 0, 1, 0),
+            brighten: clampToRange(raw?.brighten, -1, 1, 0)
+        });
+    }
+    return Array.from(byOffset.values()).sort(
+        (a: PieChartGradientColorStopProps, b: PieChartGradientColorStopProps) => (a.offset as number) - (b.offset as number)
+    );
+}
+
+/**
+ * Removes unsafe or empty gradient stop colors, per the contract documented
+ * on `PieChartGradientColorStopProps`.
+ *
+ * @param {string} [color] - The raw stop color.
+ * @returns {string} The sanitized color, or an empty string when unsafe/empty.
+ * @private
+ */
+function sanitizeGradientColor(color?: string): string {
+    if (!color) { return ''; }
+    const trimmed: string = color.trim();
+    const lower: string = trimmed.toLowerCase();
+    if (!trimmed || lower.startsWith('javascript:') || lower.startsWith('data:') || lower.startsWith('url(')) {
+        return '';
+    }
+
+    const isHexColor: boolean = /^#([0-9a-f]{3,4}|[0-9a-f]{6,8})$/i.test(trimmed);
+    const isColorFunction: boolean = /^(rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch|color)\s*\(/i.test(trimmed);
+    const isNamedColor: boolean = /^[a-z][a-z-]*$/i.test(trimmed);
+
+    if (!isHexColor && !isColorFunction && !isNamedColor) {
+        return '';
+    }
+    return trimmed;
+}
+
+/**
+ * Coerces and clamps a gradient stop offset to the `0..100` percentage
+ * range. Non-finite values normalize to `0`.
+ *
+ * @param {number | string} [offset] - The raw stop offset.
+ * @returns {number} The clamped offset.
+ * @private
+ */
+function clampGradientOffset(offset?: number | string): number {
+    let value: number;
+    if (typeof offset === 'number') {
+        value = offset;
+    } else if (typeof offset === 'string') {
+        value = parseFloat(offset.replace('%', '').trim());
+    } else {
+        value = 0;
+    }
+    if (!isFinite(value)) { value = 0; }
+    return Math.max(0, Math.min(100, value));
+}
+
+/**
+ * Clamps a numeric gradient stop field to the supplied range, falling back
+ * to `fallback` when the value is missing or non-finite.
+ *
+ * @param {number} [value] - The raw numeric value.
+ * @param {number} min - The inclusive lower bound.
+ * @param {number} max - The inclusive upper bound.
+ * @param {number} fallback - The value to use when `value` is missing or invalid.
+ * @returns {number} The clamped value.
+ * @private
+ */
+function clampToRange(value: number | undefined, min: number, max: number, fallback: number): number {
+    if (typeof value !== 'number' || !isFinite(value)) { return fallback; }
+    return Math.max(min, Math.min(max, value));
 }
 
 /**

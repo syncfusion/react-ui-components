@@ -75,7 +75,7 @@ const ContentPanelBase: <T>(props: Partial<IContentPanelBase> & RefAttributes<Co
             const { panelAttributes, scrollContentAttributes, virtualRowScrollContentAttributes, virtualColumnScrollContentAttributes } =
                 props;
             const { id, height, rowHeight, detailRowHeight, isMasterDetail, getRowHeight, scrollModule, groupSettings, dragAndDropSettings,
-                pinningSettings, headerPanelRef, getVisibleColumns, getPrimaryKeyFieldNames } = useGridComputedProvider<T>();
+                pinningSettings, headerPanelRef, getVisibleColumns, getPrimaryKeyFieldNames, enableRtl } = useGridComputedProvider<T>();
             const { currentViewData, offsetY, offsetX, totalVirtualColumnWidth, totalRecordsCount, virtualSettings, scrollMode,
                 expansionState, expandedGroupCountRef, editModule, pinningModule, reorderModule, leftPinnedColumns,
                 uidOrderMap } = useGridMutableProvider<T>();
@@ -536,11 +536,12 @@ const ContentPanelBase: <T>(props: Partial<IContentPanelBase> & RefAttributes<Co
                 const pinnedTopHeight: number = pinnedTopTableRef.current?.totalRenderedRowHeight?.current ??
                     pinnedTopContainerRef.current?.clientHeight ?? 0;
                 const translateY: number = (offsetY || 0) + pinnedTopHeight;
-
+                const pinnedOffset: number = enableRtl && (scrollModule?.leftPinnedWidth ?? 0) > 0 ? 0 : (scrollModule?.leftPinnedWidth
+                ?? 0);
                 return {
                     position: 'absolute', // required inline element styles for responsive UI state update
                     maxHeight: formatUnit(height),
-                    transform: `translate3d(${(offsetX || 0) - (scrollModule?.leftPinnedWidth ?? 0)}px, ${translateY}px, 0) translateZ(0)`,
+                    transform: `translate3d(${(offsetX || 0) - pinnedOffset}px, ${translateY}px, 0) translateZ(0)`,
                     ...(virtualSettings.enableColumn && totalVirtualColumnWidth > contentScrollRef.current?.getBoundingClientRect().width &&
                         totalVirtualColumnWidth > columnClientWidth ? { width: columnClientWidth } : {})
                 };

@@ -1,6 +1,6 @@
 import { useLayoutEffect, JSX, useEffect, useState } from 'react';
 import { ChartStackLabelsProps, ChartBorderProps, ChartLocationProps } from '../base/interfaces';
-import { useLayout } from '../layout/LayoutContext';
+import { useLayout, useAnimationProgress, useChartIdGetter } from '../layout/LayoutContext';
 import { measureText } from '../utils/helper';
 import { colorNameToHex, convertHexToColor, DataLabelRendererResults } from './SeriesRenderer/DataLabelRender';
 import { useSeriesRenderVersion } from '../hooks/useClipRect';
@@ -47,7 +47,8 @@ interface ShapeRectConfig {
  * @returns {JSX.Element | null} The rendered stack labels SVG elements or null if labels are not visible or applicable
  */
 export const ChartStackLabelsRenderer: React.FC<ChartStackLabelsProps> = (props: ChartStackLabelsProps): JSX.Element | null => {
-    const { layoutRef, reportMeasured, phase, animationProgress } = useLayout();
+    const { layoutRef, reportMeasured, phase } = useLayout();
+    const animationProgress: number = useAnimationProgress();
 
     const [labelOpacity, setLabelOpacity] = useState<number>(0);
 
@@ -62,7 +63,8 @@ export const ChartStackLabelsRenderer: React.FC<ChartStackLabelsProps> = (props:
         }
     }, [phase, layoutRef]);
 
-    const legendClickedInfo: { version: number; id: string } = useSeriesRenderVersion();
+    const getChartId: () => string | undefined = useChartIdGetter();
+    const legendClickedInfo: { version: number; id: string } = useSeriesRenderVersion(getChartId);
     // Update stack labels when dependencies change
     useEffect(() => {
         if (phase !== 'measuring' && ((legendClickedInfo && legendClickedInfo.id === (layoutRef.current.chart as Chart)?.element.id))) {

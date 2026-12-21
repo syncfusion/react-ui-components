@@ -1,9 +1,10 @@
 import { HorizontalAlignment } from '@syncfusion/react-base';
-import { PieChartBorderProps, PieChartFontProps, PieChartLocationProps, PieChartSizeProps } from '../base/interfaces';
+import { PieChartBorderProps, PieChartFontProps, PieChartLocationProps, PieChartSizeProps, ResolvePointDisplayFillOptions } from '../base/interfaces';
 import { TextOverflow, TitlePosition } from '../../common';
-import { LegendOptions, PathOptions, Rect, RectOption } from '../base/internal-interfaces';
+import { LegendOptions, PathOptions, Rect, RectOption, Points, SeriesProperties } from '../base/internal-interfaces';
 import { Index, useTextTrim } from '../renderer/series-renderer/series-helper';
 import { PieLegendShape } from '../base/enum';
+import { measureTextWithCache } from '../../common/text-measure-cache';
 
 /**
  * Calculates the maximum size (width and height) of an array of text strings when rotated at a given angle.
@@ -82,32 +83,35 @@ export function isBreakLabel(label: string): boolean {
  * @private
  */
 export function measureText(text: string, font: PieChartFontProps, themeFontStyle: PieChartFontProps): PieChartSizeProps {
-    const svg: SVGSVGElement = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    const textEl: SVGTextElement = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-    textEl.textContent = text;
-
     const fontStyle: string = font.fontStyle || themeFontStyle.fontStyle as string;
     const fontWeight: string = font.fontWeight || themeFontStyle.fontWeight as string;
     const fontSize: string = font.fontSize || themeFontStyle.fontSize as string;
     const fontFamily: string = font.fontFamily || themeFontStyle.fontFamily as string;
 
-    textEl.style.fontStyle = fontStyle;
-    textEl.style.fontWeight = fontWeight;
-    textEl.style.fontSize = fontSize;
-    textEl.style.fontFamily = fontFamily;
+    // Reuses the size measured earlier within an animation frame cache (see `runWithTextMeasureCache`).
+    return measureTextWithCache(text, fontStyle, fontWeight, fontSize, fontFamily, (): PieChartSizeProps => {
+        const svg: SVGSVGElement = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        const textEl: SVGTextElement = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        textEl.textContent = text;
 
-    svg.appendChild(textEl);
-    svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    svg.setAttribute('width', '0');
-    svg.setAttribute('height', '0');
-    svg.style.position = 'absolute';
-    svg.style.visibility = 'hidden';
-    svg.style.pointerEvents = 'none';
+        textEl.style.fontStyle = fontStyle;
+        textEl.style.fontWeight = fontWeight;
+        textEl.style.fontSize = fontSize;
+        textEl.style.fontFamily = fontFamily;
 
-    document.body.appendChild(svg);
-    const bbox: DOMRect = textEl.getBoundingClientRect();
-    document.body.removeChild(svg);
-    return { width: bbox.width, height: bbox.height };
+        svg.appendChild(textEl);
+        svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        svg.setAttribute('width', '0');
+        svg.setAttribute('height', '0');
+        svg.style.position = 'absolute';
+        svg.style.visibility = 'hidden';
+        svg.style.pointerEvents = 'none';
+
+        document.body.appendChild(svg);
+        const bbox: DOMRect = textEl.getBoundingClientRect();
+        document.body.removeChild(svg);
+        return { width: bbox.width, height: bbox.height };
+    });
 }
 
 /**
@@ -594,23 +598,76 @@ export function adjustCornerRadius(startAngle: number, endAngle: number, radius:
  * @private
  */
 export function indexFinder(id: string, isPoint: boolean = false): number | Index {
-    let ids: string[] = ['NaN', 'NaN'];
-
-    if (id.indexOf('_Point_') > -1) {
-        ids = id.split('_Series_')[1].split('_Point_');
-    }
-    else if (id.indexOf('_shape_') > -1 && (!isPoint || (isPoint && id.indexOf('_legend_') === -1))) {
-        ids = id.split('_shape_');
-        ids[0] = '0';
-    } else if (id.indexOf('_text_') > -1 && (!isPoint || (isPoint && id.indexOf('_legend_') === -1))) {
-        ids = id.split('_text_');
-        ids[0] = '0';
-    }
-    else if (id.indexOf('_datalabel_') > -1) {
-        ids = id.split('_datalabel_')[1].split('_g_');
-        ids[0] = ids[0].replace('Series_', '');
+    let seriesIndex: number = NaN;
+    let pointIndex: number = NaN;
+    const pointMatch: RegExpMatchArray | null = id.match(/_Series_(\d+)_Point_(\d+)/);
+    const dataLabelMatch: RegExpMatchArray | null = id.match(
+        /_datalabel_Series_(\d+)_(?:g|text|shape|connector)_(\d+)/
+    );
+    if (pointMatch) {
+        seriesIndex = parseInt(pointMatch[1], 10);
+        pointIndex = parseInt(pointMatch[2], 10);
+    } else if (dataLabelMatch) {
+        seriesIndex = parseInt(dataLabelMatch[1], 10);
+        pointIndex = parseInt(dataLabelMatch[2], 10);
+    } else if (id.indexOf('_shape_') > -1 && (!isPoint || id.indexOf('_legend_') === -1)) {
+        seriesIndex = 0;
+        pointIndex = parseInt(id.split('_shape_')[1], 10);
+    } else if (id.indexOf('_text_') > -1 && (!isPoint || id.indexOf('_legend_') === -1)) {
+        seriesIndex = 0;
+        pointIndex = parseInt(id.split('_text_')[1], 10);
     }
     return isPoint
-        ? { series: parseInt(ids[0], 10), point: parseInt(ids[1], 10) }
-        : parseInt(ids[1], 10);
+        ? { series: seriesIndex, point: pointIndex }
+        : pointIndex;
 }
+
+
+/**
+ * Resolves the visual fill a chart decoration (legend swatch, tooltip
+ * marker, etc.) should use to mirror a slice.
+ *
+ * The priority order is intentionally identical to the slice renderer
+ * (`resolveBasePointFill` in `ChartSeriesRenderer.tsx`) so legend and
+ * tooltip symbols always agree with the slice they describe:
+ *
+ *   1. `point.gradientFill`           — per-slice gradient URL
+ *   2. `series.gradientFill`          — series-wide gradient URL
+ *   3. `url(#<patternId>)`             — pattern overlay (only when `applyPattern` is set and a `patternId` is supplied)
+ *   4. `point.color`                  — resolved solid color
+ *   5. `options.fallback`             — caller-supplied fallback
+ *
+ * When none of the above are set, an empty string is returned. Existing
+ * callers that only ever relied on `point.color` continue to receive the
+ * same value (the new branches are unreachable when no gradient is set),
+ * which keeps the change strictly additive.
+ *
+ * @param {SeriesProperties | null | undefined} series - The owning series, or `null`/`undefined`.
+ * @param {Points | null | undefined} point - The data point, or `null`/`undefined`.
+ * @param {ResolvePointDisplayFillOptions} [options] - Optional overrides.
+ * @returns {string} The fill value to apply, or an empty string.
+ * @private
+ */
+export function resolvePointDisplayFill(
+    series: SeriesProperties | null | undefined,
+    point: Points | null | undefined,
+    options?: ResolvePointDisplayFillOptions
+): string {
+    if (!series || !point) {
+        return (options && options.fallback !== undefined) ? options.fallback : '';
+    }
+    if (point.gradientFill) {
+        return point.gradientFill;
+    }
+    if (series.gradientFill) {
+        return series.gradientFill;
+    }
+    if (options && options.applyPattern && options.patternId) {
+        return `url(#${options.patternId})`;
+    }
+    if (point.color) {
+        return point.color;
+    }
+    return (options && options.fallback !== undefined) ? options.fallback : '';
+}
+

@@ -1,5 +1,13 @@
 # Changelog
 
+## 35.2.16 (2026-12-01)
+
+### Svg Tooltip
+
+#### Features
+
+- **Split Tooltip:** Enables splitting a shared tooltip into individual tooltips for each series at the same data point, improving readability for charts with multiple series. It provides per-series markers and formatted content, with automatic placement, overlap prevention, and connectors to keep tooltips clear of overlapping data points.
+
 ## 32.1.19 (2025-12-16)
 
 ### Svg Tooltip

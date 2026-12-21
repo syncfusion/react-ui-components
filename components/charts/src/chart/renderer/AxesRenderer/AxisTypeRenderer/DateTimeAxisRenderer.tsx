@@ -7,7 +7,7 @@ import { firstToLowerCase, isZoomSet, setRange, withIn } from '../../../utils/he
 import { ChartRangePadding, IntervalType } from '../../../base/enum';
 import { extend, isNullOrUndefined } from '@syncfusion/react-base';
 import { calculateVisibleRangeOnZooming, getMaxLabelWidth } from './AxisUtils';
-import { AxisModel, Chart, ChartIndicatorSettings, ChartSizeProps, Points, SeriesProperties, VisibleRangeProps } from '../../../chart-area/chart-interfaces';
+import { AxisModel, Chart, ChartIndicatorSettings, ChartSizeProps, LazyLoadRange, Points, SeriesProperties, VisibleRangeProps } from '../../../chart-area/chart-interfaces';
 
 /**
  * Calculates the range and interval for a DateTime axis within a chart.
@@ -478,15 +478,21 @@ export function calculateDateTimeNiceInterval(axis: AxisModel, size: ChartSizePr
  * @returns {void}
  */
 function calculateVisibleRange(axis: AxisModel, size: ChartSizeProps): void {
-
+    const lazyRange: LazyLoadRange | undefined = axis.isLazyLoad
+        ? axis.lazyLoadScrollbarState?.currentRange : undefined;
+    const minimum: number = lazyRange?.minimum ?? axis.actualRange.minimum;
+    const maximum: number = lazyRange?.maximum ?? axis.actualRange.maximum;
+    const delta: number = maximum - minimum;
     axis.visibleRange = {
-        minimum: axis.actualRange.minimum,
-        maximum: axis.actualRange.maximum,
-        interval: axis.actualRange.interval,
-        delta: axis.actualRange.delta
+        minimum,
+        maximum,
+        interval: lazyRange && delta > 0
+            ? calculateDateTimeNiceInterval(axis, size, minimum, maximum)
+            : axis.actualRange.interval,
+        delta
     };
     //const isLazyLoad : boolean = isNullOrUndefined(axis.zoomingScrollBar) ? false : axis.zoomingScrollBar.isLazyLoad;
-    if (isZoomSet(axis)) {
+    if (!axis.isLazyLoad && isZoomSet(axis)) {
         calculateVisibleRangeOnZooming(axis);
         axis.visibleRange.interval = calculateDateTimeNiceInterval(axis, size, axis.visibleRange.minimum, axis.visibleRange.maximum);
         try {
@@ -713,7 +719,7 @@ function getHour(minimum: Date, maximum: Date, rangePadding: ChartRangePadding, 
  * @returns {string} - The skeleton for the DateTime axis.
  * @private
  */
-function getSkeleton(axis: AxisModel): string {
+export function getSkeleton(axis: AxisModel): string {
     let skeleton: string;
     const intervalType: IntervalType = axis.actualIntervalType as IntervalType;
     if (axis.skeleton) {

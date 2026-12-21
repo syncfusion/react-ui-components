@@ -110,7 +110,7 @@ export const useMenu: (args: UseMenuArgs) => UseMenuReturn = (args: UseMenuArgs)
             element.focus();
         });
         return (): void => { window.cancelAnimationFrame(rafHandle); };
-    }, [pathStates]);
+    }, [pathStates.focusedItems]);
 
     useEffect(() => {
         return () => {

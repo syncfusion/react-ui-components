@@ -9,6 +9,25 @@ import { TabValue } from '../types';
 /**
  * Specifies the props for the `<TabList>` sub-component.
  *
+ * ```tsx
+ * import { Tabs, TabList, Tab, TabPanels, TabPanel } from '@syncfusion/react-navigations';
+ *
+ * export default function App() {
+ *   return (
+ *     <Tabs defaultValue="overview">
+ *       <TabList>
+ *         <Tab value="overview">Overview</Tab>
+ *         <Tab value="specs">Specs</Tab>
+ *       </TabList>
+ *       <TabPanels>
+ *         <TabPanel value="overview">Overview content</TabPanel>
+ *         <TabPanel value="specs">Specs content</TabPanel>
+ *       </TabPanels>
+ *     </Tabs>
+ *   );
+ * }
+ * ```
+ *
  * @public
  */
 export interface TabListProps {
@@ -116,7 +135,7 @@ export const TabList: (props: TabListComponentProps) => ReactNode = (props: TabL
             return;
         }
         ctx.setPopupOpen(false);
-    }, [ctx]);
+    }, [ctx.setPopupOpen]);
 
     useEffect(() => {
         if (!ctx.popupOpen) {
@@ -142,6 +161,27 @@ export const TabList: (props: TabListComponentProps) => ReactNode = (props: TabL
 
     const listDOMProps: HTMLAttributes<HTMLDivElement> & RefAttributes<HTMLDivElement> = ctx.getTabListProps({ id });
 
+    const OVERFLOW_POPUP_CLASS_NAMES: string = [
+        TABS_CLASSES.POPUP_ITEMS,
+        TABS_CLASSES.DISPLAY_FLEX,
+        TABS_CLASSES.POS_ABSOLUTE
+    ].join(' ');
+
+    const OVERFLOW_WRAPPER_CLASS_NAMES: string = [
+        TABS_CLASSES.OVERFLOW_WRAPPER
+    ].join(' ');
+
+    const OVERFLOW_ITEM_CLASS_NAMES: string = [
+        TABS_CLASSES.OVERFLOW_ITEM,
+        TABS_CLASSES.CURSOR_POINTER
+    ].join(' ');
+
+    const OVERFLOW_ITEM_ACTIVE_CLASS_NAMES: string = [
+        TABS_CLASSES.OVERFLOW_ITEM,
+        TABS_CLASSES.CURSOR_POINTER,
+        TABS_CLASSES.OVERFLOW_ITEM_ACTIVE
+    ].join(' ');
+
     const overflowTriggerClassName: string = useMemo((): string => (
         [
             TABS_CLASSES.OVERFLOW_TRIGGER,
@@ -151,36 +191,56 @@ export const TabList: (props: TabListComponentProps) => ReactNode = (props: TabL
         ].filter(Boolean).join(' ')
     ), [ctx.popupOpen]);
 
-    const overflowPopupClassName: string = useMemo((): string => (
-        [
-            TABS_CLASSES.POPUP_ITEMS,
-            TABS_CLASSES.DISPLAY_FLEX,
-            TABS_CLASSES.POS_ABSOLUTE
-        ].join(' ')
-    ), []);
+    const overflowTriggerIcon: ReactNode = useMemo((): ReactNode => (
+        ctx.popupOpen ? <ChevronUpIcon /> : <ChevronDownIcon />
+    ), [ctx.popupOpen]);
 
-    const overflowItemClassName: string = useMemo((): string => (
-        [
-            TABS_CLASSES.OVERFLOW_ITEM,
-            TABS_CLASSES.CURSOR_POINTER
-        ].join(' ')
-    ), []);
+    const renderOverflowItems: () => ReactNode = useCallback((): ReactNode => {
+        const overflowIds: readonly TabValue[] = overflow.overflowTabIds;
+        const byValue: Map<TabValue, TabChildMeta> = new Map(
+            tabChildren.map((meta: TabChildMeta) => [meta.value, meta])
+        );
+        return overflowIds.map((value: TabValue): ReactNode => {
+            const meta: TabChildMeta | undefined = byValue.get(value);
+            const label: string = meta ? extractLabel(meta.element) : String(value);
+            const isActive: boolean = ctx.isItemActive(value);
+            const itemProps: Omit<HTMLAttributes<HTMLButtonElement>, 'color'> & { type: 'button' } =
+                ctx.getOverflowItemProps(value);
 
-    const overflowItemActiveClassName: string = useMemo((): string => (
-        [
-            TABS_CLASSES.OVERFLOW_ITEM,
-            TABS_CLASSES.CURSOR_POINTER,
-            TABS_CLASSES.OVERFLOW_ITEM_ACTIVE
-        ].filter(Boolean).join(' ')
-    ), []);
+            return (
+                <button
+                    key={String(value)}
+                    {...itemProps}
+                    className={isActive ? OVERFLOW_ITEM_ACTIVE_CLASS_NAMES : OVERFLOW_ITEM_CLASS_NAMES}
+                >
+                    {label}
+                </button>
+            );
+        });
+    }, [overflow.overflowTabIds, tabChildren, ctx.isItemActive, ctx.getOverflowItemProps]);
 
     let wrappedChildren: ReactNode = children;
+    if (ctx.draggable && order.length > 0 && tabChildren.length > 0) {
+        const currentChildrenKeys: TabValue[] = tabChildren.map((c: TabChildMeta) => c.value);
+        const needsReorder: boolean = currentChildrenKeys.some((k: TabValue, i: number): boolean => k !== order[i as number]);
+        if (needsReorder) {
+            const childMap: Map<TabValue, ReactNode> = new Map<TabValue, ReactNode>();
+            tabChildren.forEach((meta: TabChildMeta) => childMap.set(meta.value, meta.element));
+
+            const reordered: ReactNode[] = order
+                .map((val: TabValue) => childMap.get(val))
+                .filter((node: ReactNode | undefined): node is ReactNode => node !== undefined);
+
+            if (reordered.length === tabChildren.length) {
+                wrappedChildren = reordered;
+            }
+        }
+    }
     let overflowTrigger: ReactNode = null;
     let overflowPopup: ReactNode = null;
 
     if (ctx.overflowMode === 'Popup') {
         const visibleIds: readonly TabValue[] = overflow.visibleTabIds;
-        const overflowIds: readonly TabValue[] = overflow.overflowTabIds;
 
         if (visibleIds.length > 0) {
             wrappedChildren = tabChildren
@@ -197,35 +257,18 @@ export const TabList: (props: TabListComponentProps) => ReactNode = (props: TabL
                     aria-label="More tabs"
                     className={overflowTriggerClassName}
                 >
-                    {ctx.popupOpen ? <ChevronUpIcon /> : <ChevronDownIcon />}
+                    {overflowTriggerIcon}
                 </button>
             );
 
-            const byValue: Map<TabValue, TabChildMeta> = new Map(tabChildren.map((meta: TabChildMeta) => [meta.value, meta]));
             if (ctx.popupOpen) {
                 overflowPopup = (
                     <div
                         ref={popupRef}
                         {...ctx.getOverflowPopupProps()}
-                        className={overflowPopupClassName}
+                        className={OVERFLOW_POPUP_CLASS_NAMES}
                     >
-                        {overflowIds.map((value: TabValue): ReactNode => {
-                            const meta: TabChildMeta | undefined = byValue.get(value);
-                            const label: string = meta ? extractLabel(meta.element) : String(value);
-                            const isActive: boolean = ctx.isItemActive(value);
-                            const itemProps: Omit<HTMLAttributes<HTMLButtonElement>, 'color'> & { type: 'button' } =
-                                ctx.getOverflowItemProps(value);
-
-                            return (
-                                <button
-                                    key={String(value)}
-                                    {...itemProps}
-                                    className={isActive ? overflowItemActiveClassName : overflowItemClassName}
-                                >
-                                    {label}
-                                </button>
-                            );
-                        })}
+                        {renderOverflowItems()}
                     </div>
                 );
             }
@@ -240,7 +283,12 @@ export const TabList: (props: TabListComponentProps) => ReactNode = (props: TabL
             {...listDOMProps}
         >
             {wrappedChildren}
-            {overflowTrigger}
+            {overflowTrigger || overflowPopup ? (
+                <div className={OVERFLOW_WRAPPER_CLASS_NAMES}>
+                    {overflowTrigger}
+                    {overflowPopup}
+                </div>
+            ) : null}
         </div>
     );
 
@@ -256,7 +304,6 @@ export const TabList: (props: TabListComponentProps) => ReactNode = (props: TabL
     return (
         <>
             {tablistElement}
-            {overflowPopup}
         </>
     );
 };

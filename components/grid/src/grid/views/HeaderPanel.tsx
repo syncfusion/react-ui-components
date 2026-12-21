@@ -43,7 +43,8 @@ const HeaderPanelBase: ForwardRefExoticComponent<Partial<IHeaderPanelBase> & Ref
         (props: Partial<IHeaderPanelBase>, ref: RefObject<HeaderPanelRef>) => {
             const { panelAttributes, scrollContentAttributes } = props;
             const { filterSettings, gridLines, groupSettings, enableHtmlSanitizer, isStackedHeader,
-                getColumnByUid, resizeSettings, element, scrollModule, getVisibleColumns } = useGridComputedProvider();
+                getColumnByUid, resizeSettings, element, scrollModule, getVisibleColumns, enableRtl,
+                enableCellTextSelection } = useGridComputedProvider();
             const { offsetX, totalVirtualColumnWidth, virtualSettings, groupModule, reorderModule, leftPinnedColumns,
                 uidOrderMap } = useGridMutableProvider();
 
@@ -75,9 +76,10 @@ const HeaderPanelBase: ForwardRefExoticComponent<Partial<IHeaderPanelBase> & Ref
             const headerTableFilter: string = filterSettings?.enabled && gridLines === 'Default' ? 'sf-filter-bar-table' : '';
             const resizeTable: string = resizeSettings?.enabled ? 'sf-grid-resize-table' : '';
             const headerRightBorder: string = !filterSettings?.enabled || (filterSettings.enabled && (gridLines === 'Vertical' || gridLines === 'None'))  ? ' sf-grid-header-border' : '';
+            const pinnedOffset: number = enableRtl && (scrollModule?.leftPinnedWidth ?? 0) > 0 ? 0 : (scrollModule?.leftPinnedWidth ?? 0);
             const virtualWrapperStyle: CSSProperties = useMemo(() => {
                 return {
-                    transform: `translate3d(${(offsetX || 0) - (scrollModule?.leftPinnedWidth ?? 0)}px, 0px, 0) translateZ(0)`,
+                    transform: `translate3d(${(offsetX || 0) - pinnedOffset}px, 0px, 0) translateZ(0)`,
                     // resizeSettings Auto based currently handled, columns occupied whitespaces, each columns render beyond configured widths.
                     ...(virtualSettings.enableColumn && totalVirtualColumnWidth > headerScrollRef.current?.getBoundingClientRect().width &&
                         totalVirtualColumnWidth > columnClientWidth ? { width: columnClientWidth } : {}),
@@ -196,12 +198,14 @@ const HeaderPanelBase: ForwardRefExoticComponent<Partial<IHeaderPanelBase> & Ref
             useDraggable(headerPanelRef, {
                 dragTarget: isGroupDropAreaEnabled || isColumnReorderEnabled ? '.sf-grid-header-cell' : undefined,
                 distance: isGroupDropAreaEnabled || isColumnReorderEnabled ? 5 : undefined,
+                abort: isGroupDropAreaEnabled || isColumnReorderEnabled ? '.sf-resize-handler' : undefined,
                 helper: isGroupDropAreaEnabled || isColumnReorderEnabled ? helper : undefined,
                 clone: isGroupDropAreaEnabled || isColumnReorderEnabled ? true : undefined,
                 onDrag: isGroupDropAreaEnabled || isColumnReorderEnabled ? drag : undefined,
                 onDragStop: isGroupDropAreaEnabled || isColumnReorderEnabled ? handleDragStop : undefined,
                 isReplaceDragEle: isGroupDropAreaEnabled || isColumnReorderEnabled ? true : undefined,
                 dragArea: headerScrollRef.current,
+                isPreventSelect: !enableCellTextSelection,
                 enableTailMode: isGroupDropAreaEnabled || isColumnReorderEnabled ? true : undefined,
                 cursorAt: { left: 20, top: 10 }
             });
@@ -267,8 +271,10 @@ const HeaderPanelBase: ForwardRefExoticComponent<Partial<IHeaderPanelBase> & Ref
         const stylesEqual: boolean =
             JSON.stringify(prevStyle) === JSON.stringify(nextStyle) &&
             JSON.stringify(prevScrollStyle) === JSON.stringify(nextScrollStyle);
+        const panelClassEqual: boolean =
+            prevProps.panelAttributes?.className === nextProps.panelAttributes?.className;
 
-        return stylesEqual;
+        return stylesEqual && panelClassEqual;
     });
 
 /**

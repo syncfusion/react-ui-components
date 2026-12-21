@@ -1,6 +1,6 @@
 import * as React from 'react';
-import { useEffect, useRef } from 'react';
-import { FormulaReferenceHighlight, FormulaModuleResult, ParsedFormulaReference } from '../../types/formula.interfaces';
+import { useEffect, useRef, useState } from 'react';
+import { FormulaErrorCode, FormulaReferenceHighlight, FormulaModuleResult, ParsedFormulaReference } from '../../types/formula.interfaces';
 import { ColumnProps } from '../../types/column.interfaces';
 import { useGridComputedProvider, useGridMutableProvider } from '../../contexts/GridProviders';
 
@@ -9,8 +9,11 @@ interface FormulaEditorProps {
     columns: ColumnProps[];
     formulaModule: FormulaModuleResult;
     rowIndex: number;
+    rowKey?: string | number;
+    field: string;
     onChange: (value: string) => void;
     onBlur: (value: string) => void;
+    onFormulaErrorChange?: (hasError: boolean) => void;
 }
 
 interface FormulaSelection {
@@ -25,14 +28,18 @@ interface FormulaSelection {
  * @returns {React.ReactElement} Formula editor contenteditable element.
  */
 export const FormulaEditor: React.FC<FormulaEditorProps> = (props: FormulaEditorProps): React.ReactElement => {
-    const { value, columns, formulaModule, rowIndex, onChange, onBlur }: FormulaEditorProps = props;
+    const { value, columns, formulaModule, rowIndex, rowKey, field, onChange, onBlur, onFormulaErrorChange }: FormulaEditorProps = props;
     const editorRef: React.MutableRefObject<HTMLSpanElement | null> = useRef<HTMLSpanElement>(null);
     const caretRef: React.MutableRefObject<number> = useRef<number>(value.length);
     const selectionRef: React.MutableRefObject<FormulaSelection> = useRef<FormulaSelection>({ start: value.length, end: value.length });
+    const referenceCellRef: React.MutableRefObject<{ rowIndex: number; columnIndex: number } | null> =
+        useRef<{ rowIndex: number; columnIndex: number } | null>(null);
     const hasRenderedRef: React.MutableRefObject<boolean> = useRef<boolean>(false);
     const hasUserSelectionRef: React.MutableRefObject<boolean> = useRef<boolean>(false);
     const { element } = useGridComputedProvider();
     const { currentViewData } = useGridMutableProvider();
+    const [isFocused, setIsFocused] = useState<boolean>(false);
+    const editorWrapperClassName: string = `sf-input-group sf-control-wrapper sf-field sf-medium sf-control${value !== '' ? ' sf-valid-input' : ''}${isFocused ? ' sf-input-focus' : ''}`;
     const toDisplayFormula: (formula: string) => string = (formula: string): string => formulaModule.toDisplayFormula(formula, rowIndex);
     const toInternalFormula: (formula: string) => string = (formula: string): string => formulaModule.toInternalFormula(formula, rowIndex);
 
@@ -106,7 +113,15 @@ export const FormulaEditor: React.FC<FormulaEditorProps> = (props: FormulaEditor
         if (!editor) {
             return;
         }
+        const wasFocused: boolean = document.activeElement === editor;
         const highlights: FormulaReferenceHighlight[] = formulaModule.extractReferences(formula);
+        if (highlights.length === 0 && editor.textContent === formula && !editor.querySelector('.sf-formula-token')) {
+            if (selection) {
+                selectionRef.current = selection;
+                caretRef.current = selection.end;
+            }
+            return;
+        }
         editor.replaceChildren();
         let lastIndex: number = 0;
         highlights.forEach((highlight: FormulaReferenceHighlight) => {
@@ -126,6 +141,9 @@ export const FormulaEditor: React.FC<FormulaEditorProps> = (props: FormulaEditor
         if (selection) {
             selectionRef.current = selection;
             caretRef.current = selection.end;
+            if (wasFocused) {
+                editor.focus();
+            }
             setSelection(selection.start, selection.end);
         }
     };
@@ -175,11 +193,12 @@ export const FormulaEditor: React.FC<FormulaEditorProps> = (props: FormulaEditor
         }
         hasRenderedRef.current = true;
         updateReferencedCellHighlights(displayFormula);
+        const formulaError: FormulaErrorCode | undefined = formulaModule.previewFormula(rowKey, field, toInternalFormula(displayFormula));
+        onFormulaErrorChange?.(formulaError !== undefined);
         return () => {
             clearReferencedCellHighlights();
-            editorRef.current?.replaceChildren();
         };
-    }, [value, element, formulaModule, rowIndex]);
+    }, [value, element, formulaModule, rowIndex, rowKey, field, onFormulaErrorChange]);
 
     useEffect(() => {
         const gridElement: HTMLElement | null = element ?? null;
@@ -198,6 +217,7 @@ export const FormulaEditor: React.FC<FormulaEditorProps> = (props: FormulaEditor
                 return;
             }
             event.preventDefault();
+            referenceCellRef.current = { rowIndex: clickedRowIndex, columnIndex: colIndex };
             const reference: string = formulaModule.getDisplayReference(column, clickedRowIndex);
             const inserted: { formula: string; caretPosition: number } = formulaModule.insertReference(editorRef.current.textContent,
                                                                                                        reference, getCaret());
@@ -210,32 +230,81 @@ export const FormulaEditor: React.FC<FormulaEditorProps> = (props: FormulaEditor
         return () => gridElement.removeEventListener('mousedown', onGridMouseDown);
     }, [element, columns, currentViewData, formulaModule, onChange]);
 
+    useEffect(() => {
+        const editor: HTMLSpanElement | null = editorRef.current;
+        if (!editor) {
+            return undefined;
+        }
+        const focusFrame: number = requestAnimationFrame(() => {
+            editor.focus();
+            setSelection(editor.textContent?.length ?? 0);
+        });
+        return () => cancelAnimationFrame(focusFrame);
+    }, []);
+
     return (
-        <span
-            ref={editorRef}
-            contentEditable
-            role="textbox"
-            aria-label="Formula editor"
-            data-testid="formula-editor"
-            className="sf-formula-editor sf-input"
-            onInput={(event: React.FormEvent<HTMLSpanElement>) => {
-                const formula: string = event.currentTarget.textContent;
-                const selection: FormulaSelection = getSelection();
-                onChange(toInternalFormula(formula));
-                renderFormula(formula, selection);
-                updateReferencedCellHighlights(formula);
-            }}
-            onBlur={(event: React.FocusEvent<HTMLSpanElement>) => {
-                clearReferencedCellHighlights();
-                onBlur(toInternalFormula(event.currentTarget.textContent));
-            }}
-            onKeyDown={(event: React.KeyboardEvent<HTMLSpanElement>) => {
-                if (event.key === 'Delete') {
-                    event.stopPropagation();
-                }
-            }}
-            onClick={() => getSelection()}
-            suppressContentEditableWarning
-        />
+        <div className={editorWrapperClassName}>
+            <span
+                ref={editorRef}
+                contentEditable
+                role="textbox"
+                aria-label="Formula editor"
+                data-testid="formula-editor"
+                className="sf-formula-editor sf-textbox sf-lib sf-ellipsis sf-input"
+                onFocus={() => setIsFocused(true)}
+                onInput={(event: React.FormEvent<HTMLSpanElement>) => {
+                    const formula: string = event.currentTarget.textContent;
+                    const selection: FormulaSelection = getSelection();
+                    const internalFormula: string = toInternalFormula(formula);
+                    onChange(internalFormula);
+                    const formulaError: FormulaErrorCode | undefined = formulaModule.previewFormula(rowKey, field, internalFormula);
+                    onFormulaErrorChange?.(formulaError !== undefined);
+                    renderFormula(formula, selection);
+                    updateReferencedCellHighlights(formula);
+                }}
+                onBlur={(event: React.FocusEvent<HTMLSpanElement>) => {
+                    const editorCell: Element | null = editorRef.current?.closest('.sf-cell-editing');
+                    const relatedElement: Element | null =
+                        event.relatedTarget instanceof Element ? event.relatedTarget : null;
+                    const relatedGridCell: Element | null = relatedElement?.closest('td[aria-colindex]') ?? null;
+                    const referenceCell: { rowIndex: number; columnIndex: number } | null = referenceCellRef.current;
+                    const relatedRowIndex: number =
+                        Number(relatedGridCell?.parentElement?.getAttribute('aria-rowindex')) - 1;
+                    const relatedColumnIndex: number =
+                        Number(relatedGridCell?.getAttribute('aria-colindex')) - 1;
+                    const isReferenceCellFocus: boolean =
+                        Boolean(relatedGridCell && element?.contains(relatedGridCell) && referenceCell &&
+                            relatedColumnIndex === referenceCell.columnIndex && relatedRowIndex === referenceCell.rowIndex);
+                    referenceCellRef.current = null;
+                    if (editorCell && (relatedElement === editorCell || isReferenceCellFocus)) {
+                        const editor: HTMLSpanElement = event.currentTarget;
+                        const selection: FormulaSelection = selectionRef.current;
+                        queueMicrotask(() => {
+                            if (editor.isConnected) {
+                                editor.focus();
+                                setSelection(selection.start, selection.end);
+                            }
+                        });
+                        return;
+                    }
+                    setIsFocused(false);
+                    clearReferencedCellHighlights();
+                    const formula: string = toInternalFormula(event.currentTarget.textContent);
+                    onBlur(formula);
+                    const formulaError: FormulaErrorCode | undefined = formulaModule.previewFormula(rowKey, field, formula);
+                    onFormulaErrorChange?.(formulaError !== undefined);
+                }}
+                onKeyDown={(event: React.KeyboardEvent<HTMLSpanElement>) => {
+                    referenceCellRef.current = null;
+                    if (event.key === 'Enter') {
+                        event.preventDefault();
+                    } else if (event.key !== 'Escape' && event.key !== 'Tab') {
+                        event.stopPropagation();
+                    }
+                }}
+                onClick={() => getSelection()}
+                suppressContentEditableWarning
+            />
+        </div>
     );
 };

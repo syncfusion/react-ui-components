@@ -52,21 +52,30 @@ const updatePointsAfterRemoval: (index: number, series: SeriesProperties) => voi
  * @param {(progress: number) => void} setAnimationProgress - Function to update animation progress state (0-1)
  * @param {React.MutableRefObject<number>} animationFrameRef - Ref object to store animation frame ID
  * @param {number} startTime - The start time of the animation in milliseconds
+ * @param {Function} [isCancelled] - Returns true when the animation must stop, for example because the chart was
+ * removed. The animation then stops without updating the progress.
  * @returns {void}
  * @private
  */
 
 export const animatePath: (timestamp: number, duration: number, setAnimationProgress: (progress: number) => void,
-    animationFrameRef: React.MutableRefObject<number>, startTime: number) => void = (timestamp: number, duration: number,
-                                                                                     setAnimationProgress: (progress: number) => void,
-                                                                                     animationFrameRef: React.MutableRefObject<number>,
-                                                                                     startTime: number): void => {
+    animationFrameRef: React.MutableRefObject<number>, startTime: number, isCancelled?: () => boolean) => void = (
+    timestamp: number,
+    duration: number,
+    setAnimationProgress: (progress: number) => void,
+    animationFrameRef: React.MutableRefObject<number>,
+    startTime: number,
+    isCancelled?: () => boolean
+): void => {
+    if (isCancelled?.()) {
+        return;
+    }
     const elapsed: number = timestamp - startTime;
     const progress: number = duration === 0 ? 1 : Math.min((elapsed / duration), 1);
     setAnimationProgress(progress);
     if (progress < 1) {
         animationFrameRef.current = requestAnimationFrame((time: DOMHighResTimeStamp) =>
-            animatePath(time, duration, setAnimationProgress, animationFrameRef, startTime)
+            animatePath(time, duration, setAnimationProgress, animationFrameRef, startTime, isCancelled)
         );
     } else {
         cancelAnimationFrame(animationFrameRef.current);
@@ -85,20 +94,24 @@ export const animatePath: (timestamp: number, duration: number, setAnimationProg
  * @param {React.MutableRefObject<number>} animationFrameRef - Reference to the animation frame.
  * @param {number | null} animationFrameRef.current - The current animation frame ID.
  * @param {Function} updateSeries - Function to update the series data after animation.
+ * @param {Function} [isCancelled] - Returns true when the update animation must not run, for example because the
+ * chart was removed.
  * @returns {void} This function does not return a value
  * @private
  */
 export const addPoint: (pointData: DataPoint, duration: number, series: SeriesProperties,
     internalDataUpdateRef: React.MutableRefObject<boolean>,
     setAnimationProgress: (progress: number) => void, animationFrameRef: React.MutableRefObject<number>,
-    updateSeries: (xAxis: boolean, yAxis: boolean, series: SeriesProperties) => void) => void = (
+    updateSeries: (xAxis: boolean, yAxis: boolean, series: SeriesProperties) => void,
+    isCancelled?: () => boolean) => void = (
     pointData: DataPoint,
     duration: number,
     series: SeriesProperties,
     internalDataUpdateRef: React.MutableRefObject<boolean>,
     setAnimationProgress: (progress: number) => void,
     animationFrameRef: React.MutableRefObject<number>,
-    updateSeries: (xAxis: boolean, yAxis: boolean, series: SeriesProperties) => void
+    updateSeries: (xAxis: boolean, yAxis: boolean, series: SeriesProperties) => void,
+    isCancelled?: () => boolean
 ): void => {
     if (!Array.isArray(series.dataSource)) {
         return;
@@ -113,8 +126,11 @@ export const addPoint: (pointData: DataPoint, duration: number, series: SeriesPr
 
     series.chart.axisRender();
     requestAnimationFrame((startTime: number) => {
+        if (isCancelled?.()) {
+            return;
+        }
         updateSeries(true, false, series);
-        animatePath(startTime, duration, setAnimationProgress, animationFrameRef, startTime);
+        animatePath(startTime, duration, setAnimationProgress, animationFrameRef, startTime, isCancelled);
     });
 };
 
@@ -129,6 +145,8 @@ export const addPoint: (pointData: DataPoint, duration: number, series: SeriesPr
  * @param {React.MutableRefObject<number>} animationFrameRef - Reference to the animation frame.
  * @param {number|null} animationFrameRef.current - The current animation frame ID.
  * @param {Function} updateSeries - Function to update the series.
+ * @param {Function} [isCancelled] - Returns true when the update animation must not run, for example because the
+ * chart was removed.
  * @returns {void} - This function doesn't return a value.
  * @private
  */
@@ -136,14 +154,16 @@ export const removePoint: (index: number, duration: number, series: SeriesProper
     internalDataUpdateRef: React.MutableRefObject<boolean>,
     setAnimationProgress: (progress: number) => void,
     animationFrameRef: React.MutableRefObject<number>,
-    updateSeries: (xAxis: boolean, yAxis: boolean, series: SeriesProperties) => void) => void = (
+    updateSeries: (xAxis: boolean, yAxis: boolean, series: SeriesProperties) => void,
+    isCancelled?: () => boolean) => void = (
     index: number,
     duration: number,
     series: SeriesProperties,
     internalDataUpdateRef: React.MutableRefObject<boolean>,
     setAnimationProgress: (progress: number) => void,
     animationFrameRef: React.MutableRefObject<number>,
-    updateSeries: (xAxis: boolean, yAxis: boolean, series: SeriesProperties) => void
+    updateSeries: (xAxis: boolean, yAxis: boolean, series: SeriesProperties) => void,
+    isCancelled?: () => boolean
 ): void => {
     const dataSource: Object[] = extend([], series.dataSource as Object, void 0, true) as Object[];
     void (dataSource.length > 0 && index >= 0 && index < dataSource.length && (() => {
@@ -168,8 +188,11 @@ export const removePoint: (index: number, duration: number, series: SeriesProper
 
     series.chart.axisRender();
     requestAnimationFrame((startTime: number) => {
+        if (isCancelled?.()) {
+            return;
+        }
         updateSeries(true, false, series);
-        animatePath(startTime, duration, setAnimationProgress, animationFrameRef, startTime);
+        animatePath(startTime, duration, setAnimationProgress, animationFrameRef, startTime, isCancelled);
     });
 };
 
@@ -185,6 +208,8 @@ export const removePoint: (index: number, duration: number, series: SeriesProper
  * @param {React.MutableRefObject<number>} animationFrameRef - Reference to the animation frame.
  * @param {number|null} animationFrameRef.current - The current animation frame ID.
  * @param {Function} updateSeries - Function to update the series.
+ * @param {Function} [isCancelled] - Returns true when the update animation must not run, for example because the
+ * chart was removed.
  * @returns {void} - This function doesn't return a value.
  * @private
  */
@@ -192,14 +217,16 @@ export const setData: (data: Object[], duration: number,
     series: SeriesProperties, internalDataUpdateRef: React.MutableRefObject<boolean>,
     setAnimationProgress: (progress: number) => void,
     animationFrameRef: React.MutableRefObject<number>,
-    updateSeries: (xAxis: boolean, yAxis: boolean, series: SeriesProperties) => void) => void = (
+    updateSeries: (xAxis: boolean, yAxis: boolean, series: SeriesProperties) => void,
+    isCancelled?: () => boolean) => void = (
     data: Object[],
     duration: number,
     series: SeriesProperties,
     internalDataUpdateRef: React.MutableRefObject<boolean>,
     setAnimationProgress: (progress: number) => void,
     animationFrameRef: React.MutableRefObject<number>,
-    updateSeries: (xAxis: boolean, yAxis: boolean, series: SeriesProperties) => void
+    updateSeries: (xAxis: boolean, yAxis: boolean, series: SeriesProperties) => void,
+    isCancelled?: () => boolean
 ): void => {
     void(internalDataUpdateRef && (internalDataUpdateRef.current = true));
 
@@ -250,8 +277,11 @@ export const setData: (data: Object[], duration: number,
         !samePoints
             ? (series.dataSource = data)
             : requestAnimationFrame((startTime: number) => {
+                if (isCancelled?.()) {
+                    return;
+                }
                 updateSeries(false, true, series);
-                animatePath(startTime, duration, setAnimationProgress, animationFrameRef, startTime);
+                animatePath(startTime, duration, setAnimationProgress, animationFrameRef, startTime, isCancelled);
             })
     );
 };

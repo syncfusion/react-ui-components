@@ -206,7 +206,7 @@ export const MenuItem: FC<MenuItemProps> = memo((props: MenuItemProps) => {
 
     const handleMouseEnter: (e: MouseEvent<HTMLLIElement>) => void =
         useCallback((e: MouseEvent<HTMLLIElement>): void => {
-            const allowFocusOnHover: boolean = !(!embedded && itemOnClick === true);
+            const allowFocusOnHover: boolean = itemOnClick !== true;
             setPathStates((prev: FocusHoverState): FocusHoverState => ({
                 focusedItems: allowFocusOnHover ? myPath : (prev.focusedItems ?? null), hoveredItems: myPath
             }));
@@ -219,13 +219,13 @@ export const MenuItem: FC<MenuItemProps> = memo((props: MenuItemProps) => {
                 }
                 return;
             }
-            if (!isDeviceMode && !itemOnClick && !disabled) {
+            if (!isDeviceMode && allowFocusOnHover && !disabled) {
                 const alreadyOpen: boolean = openSubmenus.some((s: SubmenuType) => s.parentIndex.join('-') === myPath.join('-'));
                 if (alreadyOpen) { return; }
                 submenuRefs.current?.clear();
                 openSubmenu?.(myPath, e.currentTarget, e.nativeEvent);
             }
-        }, [setPathStates, openSubmenus, embedded,
+        }, [setPathStates, openSubmenus,
             setOpenSubmenus, itemOnClick, openSubmenu, isDeviceMode, myPath, disabled, hasSubmenu, handleBackNavigation, submenuRefs]);
 
     const childContextValue: MenuContextValue | undefined = useMemo(() => {

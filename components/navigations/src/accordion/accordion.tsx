@@ -55,6 +55,7 @@ export const Accordion: ForwardRefExoticComponent<AccordionComponentProps & RefA
             multiple = false,
             openOnFocus = false,
             renderMode = 'Active',
+            animation = { expand: { effect: 'SlideDown', duration: 400, easing: 'ease' }, collapse: { effect: 'SlideUp', duration: 400, easing: 'ease' }},
             unstyled = false,
             borderless = false,
             className,
@@ -105,11 +106,10 @@ export const Accordion: ForwardRefExoticComponent<AccordionComponentProps & RefA
         }, [unstyled, renderModeClassName, borderless, dir, className]);
 
         const { rootProps, rootRef } = hookReturn;
-        const mergedRootProps: HTMLAttributes<HTMLDivElement> = {
+        const mergedRootProps: HTMLAttributes<HTMLDivElement> = useMemo(() => ({
             ...rootProps,
-            className: rootClassName,
-            ...rest
-        };
+            className: rootClassName
+        }), [rootProps, rootClassName]);
 
         useImperativeHandle(ref, (): IAccordion => ({
             value,
@@ -117,21 +117,23 @@ export const Accordion: ForwardRefExoticComponent<AccordionComponentProps & RefA
             multiple,
             openOnFocus,
             renderMode,
+            animation,
             unstyled,
             borderless,
             element: rootRef.current
-        }), [value, defaultValue, multiple, openOnFocus, renderMode, unstyled, borderless, rootRef]);
+        }), [value, defaultValue, multiple, openOnFocus, renderMode, animation, unstyled, borderless, rootRef]);
 
         const providerValue: AccordionContextValue = useMemo(() => ({
             hook: hookReturn,
             getDisabled: hookReturn.getDisabled,
             shouldMount: hookReturn.shouldMount,
+            animation,
             unstyled
-        }), [hookReturn, unstyled]);
+        }), [hookReturn, animation, unstyled]);
 
         return (
             <AccordionContextProvider value={providerValue}>
-                <div  {...mergedRootProps}>
+                <div {...mergedRootProps} {...rest}>
                     {children}
                 </div>
             </AccordionContextProvider>

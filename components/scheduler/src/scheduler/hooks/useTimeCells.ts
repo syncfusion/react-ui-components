@@ -63,7 +63,6 @@ export const useTimeCells: (props: UseTimeCellsProps) => UseTimeCellsResult = (p
     const { locale } = useProviderContext();
 
     const [hiddenSlotIndex, setHiddenSlotIndex] = useState<number | null>(null);
-    const [totalSlots, setTotalSlots] = useState<number>(0);
 
     const timeSlots: TimeSlot[] = useMemo(() => {
         const { interval, slotCount } = timeScale;
@@ -78,13 +77,14 @@ export const useTimeCells: (props: UseTimeCellsProps) => UseTimeCellsResult = (p
             };
         });
 
-        setTotalSlots(slots.length);
         return slots;
     }, [startHour, endHour, timeFormat, timeScale, locale]);
 
+    const totalSlots: number = timeSlots.length;
+
     // Update hidden slot when current time position changes
     useEffect(() => {
-        if (!isTimeWithinBounds) {
+        if (!isTimeWithinBounds || totalSlots === 0) {
             if (hiddenSlotIndex !== null) {
                 setHiddenSlotIndex(null);
             }

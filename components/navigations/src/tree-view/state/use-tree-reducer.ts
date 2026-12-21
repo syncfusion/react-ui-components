@@ -73,7 +73,9 @@ export const useTreeReducer: (props: Partial<TreeViewProps>) => UseTreeReducerRe
                 selectedIds: new Set<TreeNodeId>(
                     selectionControlled ? (selectedIds || []) : (defaultSelectedIds || [])
                 ),
-                rangeAnchorId: null
+                rangeAnchorId: null,
+                draggingIds: new Set<TreeNodeId>(),
+                dropTarget: null
             };
             return init;
         }, []);

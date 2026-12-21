@@ -1,4 +1,4 @@
-import { FC, JSX, MouseEvent } from 'react';
+import { FC, JSX, MouseEvent, ReactNode } from 'react';
 import { useSchedulerPropsContext } from '../context/scheduler-context';
 import { AllDayRow } from './all-day-row';
 import { useDateHeader, DateHeaderCell, useNavigate } from '../hooks/useDateHeader';
@@ -8,7 +8,11 @@ import { useProviderContext } from '@syncfusion/react-base';
 import { CSS_CLASSES } from '../common/constants';
 import useCellInteraction from '../hooks/useCellInteraction';
 import { useResourceGroupingContext } from '../context/resource-grouping-context';
-import { CellData } from '../types/internal-interface';
+import { useVerticalViewVirtualizer, VerticalVirtualState } from '../context/vertical-virtual-context';
+import { getVisibleColumnLevels } from '../virtualization/vertical-column-levels';
+import { VisibleColumnCell } from '../types/internal-interface';
+import { ColumnSpacer } from './column-spacer';
+import { VerticalLoadingStripe } from './vertical-loading-stripe';
 
 export const DateHeader: FC = () => {
 
@@ -16,8 +20,11 @@ export const DateHeader: FC = () => {
         timeScale,
         dateHeader,
         headerIndent,
-        resourceHeader
+        resourceHeader,
+        group,
+        enableLazyLoading
     } = useSchedulerPropsContext();
+    const showNativeTitle: boolean = !group?.headerTooltipTemplate;
 
     const { handleDateClick } = useNavigate();
 
@@ -35,30 +42,34 @@ export const DateHeader: FC = () => {
 
     const { handleCellClick, handleCellDoubleClick } = useCellInteraction();
     const { isGroupingEnabled, columnLevels } = useResourceGroupingContext();
+    const virtualizer: VerticalVirtualState = useVerticalViewVirtualizer();
+    const showLoadingStripe: boolean = !!enableLazyLoading && virtualizer.enabled;
 
-    const renderDateCell: (headerCell: DateHeaderCell, groupIndex?: number) => JSX.Element =
-        (headerCell: DateHeaderCell, groupIndex?: number): JSX.Element => {
+    const renderDateCell: (headerCell: DateHeaderCell, groupIndex?: number, widthPx?: number, isSticky?: boolean) => JSX.Element =
+        (headerCell: DateHeaderCell, groupIndex?: number, widthPx?: number, isSticky?: boolean): JSX.Element => {
+            const content: ReactNode = dateHeader ? dateHeader({ date: headerCell.date })
+                : (
+                    <>
+                        <div className={CSS_CLASSES.HEADER_DAY}>{headerCell.dayName}</div>
+                        <div
+                            className={`${CSS_CLASSES.HEADER_DATE} ${headerCell.isToday ? CSS_CLASSES.TODAY : ''}`}
+                            onClick={(e: MouseEvent<HTMLElement>) => handleDateClick(e, headerCell.date)}>
+                            {headerCell.dateNumber}
+                        </div>
+                    </>
+                );
             return (
                 <div
                     key={`${headerCell.key}-${groupIndex ?? 'base'}`}
                     className={headerCell.className}
+                    style={widthPx ? { flex: `0 0 ${widthPx}px`, width: widthPx } : undefined}
                     data-date={headerCell.date ? headerCell.date.getTime() : undefined}
                     data-group-index={groupIndex ?? undefined}
+                    aria-disabled={headerCell.isDisabled ? true : undefined}
                     onClick={(e: React.MouseEvent<HTMLDivElement>) => handleCellClick(e, headerCell.date, true)}
                     onDoubleClick={(e: React.MouseEvent<HTMLDivElement>) => handleCellDoubleClick(e, headerCell.date, true)}
                 >
-                    {dateHeader ? dateHeader({ date: headerCell.date })
-                        : (
-                            <>
-                                <div className={CSS_CLASSES.HEADER_DAY}>{headerCell.dayName}</div>
-                                <div
-                                    className={`${CSS_CLASSES.HEADER_DATE} ${headerCell.isToday ? CSS_CLASSES.TODAY : ''}`}
-                                    onClick={(e: MouseEvent<HTMLElement>) => handleDateClick(e, headerCell.date)}>
-                                    {headerCell.dateNumber}
-                                </div>
-                            </>
-                        )
-                    }
+                    {isSticky ? <div className={CSS_CLASSES.HEADER_STICKY}>{content}</div> : content}
                 </div>
             );
         };
@@ -84,22 +95,26 @@ export const DateHeader: FC = () => {
         );
     };
 
+
     const renderResourceHeader: () => JSX.Element = (): JSX.Element | null => {
         const lastLevelIndex: number = columnLevels.length - 1;
+        const visibleLevels: VisibleColumnCell[][] = getVisibleColumnLevels(
+            columnLevels,
+            virtualizer.enabled ? virtualizer.startIndex : 0, virtualizer.enabled ? virtualizer.endIndex : Infinity);
         return (
             <>
-                {columnLevels?.map((level: CellData[], levelIndex: number) => {
+                {visibleLevels.map((level: VisibleColumnCell[], levelIndex: number) => {
                     const isLastLevel: boolean = levelIndex === lastLevelIndex;
                     return (
                         <div
                             key={`${CSS_CLASSES.RESOURCE_HEADER}-${levelIndex}`}
                             className={`${CSS_CLASSES.RESOURCE_HEADER} ${isLastLevel ? `${CSS_CLASSES.RESOURCE_HEADER_LAST_LEVEL}` : ''}`}
                         >
-                            {level.map((header: CellData, cellIndex: number) => {
+                            {virtualizer.enabled && <ColumnSpacer width={virtualizer.paddingStart} />}
+                            {level.map(({ cell: header, cellIndex, colSpan, clipped }: VisibleColumnCell) => {
                                 const resource: Record<string, any> = header.resourceData;
                                 const resourceNameField: string = header.resource?.textField || '';
                                 const resourceName: string = resource?.[`${resourceNameField}`] || '';
-                                const colSpan: number = header.colSpan || 1;
 
                                 if (header.type === 'resourceHeader') {
                                     const cellStyle: React.CSSProperties = {
@@ -111,7 +126,8 @@ export const DateHeader: FC = () => {
                                             key={`${levelIndex}-${cellIndex}`}
                                             className={`${CSS_CLASSES.RESOURCE_HEADER_CELL} ${header.cssClass || ''}`}
                                             style={cellStyle}
-                                            title={resourceName}
+                                            data-resource-key={header.groupOrder?.join('|')}
+                                            {...(showNativeTitle ? { title: resourceName } : {})}
                                         >
                                             {resourceHeader
                                                 ? resourceHeader({ resourceData: header.resourceData, resource: header.resource })
@@ -126,12 +142,16 @@ export const DateHeader: FC = () => {
                                             cell.date.getTime() === header.date.getTime()
                                     );
 
+                                    const isRangeHeader: boolean = virtualizer.enabled && levelIndex < lastLevelIndex;
+                                    const clippedWidth: number | undefined = clipped && isRangeHeader
+                                        ? colSpan * virtualizer.columnSize : undefined;
                                     return (
-                                        matchingCell ? renderDateCell(matchingCell, header.groupIndex) : null
+                                        matchingCell ? renderDateCell(matchingCell, header.groupIndex, clippedWidth, isRangeHeader) : null
                                     );
                                 }
                                 return null;
                             })}
+                            {virtualizer.enabled && <ColumnSpacer width={virtualizer.paddingEnd} />}
                         </div>
                     );
                 })}
@@ -159,6 +179,7 @@ export const DateHeader: FC = () => {
             )}
             <div className={CSS_CLASSES.RIGHT_SECTION}>
                 <div className={CSS_CLASSES.DATE_HEADER_CONTAINER}>
+                    {showLoadingStripe && <VerticalLoadingStripe />}
                     {isGroupingEnabled ? (
                         renderResourceHeader()
                     ) : (
@@ -182,3 +203,4 @@ export const DateHeader: FC = () => {
 
 DateHeader.displayName = 'DateHeader';
 export default DateHeader;
+

@@ -11,8 +11,7 @@ import { AxisModel, Chart, PathOptions, Rect, SeriesProperties, ChartSizeProps, 
 import { LegendPosition, TextOverflow } from '../../../common';
 import { SCATTER_MARKER_SHAPES } from '../SeriesRenderer/ScatterSeriesRenderer';
 import {
-    getGradientId,
-    getSeriesGradientUrl
+    getGradientId
 } from '../../utils/gradient/gradientPipeline';
 import { GradientDefSpec } from '../SeriesRenderer/GradientDefs';
 
@@ -26,6 +25,17 @@ import { GradientDefSpec } from '../SeriesRenderer/GradientDefs';
 export const legendGradientDefsByChartId: { [chartId: string]: GradientDefSpec[] } = {};
 
 /**
+ * Removes the legend gradient definitions stored for a chart that has been removed from the page.
+ *
+ * @param {string} chartId - The id of the removed chart element.
+ * @returns {void}
+ * @private
+ */
+export function releaseLegendGradientDefs(chartId: string): void {
+    delete legendGradientDefsByChartId[chartId as string];
+}
+
+/**
  * Returns the legend gradient definitions for a chart.
  *
  * @param {string} chartId - Chart element ID.
@@ -35,6 +45,8 @@ export const legendGradientDefsByChartId: { [chartId: string]: GradientDefSpec[]
 export function getLegendGradientDefsForChart(chartId: string): GradientDefSpec[] {
     return legendGradientDefsByChartId[chartId as string] || [];
 }
+import { getSeriesGradientUrl } from '../../utils/gradient/gradientPipeline';
+import { applyLegendLabelTemplate } from './LegendLabelTemplateHelper';
 
 // === LEGEND INITIALIZATION & CONFIGURATION ===
 
@@ -107,11 +119,28 @@ export function getLegendOptions(chartLegend: ChartLegendProps, visibleSeriesCol
                 dashArray = series.dashArray as Required<string>;
                 fill = seriesGradientUrl ?? (series.interior as Required<string>);
                 legend.legendCollections.push(createLegendOption(
-                    series.name as Required<string>, fill, series.legendShape as Required<LegendShape>,
-                    series.visible as Required<boolean>, seriesType, series.legendImageUrl ? series.legendImageUrl : '',
+                    series.name as Required<string>,
+                    fill,
+                    series.legendShape as Required<LegendShape>,
+                    series.visible as Required<boolean>,
+                    seriesType,
+                    series.legendImageUrl ? series.legendImageUrl : '',
                     markerShape,
                     series.marker?.visible, undefined, undefined, dashArray
                 ));
+                const legendItemIndex: number =
+                    legend.legendCollections.length - 1;
+
+                const legendOption: LegendOptions =
+                    legend.legendCollections[legendItemIndex as number];
+
+                legendOption.seriesIndex = series.index;
+
+                applyLegendLabelTemplate(
+                    chartLegend,
+                    legendOption,
+                    legendItemIndex
+                );
             }
         }
         else if (legend.mode === 'Point') {
@@ -123,6 +152,8 @@ export function getLegendOptions(chartLegend: ChartLegendProps, visibleSeriesCol
                     series.type, (series.type === 'Scatter' && series.marker?.shape === 'Image') ? series.marker.imageUrl : '',
                     markerShape, series.marker?.visible, null, null, series.dashArray
                 ));
+                applyLegendLabelTemplate(chartLegend, legend.legendCollections[legend.legendCollections.length - 1],
+                                         legend.legendCollections.length - 1);
             }
         }
         else if (legend.mode === 'Range') {
@@ -143,6 +174,8 @@ export function getLegendOptions(chartLegend: ChartLegendProps, visibleSeriesCol
                             series.type, (series.type === 'Scatter' && series.marker?.shape === 'Image') ? series.marker.imageUrl : '',
                             markerShape, series.marker?.visible, null, null, series.dashArray
                         ));
+                        applyLegendLabelTemplate(chartLegend, legend.legendCollections[legend.legendCollections.length - 1],
+                                                 legend.legendCollections.length - 1);
                     }
                 }
             }
@@ -156,10 +189,14 @@ export function getLegendOptions(chartLegend: ChartLegendProps, visibleSeriesCol
                     startLabel, gradientFill, 'Rectangle', true,
                     series.type, '', markerShape, series.marker?.visible
                 ));
+                applyLegendLabelTemplate(chartLegend, legend.legendCollections[legend.legendCollections.length - 1],
+                                         legend.legendCollections.length - 1);
                 legend.legendCollections.push(createLegendOption(
                     endLabel, gradientFill, 'Rectangle', true,
                     series.type, '', markerShape, series.marker?.visible
                 ));
+                applyLegendLabelTemplate(chartLegend, legend.legendCollections[legend.legendCollections.length - 1],
+                                         legend.legendCollections.length - 1);
             }
         }
     }
@@ -192,8 +229,19 @@ export function calculateLegendBound(
     pointAnimation?: boolean
 ): void {
     const defaultValue: string = '20%';
+    // Keep the legacy bottom placement for the standard chart when Auto is used.
+    // Resolve to the side only for the explicitly enabled Auto multi-column feature.
+    const enableAutoMultiColumn: boolean = chartLegend.layout === 'Auto' &&
+        !!chartLegend.maximumColumns && chartLegend.maximumColumns > 1;
+    const resolvedPosition: LegendPosition = chartLegend.position === 'Auto'
+        ? (enableAutoMultiColumn && availableSize.width > availableSize.height ? 'Right' : 'Bottom')
+        : (chartLegend.position || 'Bottom');
     legend.legendBounds = { x: rect.x, y: rect.y, width: 0, height: 0 };
-    legend.isVertical = (legend.position === 'Left' || legend.position === 'Right');
+    legend.position = resolvedPosition;
+    legend.isVertical = chartLegend.layout === 'Vertical' ? true : chartLegend.layout === 'Horizontal' ? false :
+        (resolvedPosition === 'Left' || resolvedPosition === 'Right');
+    legend.maxColumns = chartLegend.maximumColumns && chartLegend.maximumColumns > 0 ?
+        Math.floor(chartLegend.maximumColumns) : 0;
     legend.itemPadding = chartLegend.itemPadding ? chartLegend.itemPadding : legend.isVertical ? 8 : 20;
     if (legend.isVertical) {
         legend.legendBounds.height = stringToNumber(
@@ -266,25 +314,81 @@ export function getLegendBounds(
     let rowCount: number = 0;
     let titlePlusArrowSpace: number = 0;
     let render: boolean = false;
+    const maxColumns: number = legend.maxColumns && legend.maxColumns > 0 ? legend.maxColumns : 0;
+    const isAutoMultiColumn: boolean = chartLegend.layout === 'Auto' && maxColumns > 1 ;
     const textStyle: TextStyleModel = chartLegend.textStyle as Required<TextStyleModel>;
     legend.maxItemHeight = Math.max(measureText('MeasureText', textStyle, chart.themeStyle.legendLabelFont).height, (chartLegend.shapeHeight || 10) as Required<number>);
+    if (isAutoMultiColumn && legend.isVertical) {
+        for (let i: number = 0; legend.legendCollections && i < legend.legendCollections.length; i++) {
+            legendOption = legend.legendCollections[i as number];
+            const hasTemplate: boolean = !!legendOption.templateHtml;
+            const itemTextSize: ChartSizeProps = hasTemplate && legendOption.templateSize
+                ? legendOption.templateSize
+                : measureText(
+                    legendOption.text,
+                    (chartLegend.textStyle as Required<ChartFontProps>),
+                    chart.themeStyle.legendLabelFont
+                );
+            const itemShapeWidth: number = legendOption.text
+                ? (chartLegend.shapeWidth || 10) as Required<number>
+                : hasTemplate
+                    ? (chartLegend.shapeWidth || 10) as Required<number>
+                    : 0;
+            const itemShapePadding: number = legendOption.text || hasTemplate
+                ? chartLegend.shapePadding as Required<number>
+                : 0;
+            const itemPaddingValue: number = i === 0
+                ? (maxColumns > 2 ? (chartLegend.itemPadding as Required<number>) : padding)
+                : (chartLegend.itemPadding as Required<number>);
+            const itemWidth: number = itemShapeWidth + itemShapePadding + itemTextSize.width + itemPaddingValue;
+            legend.maxWidth = Math.max(legend.maxWidth as Required<number>, itemWidth);
+        }
+    }
     if (chartLegend.fixedWidth) {
         for (let i: number = 0; legend.legendCollections && i < legend.legendCollections.length; i++) {
+            const legendOption: LegendOptions = legend.legendCollections[i as number];
+            const resolvedTextSize: ChartSizeProps = legendOption.templateHtml && legendOption.templateSize
+                ? legendOption.templateSize
+                : measureText(
+                    legendOption.text,
+                    (chartLegend.textStyle as Required<ChartFontProps>),
+                    chart.themeStyle.legendLabelFont
+                );
             const textWidth: number = shapeWidth + shapePadding + (!(legend.isVertical as Required<boolean>) ? (i === 0) ? padding :
                 (legend.itemPadding as Required<number>) : padding) + (chartLegend.maxLabelWidth ?
-                chartLegend.maxLabelWidth :
-                measureText(legend.legendCollections[i as number].text, (chartLegend.textStyle as Required<ChartFontProps>),
-                            chart.themeStyle.legendLabelFont).width);
+                chartLegend.maxLabelWidth : resolvedTextSize.width);
             legend.maxWidth = Math.max(legend.maxWidth as Required<number>, textWidth);
         }
     }
     for (let i: number = 0; legend.legendCollections && i < legend.legendCollections.length; i++) {
         legendOption = legend.legendCollections[i as number];
-        legendOption.textSize = measureText(legendOption.text, legend.textStyle as Required<ChartFontProps>,
-                                            chart.themeStyle.legendLabelFont);
-        shapeWidth = legendOption.text ? (chartLegend.shapeWidth || 10) as Required<number> : 0;
-        shapePadding = legendOption.text ? chartLegend.shapePadding as Required<number> : 0;
-        if (legendOption.render && legendOption.text) {
+        const hasTemplate: boolean = !!legendOption.templateHtml;
+
+        legendOption.textSize = hasTemplate && legendOption.templateSize
+            ? legendOption.templateSize
+            : measureText(
+                legendOption.text,
+                legend.textStyle as Required<ChartFontProps>,
+                chart.themeStyle.legendLabelFont
+            );
+
+        shapeWidth = legendOption.text
+            ? (chartLegend.shapeWidth || 10) as Required<number>
+            : hasTemplate
+                ? (chartLegend.shapeWidth || 10) as Required<number>
+                : 0;
+
+        shapePadding = legendOption.text || hasTemplate
+            ? chartLegend.shapePadding as Required<number>
+            : 0;
+
+        legend.maxItemHeight = Math.max(
+            legend.maxItemHeight as Required<number>,
+            legendOption.textSize.height,
+            (chartLegend.shapeHeight || 10) as Required<number>
+        );
+
+        if (legendOption.render && (legendOption.text || hasTemplate)) {
             render = true;
             const textWidth: number = chartLegend.maxLabelWidth || legendOption.textSize.width;
             let paddingValue: number = padding;
@@ -300,7 +404,8 @@ export function getLegendBounds(
 
             legendWidth = chartLegend.fixedWidth ?
                 legend.maxWidth as Required<number> :
-                shapeWidth + shapePadding + textWidth + paddingValue;
+                (isAutoMultiColumn && legend.isVertical ? legend.maxWidth as Required<number> :
+                    shapeWidth + shapePadding + textWidth + paddingValue);
 
             rowWidth = rowWidth + legendWidth;
             if (!chartLegend.enablePages && !legend.isVertical) {
@@ -308,8 +413,18 @@ export function getLegendBounds(
                 titlePlusArrowSpace += arrowWidth;
             }
             getLegendHeight(legendOption, chartLegend, legendBounds, rowWidth, legend.maxItemHeight, padding, chart);
-            if (legendBounds.width < (rowWidth + titlePlusArrowSpace) || (legend.isVertical)) {
-                maximumWidth = Math.max(maximumWidth, (rowWidth + padding + titlePlusArrowSpace - (legend.isVertical ? 0 : legendWidth)));
+            const isMaxColumnWrap: boolean = isAutoMultiColumn && columnCount >= maxColumns;
+            if (legendBounds.width < (rowWidth + titlePlusArrowSpace) ||
+                (legend.isVertical && !isAutoMultiColumn) ||
+                isMaxColumnWrap) {
+                const columnExtraPadding: number = isMaxColumnWrap && legend.isVertical ?
+                    (legend.itemPadding as Required<number>) * Math.max(0, maxColumns - 2) : 0;
+                maximumWidth = Math.max(
+                    maximumWidth,
+                    isMaxColumnWrap
+                        ? (rowWidth + padding + titlePlusArrowSpace + columnExtraPadding)
+                        : (rowWidth + padding + titlePlusArrowSpace - (legend.isVertical ? 0 : legendWidth))
+                );
                 if (rowCount === 0 && (legendWidth !== rowWidth)) {
                     rowCount = 1;
                 }
@@ -405,6 +520,9 @@ export function getLegendHeight(
     padding: number,
     chart: Chart
 ): void {
+    if (legendOption.templateHtml) {
+        return;
+    }
     const legendWidth: number = legendOption.textSize.width;
     const textPadding: number = chartLegend.shapePadding as Required<number> + (padding * 2) +
         ((chartLegend.shapeWidth || 10) as Required<number>);
@@ -445,7 +563,15 @@ export function setBounds(
         titleHeight = chartLegend.title ? (legend.legendTitleSize?.height as Required<number>) + (legend.fivePixel as Required<number>) : 0;
         titleHeight += ((legend.pageButtonSize as Required<number>) + (legend.fivePixel as Required<number>));
     }
-    computedWidth = Math.min(computedWidth, legendBounds.width);
+    const isAutoSideMultiColumn: boolean = !!legend.isVertical && chartLegend.layout === 'Auto' && (legend.maxColumns as Required<number>) > 1;
+    if (isAutoSideMultiColumn && !chartLegend.width) {
+        const sideColumnCount: number = Math.max(1, legend.maxColumns as Required<number>);
+        const sideLegendWidth: number = (legend.maxWidth as Required<number>) * sideColumnCount +
+            (chartLegend.itemPadding as Required<number>) * Math.max(0, sideColumnCount - 1);
+        computedWidth = Math.max(computedWidth, legendBounds.width, sideLegendWidth);
+    } else {
+        computedWidth = Math.min(computedWidth, legendBounds.width);
+    }
     computedHeight = Math.min(computedHeight, legendBounds.height);
     if (legend.mode === 'Gradient') {
         legendBounds.width = legend.width ? legendBounds.width : legend.isVertical ? computedWidth : 0.75 * legendBounds.width;
@@ -462,6 +588,7 @@ export function setBounds(
     legend.rowCount = Math.max(1, Math.ceil((legendBounds.height - (chartLegend.padding as Required<number>) - titleHeight) /
         ((legend.maxItemHeight as Required<number>) + (chartLegend.padding as Required<number>))));
 }
+
 
 /**
  * Determines the location of the legend based on its position and alignment.
@@ -626,7 +753,7 @@ export function renderLegend(chartLegend: ChartLegendProps, legendBounds: Rect, 
         let count: number = 0;
         let previousLegend: LegendOptions = legend.legendCollections[firstLegend as number];
         const startPadding: number = titlePlusArrowWidth + padding +
-            (((chartLegend.shapeWidth || 10) as Required<number>) / 2) + (chartLegend.containerPadding?.left as Required<number>);
+            (((chartLegend.shapeWidth || 10) as Required<number>) / 2);
         const xLocation: number = (!legend.isRtlEnable) ? legendBounds.x + startPadding : legendBounds.x +
             (legendBounds.width) - startPadding;
         const start: ChartLocationProps = {
@@ -910,6 +1037,45 @@ export function getRenderPoint(
     legend: BaseLegend
 ): void {
     const padding: number = chartLegend.padding as Required<number>;
+    const maxColumns: number = legend.maxColumns && legend.maxColumns > 0 ? Math.floor(legend.maxColumns) : 0;
+    const isAutoSideMultiColumn: boolean = !!legend.isVertical && chartLegend.layout === 'Auto' && maxColumns > 1;
+    // For horizontal Auto layouts, maximumColumns limits the number of items per row.
+    // Start a new row at the configured boundary while preserving the legacy positioning
+    // logic for the remaining items in that row.
+    const isAutoMultiColumn: boolean = chartLegend.layout === 'Auto' && maxColumns > 1;
+    if (isAutoMultiColumn && !legend.isVertical) {
+        const itemIndex: number = Math.max(0, count - firstLegend);
+        if (itemIndex > 0 && itemIndex % maxColumns === 0) {
+            const itemHeight: number = Math.max(legendOption.textSize.height, (chartLegend.shapeHeight || 10) as Required<number>);
+            const rowIndex: number = Math.floor(itemIndex / maxColumns);
+            legendOption.location.x = start.x;
+            legendOption.location.y = start.y + rowIndex * (itemHeight + padding);
+            legend.chartRowCount = Math.max(legend.chartRowCount as Required<number>, rowIndex + 1);
+            return;
+        }
+    }
+    if (isAutoSideMultiColumn) {
+        const itemIndex: number = Math.max(0, count - firstLegend);
+        const columns: number = maxColumns;
+        const columnIndex: number = itemIndex % columns;
+        const rowIndex: number = Math.floor(itemIndex / columns);
+        const itemWidth: number = chartLegend.fixedWidth
+            ? legend.maxWidth as Required<number>
+            : (legend.maxWidth && legend.maxWidth > 0
+                ? legend.maxWidth as Required<number>
+                : textPadding + (chartLegend.maxLabelWidth ? chartLegend.maxLabelWidth as Required<number> : legendOption.textSize.width));
+        const itemHeight: number = Math.max(legendOption.textSize.height, (chartLegend.shapeHeight || 10) as Required<number>);
+        const columnSpacing: number = itemWidth + (legend.itemPadding as Required<number>);
+        const rowSpacing: number = itemHeight + (legend.itemPadding as Required<number>);
+
+        legendOption.location.x = legend.isRtlEnable
+            ? start.x - (columnIndex * columnSpacing)
+            : start.x + (columnIndex * columnSpacing);
+        legendOption.location.y = start.y + (rowIndex * rowSpacing);
+        legend.chartRowCount = Math.max(legend.chartRowCount as Required<number>, rowIndex + 1);
+        return;
+    }
+
     const textWidth: number = chartLegend.fixedWidth ? legend.maxWidth as Required<number> : textPadding +
             (chartLegend.maxLabelWidth ? chartLegend.maxLabelWidth as Required<number> : previousLegend.textSize.width);
     const rightSpace: number = 0;
@@ -1116,7 +1282,13 @@ export function renderSymbol(
         ((legendOption.shape === 'HorizontalLine') || (legendOption.shape === 'VerticalLine') || (legendOption.shape === 'Cross')));
     let shape: string = (legendOption.shape === 'SeriesType') ? legendOption.type : legendOption.shape;
     shape = shape === 'Scatter' ? legendOption.markerShape as string : shape;
-    const strokewidth: number = isStrokeWidth ? legend.mode === 'Series' ? chart.visibleSeries[legendIndex as number].width as Required<number> : chart.visibleSeries[0].width as Required<number> : 1;
+    const seriesIndex: number =
+        legend.mode === 'Series' &&
+            typeof legendOption.seriesIndex === 'number'
+            ? legendOption.seriesIndex
+            : 0;
+
+    const strokewidth: number = isStrokeWidth  ? chart.visibleSeries[seriesIndex as number]?.width as Required<number> : 1;
     const textSize: ChartSizeProps = measureText(legendOption.text, chartLegend.textStyle as Required<ChartFontProps>,
                                                  chart.themeStyle.legendLabelFont);
     const x: number = chartLegend.inversed && !legend.isRtlEnable ? legendOption.location.x + textSize.width +
@@ -1263,15 +1435,22 @@ export function renderText(
         textOptions.x = legendOption.location.x - (((chartLegend.shapeWidth || 10) as Required<number>) / 2);
     }
     else if (legend.isRtlEnable) {
-        const textWidth: number = measureText(legendOption.text, legend.textStyle as Required<ChartFontProps>,
-                                              chart.themeStyle.legendLabelFont).width;
+        const textWidth: number = legendOption.textSize?.width ||
+        measureText(legendOption.text, legend.textStyle as Required<ChartFontProps>,
+                    chart.themeStyle.legendLabelFont).width;
         textOptions.x = legendOption.location.x - (((legendOption.textCollection as Required<string[]>).length > 1 ?
             textWidth / (legendOption.textCollection as Required<string[]>).length : textWidth) +
          ((legend.shapeWidth || 10) as Required<number>) / 2 + (legend.shapePadding as Required<number>));
     }
     else {
-        textOptions.x = legendOption.location.x + (((chartLegend.shapeWidth || 10) as Required<number>) / 2) +
-            (chartLegend.shapePadding as Required<number>);
+        const shapePadding: number = typeof chartLegend.shapePadding === 'number'
+            ? chartLegend.shapePadding
+            : (legend.shapePadding as Required<number>);
+
+        textOptions.x = legendOption.location.x +
+            (((chartLegend.shapeWidth || 10) as Required<number>) / 2) +
+            shapePadding;
+
     }
     textOptions.y = legendOption.location.y + (legend.maxItemHeight as Required<number>) / 4;
     legendOption.textOption = textOptions;
@@ -1426,11 +1605,21 @@ export function changePage(
  */
 export function LegendClick(props: ChartLegendProps, index: number, chart: Chart, legend: BaseLegend): void {
     legend.mode = (legend.mode === 'Gradient' || legend.mode === 'Range') ? (isRangeColorEnabled(chart) ? legend.mode : 'Series') : legend.mode;
-    const seriesIndex: number = legend.mode === 'Series' ? index : 0;
-    const legendIndex: number = !legend.isReverse ? index : ((legend.legendCollections as Required<LegendOptions[]>).length - 1)
-        - index;
-    const series: SeriesProperties = chart.visibleSeries[seriesIndex as number];
-    const chartLegend: LegendOptions = (legend.legendCollections as Required<LegendOptions[]>)[legendIndex as number];
+    const legendIndex: number = !legend.isReverse
+        ? index
+        : ((legend.legendCollections as Required<LegendOptions[]>).length - 1) - index;
+
+    const chartLegend: LegendOptions =
+        (legend.legendCollections as Required<LegendOptions[]>)[legendIndex as number];
+
+    const seriesIndex: number = legend.mode === 'Series'
+        ? (typeof chartLegend.seriesIndex === 'number'
+            ? chartLegend.seriesIndex
+            : index)
+        : 0;
+
+    const series: SeriesProperties =
+        chart.visibleSeries[seriesIndex as number];
     if (chart.tooltipRef && chart.tooltipRef.current) {
         chart.tooltipRef.current?.fadeOut();
     }
@@ -1452,7 +1641,7 @@ export function LegendClick(props: ChartLegendProps, index: number, chart: Chart
         series.legendShape = legendClickArgs.shape;
         if (!legendClickArgs.cancel) {
             if (series.fill !== null) {
-                chart.visibleSeries[index as number].interior = series.fill || '';
+                series.interior = series.fill || '';
             }
             if (props.toggleVisibility) {
                 series.isLegendClicked = true;

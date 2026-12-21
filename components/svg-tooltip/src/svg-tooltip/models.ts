@@ -4,6 +4,36 @@ import { TooltipPlacement, TooltipShape, TooltipTheme } from './enum';
  * Configuration options for tooltip components.
  */
 export interface TooltipProps {
+    /**
+     * Enables split-tooltip rendering.
+     *
+     * @default false
+     * @private
+     */
+    split?: boolean;
+    /**
+     * Defines the point-relative location of each split-tooltip entry.
+     * The index corresponds to content, palette, shape, clip bounds,
+     * series type, and template data at the same index.
+     *
+     * @private
+     */
+    splitLocations?: TooltipLocation[];
+    /**
+     * Defines the series clip bounds for each split-tooltip entry.
+     * The index corresponds to the matching split-tooltip location.
+     *
+     * @private
+     */
+    splitClipBounds?: Rect[];
+    /**
+     * Defines the series type for each split-tooltip entry.
+     * Used internally to control connector behavior for series such as Column.
+     *
+     * @private
+     */
+    seriesTypes?: string[];
+
     /** Indicates whether the tooltip is shared among multiple data points. */
     shared?: boolean;
     /** Enables or disables the crosshair feature. */

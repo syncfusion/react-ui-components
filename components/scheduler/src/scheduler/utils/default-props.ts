@@ -35,13 +35,14 @@ export const defaultSchedulerProps: Partial<SchedulerProps> = {
     height: 'auto',
     width: 'auto',
     defaultSelectedDate: new Date(),
+    minDate: new Date(1900, 0, 1),
+    maxDate: new Date(2099, 11, 31),
     defaultView: 'Week',
     scrollToSettings: { enable: true, offset: 10, mode: ScrollToMode.Auto },
     eventSettings: {
         dataSource: [],
         fields: DEFAULT_FIELDS,
         spannedEventPlacement: 'AllDayRow',
-        enableIndicator: false,
         allowAdding: true,
         allowDeleting: true,
         allowEditing: true,
@@ -61,13 +62,22 @@ export const defaultSchedulerProps: Partial<SchedulerProps> = {
     showWeekNumber: false,
     eventOverlap: true,
     keyboardNavigation: true,
+    clipboard: {
+        enable: false,
+        preserveDuration: true,
+        detachRecurrenceOnPaste: true,
+        allowExternalData: true,
+        cutStyleMode: 'dimmed'
+    },
     showQuickInfoPopup: true,
+    inlineEditing: false,
     eventTooltip: false,
     header: true,
     rowAutoHeight: false,
     readOnly: false,
     eventDrag: true,
     eventResize: true,
+    dragToCreate: true,
     enableRecurrenceValidation: true,
     weekRule: 'FirstDay',
     timezoneDataSource: Timezone.timezoneData
@@ -75,7 +85,8 @@ export const defaultSchedulerProps: Partial<SchedulerProps> = {
 
 export const defaultAgendaViewProps: AgendaViewProps = {
     hideEmptyAgendaDays: true,
-    agendaDaysCount: 7
+    agendaDaysCount: 7,
+    allowVirtualScrolling: false
 };
 
 /**
