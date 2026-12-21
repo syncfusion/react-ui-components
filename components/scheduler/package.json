@@ -1,6 +1,6 @@
 {
   "name": "@syncfusion/react-scheduler",
-  "version": "35.1.37",
+  "version": "36.1.28",
   "description": "A package of React Scheduler component that is used to manage the appointments.",
   "author": "Syncfusion Inc.",
   "license": "SEE LICENSE IN license",
@@ -21,16 +21,16 @@
   "module": "./index.js",
   "readme": "README.md",
   "dependencies": {
-    "@syncfusion/react-base": "~35.1.37",
-    "@syncfusion/react-buttons": "~35.1.37",
-    "@syncfusion/react-calendars": "~35.1.37",
-    "@syncfusion/react-data": "~35.1.37",
-    "@syncfusion/react-dropdowns": "~35.1.37",
-    "@syncfusion/react-icons": "~35.1.37",
-    "@syncfusion/react-inputs": "~35.1.37",
-    "@syncfusion/react-navigations": "~35.1.37",
-    "@syncfusion/react-popups": "~35.1.37",
-    "@syncfusion/react-splitbuttons": "~35.1.37"
+    "@syncfusion/react-base": "~36.1.28",
+    "@syncfusion/react-buttons": "~36.1.28",
+    "@syncfusion/react-calendars": "~36.1.28",
+    "@syncfusion/react-data": "~36.1.28",
+    "@syncfusion/react-dropdowns": "~36.1.28",
+    "@syncfusion/react-icons": "~36.1.28",
+    "@syncfusion/react-inputs": "~36.1.28",
+    "@syncfusion/react-navigations": "~36.1.28",
+    "@syncfusion/react-popups": "~36.1.28",
+    "@syncfusion/react-splitbuttons": "~36.1.28"
   },
   "devDependencies": {
     "gulp": "4.0.2",

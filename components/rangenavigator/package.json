@@ -1,6 +1,6 @@
 {
   "name": "@syncfusion/react-rangenavigator",
-  "version": "35.1.37",
+  "version": "36.1.28",
   "description": "Syncfusion Pure React Range Navigator component",
   "author": "Syncfusion Inc.",
   "license": "SEE LICENSE IN license",
@@ -19,9 +19,9 @@
   "module": "./index.js",
   "readme": "README.md",
   "dependencies": {
-    "@syncfusion/pdf-export": "~35.1.37",
-    "@syncfusion/react-base": "~35.1.37",
-    "@syncfusion/react-data": "~35.1.37"
+    "@syncfusion/pdf-export": "~36.1.28",
+    "@syncfusion/react-base": "~36.1.28",
+    "@syncfusion/react-data": "~36.1.28"
   },
   "devDependencies": {
     "gulp": "4.0.2",

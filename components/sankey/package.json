@@ -1,6 +1,6 @@
 {
   "name": "@syncfusion/react-sankey",
-  "version": "35.1.37",
+  "version": "36.1.28",
   "description": "Syncfusion React Sankey for flow and relationship visualization",
   "author": "Syncfusion Inc.",
   "license": "SEE LICENSE IN license",
@@ -19,9 +19,9 @@
   "module": "./index.js",
   "readme": "README.md",
   "dependencies": {
-    "@syncfusion/react-base": "~35.1.37",
-    "@syncfusion/react-data": "~35.1.37",
-    "@syncfusion/react-svg-tooltip": "~35.1.37"
+    "@syncfusion/react-base": "~36.1.28",
+    "@syncfusion/react-data": "~36.1.28",
+    "@syncfusion/react-svg-tooltip": "~36.1.28"
   },
   "devDependencies": {
     "gulp": "4.0.2",

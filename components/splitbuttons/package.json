@@ -1,6 +1,6 @@
 {
   "name": "@syncfusion/react-splitbuttons",
-  "version": "35.1.37",
+  "version": "36.1.28",
   "description": "Syncfusion React SplitButton package is a feature-rich collection of UI components, including SplitButton and DropDownButton, designed for advanced button interactions in React applications.",
   "author": "Syncfusion Inc.",
   "license": "SEE LICENSE IN license",
@@ -28,10 +28,10 @@
   "module": "./index.js",
   "readme": "README.md",
   "dependencies": {
-    "@syncfusion/react-base": "~35.1.37",
-    "@syncfusion/react-buttons": "~35.1.37",
-    "@syncfusion/react-icons": "~35.1.37",
-    "@syncfusion/react-popups": "~35.1.37"
+    "@syncfusion/react-base": "~36.1.28",
+    "@syncfusion/react-buttons": "~36.1.28",
+    "@syncfusion/react-icons": "~36.1.28",
+    "@syncfusion/react-popups": "~36.1.28"
   },
   "devDependencies": {
     "gulp": "4.0.2",

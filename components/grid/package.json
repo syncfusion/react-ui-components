@@ -1,6 +1,6 @@
 {
   "name": "@syncfusion/react-grid",
-  "version": "35.1.37",
+  "version": "36.1.28",
   "description": "Syncfusion React Data Grid, a high-performance component designed for modern web applications.",
   "author": "Syncfusion Inc.",
   "license": "SEE LICENSE IN license",
@@ -31,20 +31,20 @@
     "@joshwooding/vite-plugin-react-docgen-typescript": "0.5.0"
   },
   "dependencies": {
-    "@syncfusion/excel-export": "~35.1.37",
-    "@syncfusion/pdf-export": "~35.1.37",
-    "@syncfusion/pivot-engine": "~35.1.37",
-    "@syncfusion/react-base": "~35.1.37",
-    "@syncfusion/react-buttons": "~35.1.37",
-    "@syncfusion/react-calendars": "~35.1.37",
-    "@syncfusion/react-data": "~35.1.37",
-    "@syncfusion/react-dropdowns": "~35.1.37",
-    "@syncfusion/react-inputs": "~35.1.37",
-    "@syncfusion/react-navigations": "~35.1.37",
-    "@syncfusion/react-notifications": "~35.1.37",
-    "@syncfusion/react-pager": "~35.1.37",
-    "@syncfusion/react-popups": "~35.1.37",
-    "@syncfusion/react-querybuilder": "~35.1.37"
+    "@syncfusion/excel-export": "~36.1.28",
+    "@syncfusion/pdf-export": "~36.1.28",
+    "@syncfusion/pivot-engine": "~36.1.28",
+    "@syncfusion/react-base": "~36.1.28",
+    "@syncfusion/react-buttons": "~36.1.28",
+    "@syncfusion/react-calendars": "~36.1.28",
+    "@syncfusion/react-data": "~36.1.28",
+    "@syncfusion/react-dropdowns": "~36.1.28",
+    "@syncfusion/react-inputs": "~36.1.28",
+    "@syncfusion/react-navigations": "~36.1.28",
+    "@syncfusion/react-notifications": "~36.1.28",
+    "@syncfusion/react-pager": "~36.1.28",
+    "@syncfusion/react-popups": "~36.1.28",
+    "@syncfusion/react-querybuilder": "~36.1.28"
   },
   "devDependencies": {
     "gulp": "4.0.2",

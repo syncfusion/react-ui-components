@@ -1,6 +1,6 @@
 {
   "name": "@syncfusion/react-stockchart",
-  "version": "35.1.37",
+  "version": "36.1.28",
   "description": "Syncfusion React Charts for feature-rich data visualization",
   "author": "Syncfusion Inc.",
   "license": "SEE LICENSE IN license",
@@ -24,16 +24,16 @@
   "module": "./index.js",
   "readme": "README.md",
   "dependencies": {
-    "@syncfusion/excel-export": "~35.1.37",
-    "@syncfusion/pdf-export": "~35.1.37",
-    "@syncfusion/react-base": "~35.1.37",
-    "@syncfusion/react-buttons": "~35.1.37",
-    "@syncfusion/react-calendars": "~35.1.37",
-    "@syncfusion/react-charts": "~35.1.37",
-    "@syncfusion/react-data": "~35.1.37",
-    "@syncfusion/react-navigations": "~35.1.37",
-    "@syncfusion/react-rangenavigator": "~35.1.37",
-    "@syncfusion/react-svg-tooltip": "~35.1.37"
+    "@syncfusion/excel-export": "~36.1.28",
+    "@syncfusion/pdf-export": "~36.1.28",
+    "@syncfusion/react-base": "~36.1.28",
+    "@syncfusion/react-buttons": "~36.1.28",
+    "@syncfusion/react-calendars": "~36.1.28",
+    "@syncfusion/react-charts": "~36.1.28",
+    "@syncfusion/react-data": "~36.1.28",
+    "@syncfusion/react-navigations": "~36.1.28",
+    "@syncfusion/react-rangenavigator": "~36.1.28",
+    "@syncfusion/react-svg-tooltip": "~36.1.28"
   },
   "devDependencies": {
     "gulp": "4.0.2",
